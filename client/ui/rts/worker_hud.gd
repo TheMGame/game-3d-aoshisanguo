@@ -1,0 +1,413 @@
+extends Control
+## Native UI coordinates are 800 x 600. Widescreen adds space to the parchment.
+const Art := preload("res://ui/rts/worker_art.gd")
+const MenuArt := preload("res://ui/rts/skirmish_art.gd")
+const Plans := preload("res://ui/rts/construction_panel.gd")
+const GOLD := Color("#fff33f")
+const SIDE := 150
+const ORDERS := 84
+const HEIGHT := 162
+
+var top := TextureRect.new()
+var bar := Control.new()
+var portraits := ScrollContainer.new()
+var cards := HFlowContainer.new()
+var plans := Plans.new()
+var commands := GridContainer.new()
+var commander := Control.new()
+var opening := preload("res://ui/rts/opening_panel.gd").new()
+var ledger: Control
+var treasury_button: Button
+var lord_commands := Control.new()
+var build_info := Control.new()
+var filters := Control.new()
+var page := Button.new()
+var build_status := Label.new()
+var town_map: RtsMinimap
+var field_map: RtsMinimap
+var stats := {}
+var _members: Array[RtsUnit] = []
+var _icons: Array[TextureRect] = []
+var _bars: Array[ColorRect] = []
+var _textures := {}
+var _ui: Control
+var _footer := Art.texture("frame")
+
+
+func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
+	_ui = ui
+	mouse_filter = MOUSE_FILTER_IGNORE
+	_build_top()
+	add_child(bar)
+	bar.mouse_filter = MOUSE_FILTER_STOP
+	bar.draw.connect(_draw_bar)
+	town_map = city
+	field_map = field
+	for map in [town_map, field_map]:
+		bar.add_child(map)
+		map.custom_minimum_size = Vector2.ZERO
+		map.show_inactive_view = true
+		map.size = Vector2(130, 128)
+		map.position.y = 28
+	town_map.position.x = 10
+	Art.button(bar, "city", Vector2(8, 8), Vector2(16, 16), ui._switch.bind(0), ui.match_game.config.maps[0].label)
+	Art.button(bar, "hourglass", Vector2.ZERO, Vector2(25, 21), ui._switch.bind(1), "城外战场")
+	Art.button(bar, "idle_worker", Vector2(10, -31), Vector2(30, 30), ui._focus_idle, "闲置民夫")
+	bar.add_child(portraits)
+	portraits.position = Vector2(170, 29)
+	portraits.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	portraits.add_child(cards)
+	cards.size_flags_horizontal = SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("h_separation", 8)
+	cards.add_theme_constant_override("v_separation", 6)
+	bar.add_child(filters)
+	filters.size = Vector2(25, 40)
+	Art.button(filters, "health", Vector2.ZERO, Vector2(25, 18), _select_weakest, "选中生命最低的民夫")
+	Art.button(filters, "labor", Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
+	bar.add_child(commands)
+	commands.columns = 2
+	commands.add_theme_constant_override("h_separation", 2)
+	commands.add_theme_constant_override("v_separation", 2)
+	# Laborer hotkeys in DATA/chinesetaiwan.txs: Z (8246) builds, R (8245) repairs.
+	_command("stop", ui._stop, "停止")
+	_command("build", ui._open_build_menu, "建造 [Z]")
+	_command("leave", ui._depart_city, "出城")
+	_command("repeat", ui._auto_gather, "就近采集")
+	_command("return", ui._return_cargo, "交回物资")
+	_command("repair", ui._set_mode.bind("repair"), "修理 [R]")
+	_command("cancel", ui._undo_worker_order, "撤销末项")
+	bar.add_child(plans)
+	plans.position = Vector2(170, 26)
+	plans.configure(ui.match_game, ui._cost_text)
+	plans.picked.connect(ui._set_mode)
+	bar.add_child(build_info)
+	build_info.size = Vector2(74, 138)
+	Art.button(build_info, "back", Vector2.ZERO, Vector2(35, 35), ui._close_build_menu, "返回", true)
+	build_info.add_child(page)
+	page.flat = false
+	page.focus_mode = FOCUS_NONE
+	page.size = Vector2(35, 35)
+	page.position = Vector2(37, 0)
+	page.tooltip_text = "查看全部建筑。金锁表示尚未解锁，灰色表示物资不足。"
+	page.add_theme_font_size_override("font_size", 12)
+	page.add_theme_color_override("font_color", Color("#ffdf76"))
+	for state in ["normal", "pressed", "hover"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("#421d10")
+		style.set_border_width_all(1)
+		style.border_color = Color("#996533") if state == "normal" else Color("#ffe06e")
+		page.add_theme_stylebox_override(state, style)
+	page.pressed.connect(_toggle_plans)
+	build_info.add_child(build_status)
+	build_status.position = Vector2(0, 41)
+	build_status.size = Vector2(72, 91)
+	build_status.mouse_filter = MOUSE_FILTER_IGNORE
+	build_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	build_status.add_theme_font_size_override("font_size", 11)
+	build_status.add_theme_color_override("font_color", Color("#ffdc87"))
+	build_status.add_theme_color_override("font_shadow_color", Color.BLACK)
+	for id in ["portrait", "logger", "miner", "builder", "porter"]:
+		_textures[id] = Art.texture(id)
+	ui.resized.connect(_layout)
+	bar.add_child(commander)
+	commander.hide()
+	commander.add_child(lord_commands)
+	_layout()
+	bar.add_child(opening)
+	opening.hide()
+	if ui.match_game.config.has("skirmish"):
+		var skin := "red"
+		match int(ui.match_game.config.skirmish.color):
+			3, 4, 5, 7: skin = "silver"
+			2, 6: skin = "jade"
+		if skin != "red":
+			top.texture = opening.art(skin + "_top")
+			_footer = opening.art(skin)
+			for label: Label in stats.values():
+				label.add_theme_color_override("font_color", Color("#771615"))
+				label.add_theme_color_override("font_shadow_color", Color("#e7d09f"))
+			bar.queue_redraw()
+		opening.configure(ui, self, skin)
+		ledger = preload("res://ui/rts/tax_ledger.gd").new()
+		add_child(ledger)
+		ledger.configure(ui, opening)
+		treasury_button = MenuArt.hit(top, Rect2(0, 0, 90, 19), ledger.toggle)
+		treasury_button.tooltip_text = "税收清单"
+		_layout()
+
+
+func show_commander(player: String, portrait: int, color: Color) -> void:
+	var game: RtsMatch = _ui.match_game
+	commander.show()
+	MenuArt.portrait(commander, portrait, Rect2(178, 25, 70, 110))
+	_rect(commander, Vector2(333, 10), Vector2(11, 9), color)
+	MenuArt.caption(commander, player, Rect2(353, 1, bar.size.x - 600, 22), Color("#f4ca53"))
+	var ink := Color("#73260e")
+	var troops := game.units.filter(func(u): return u.side == 0 and u.kind != "worker")
+	var generals := troops.filter(func(u): return u.kind == "general").size()
+	var counts := ["%d/100" % game.morale, str(troops.size() - generals), str(generals)]
+	for i in 3:
+		var id: String = ["residents", "guard", "lord"][i]
+		var spot := Vector2(258 + i * 81, 26)
+		if i == 0:
+			Art.picture(commander, id, spot, Vector2(16, 16))
+		else:
+			MenuArt.picture(commander, id, Rect2(spot, Vector2(16, 16)))
+		MenuArt.caption(commander, counts[i], Rect2(spot.x + 19, 23, 59, 21), ink, false, 12)
+	for i in 4:
+		var icon := MenuArt.picture(commander, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
+		icon.material = Art.gray()
+	MenuArt.caption(commander, "治安官员", Rect2(258, 92, 140, 22), ink, false, 12)
+	var actions := [
+		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
+		["lord", "寻找闲置民夫", _ui._focus_idle], ["scrolls", "帮助", _toggle_help],
+		["town", "城外战场", _ui._switch.bind(1)], ["treasury", "物资", _toggle_stock],
+		["laborer", "选中本城民夫", _select_workers],
+	]
+	for i in actions.size():
+		var rect := Rect2(37 * (i % 2), 37 * floori(i / 2.0), 35, 35)
+		var button := MenuArt.hit(lord_commands, rect, actions[i][2])
+		button.tooltip_text = actions[i][1]
+		MenuArt.picture(button, actions[i][0], Rect2(0, 0, 35, 35))
+
+
+func _focus_office() -> void:
+	_ui._switch(0)
+	_ui._choose([] as Array[RtsUnit], false)
+	_ui.selected_building = _ui.match_game.home
+	_ui.match_game.center_camera(_ui.match_game.home.position)
+
+
+func _select_troops() -> void:
+	var game: RtsMatch = _ui.match_game
+	var units := game.units.filter(func(u): return u.map_index == game.active_map and u.side == 0 and u.kind != "worker" and u.alive)
+	if not units.is_empty():
+		_ui._choose(units, false)
+		game.center_camera(units[0].position)
+
+
+func _select_workers() -> void:
+	var game: RtsMatch = _ui.match_game
+	var workers := game.units.filter(func(u): return u.map_index == 0 and u.side == 0 and u.kind == "worker" and u.alive)
+	if not workers.is_empty():
+		_ui._switch(0)
+		_ui._choose(workers, false)
+		game.center_camera(workers[0].position + Vector3(2, 0, -1))
+
+
+func _command(id: String, action: Callable, tip: String) -> void:
+	Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
+
+
+func _build_top() -> void:
+	add_child(top)
+	top.texture = Art.texture("bar")
+	top.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	top.mouse_filter = MOUSE_FILTER_STOP
+	for key in ["map", "residents", "workers", "gold"]:
+		var label := Label.new()
+		label.mouse_filter = MOUSE_FILTER_IGNORE
+		label.add_theme_font_size_override("font_size", 13)
+		label.add_theme_color_override("font_color", GOLD)
+		label.add_theme_color_override("font_shadow_color", Color("#33251a"))
+		label.add_theme_constant_override("shadow_offset_y", 1)
+		top.add_child(label)
+		stats[key] = label
+		if key != "map":
+			Art.picture(top, key, Vector2.ZERO, Vector2(16, 16)).name = key
+	Art.button(top, "menu", Vector2(2, 2), Vector2(22, 14), _ui._toggle_pause, "菜单")
+	Art.button(top, "help", Vector2(30, 2), Vector2(22, 14), _toggle_help, "帮助")
+	Art.button(top, "settings", Vector2.ZERO, Vector2(22, 14), _toggle_tabs, "切换地图")
+	Art.button(top, "stock", Vector2.ZERO, Vector2(22, 14), _toggle_stock, "物资")
+
+
+func _toggle_stock() -> void:
+	if _ui.match_game.config.has("skirmish"):
+		opening.stock_open = not opening.stock_open
+		return
+	_ui._resources.visible = not _ui._resources.visible
+
+
+func _toggle_help() -> void:
+	_ui._help.visible = not _ui._help.visible
+
+
+func _toggle_tabs() -> void:
+	var tabs: Control = _ui._group_tabs[0].get_parent()
+	tabs.visible = not tabs.visible
+
+
+func _layout() -> void:
+	var screen := get_viewport_rect().size
+	var factor := minf(screen.x / 800.0, screen.y / 600.0)
+	if factor <= 0.0:
+		return
+	scale = Vector2.ONE * factor
+	size = screen / factor
+	top.size = Vector2(size.x, 20)
+	stats.map.position = Vector2(58, 0)
+	var anchors := {"residents": 0.375, "workers": 0.5, "gold": 0.75}
+	for key in anchors:
+		var x := roundf(size.x * anchors[key])
+		top.get_node(key).position = Vector2(x, 1)
+		stats[key].position = Vector2(x + 19, 0)
+	top.get_node("settings").position = Vector2(size.x - 56, 2)
+	top.get_node("stock").position = Vector2(size.x - 26, 2)
+	if ledger != null:
+		ledger.position = Vector2((size.x - 416) / 2, (size.y - HEIGHT - 384 + 20) / 2)
+		treasury_button.position = Vector2(top.get_node("gold").position.x, 0)
+	bar.position = Vector2(0, size.y - HEIGHT)
+	bar.size = Vector2(size.x, HEIGHT)
+	field_map.position.x = size.x - 140
+	bar.get_node("hourglass").position = Vector2(size.x - 141, 7)
+	var x := size.x - SIDE - ORDERS
+	commands.position = Vector2(x + 5, 10)
+	lord_commands.position = commands.position
+	if opening.is_inside_tree() and opening.controller != null:
+		opening.layout()
+	build_info.position = commands.position
+	filters.position = Vector2(x - 45, 31)
+	portraits.size = Vector2(filters.position.x - portraits.position.x - 4, 122)
+	bar.queue_redraw()
+
+
+func _draw_bar() -> void:
+	var right := SIDE + ORDERS
+	bar.draw_texture_rect_region(_footer, Rect2(0, 0, SIDE, HEIGHT), Rect2(0, 0, SIDE, HEIGHT))
+	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, bar.size.x - SIDE - right, HEIGHT), Rect2(SIDE, 0, 416, HEIGHT))
+	bar.draw_texture_rect_region(_footer, Rect2(bar.size.x - right, 0, right, HEIGHT), Rect2(566, 0, right, HEIGHT))
+
+
+func _toggle_plans() -> void:
+	_ui._set_mode("")
+	plans.show_all_plans(not plans.expanded)
+	_ui._refresh_text()
+
+
+func _construction_status(game: RtsMatch) -> String:
+	if game.research == null:
+		return ""
+	var lines := "%s科技\n可建 %d/%d" % [plans.Rules.LEVELS[game.research.level], plans.available, plans.buttons.size()]
+	for next: String in ["farm", "workshop", "academy"]:
+		if game.first_building(next, 0, 0) == null:
+			return lines + "\n\n建造" + str(game.config.buildings[next].label)
+	if game.research.level < 2:
+		var message := "本级 %d/4" % game.research.tier_count()
+		if game.research.tier_count() >= 4:
+			message = "可以升级" if game.research.can_upgrade() else "升级中"
+		elif game.research.level > 0 and not game.research.has_officer():
+			message = "任命科技官"
+		return lines + "\n\n翰林院\n" + message
+	return lines
+
+
+func _select_weakest() -> void:
+	var weakest := _members[0]
+	for unit in _members:
+		if unit.health < weakest.health:
+			weakest = unit
+	_ui._choose([weakest] as Array[RtsUnit], false)
+
+
+func _select_idle() -> void:
+	var selection: Array[RtsUnit] = []
+	for unit: RtsUnit in _ui.match_game.units:
+		if unit.map_index == _ui.match_game.active_map and _ui.match_game.is_idle(unit):
+			selection.append(unit)
+	if not selection.is_empty():
+		_ui._choose(selection, false)
+
+
+func _populate(units: Array[RtsUnit]) -> void:
+	_members = units.duplicate()
+	_icons.clear()
+	_bars.clear()
+	for card in cards.get_children():
+		card.free()
+	portraits.scroll_vertical = 0
+	for unit in units:
+		var card := Button.new()
+		card.flat = true
+		card.focus_mode = FOCUS_NONE
+		card.custom_minimum_size = Vector2(43, 43)
+		card.pressed.connect(_ui._choose.bind([unit] as Array[RtsUnit], false))
+		cards.add_child(card)
+		_rect(card, Vector2(3, 3), Vector2(40, 40), Color.BLACK)
+		_icons.append(Art.picture(card, "portrait", Vector2.ZERO, Vector2(40, 40)))
+		_bars.append(_rect(card, Vector2(5, 34), Vector2(30, 4), Color("#008100")))
+
+
+func _rect(parent: Control, at: Vector2, extent: Vector2, color: Color) -> ColorRect:
+	var rect := ColorRect.new()
+	rect.position = at
+	rect.size = extent
+	rect.color = color
+	rect.mouse_filter = MOUSE_FILTER_IGNORE
+	parent.add_child(rect)
+	return rect
+
+
+func _portrait(unit: RtsUnit) -> String:
+	if unit.orders.is_empty():
+		return "portrait"
+	var order := unit.orders[0]
+	match order.kind:
+		RtsOrder.Kind.GATHER:
+			if unit.delivery_target != null or unit.cargo_material >= unit.carry_capacity():
+				return "porter"
+			return "miner" if order.option == "iron" else "logger"
+		RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR:
+			return "builder"
+		RtsOrder.Kind.RETURN_MATERIAL:
+			return "porter"
+	return "portrait"
+
+
+func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: String) -> void:
+	var field := game.active_map == 1 and game.config.has("skirmish")
+	stats.map.text = game.config.scenario_name if field else game.config.maps[game.active_map].label
+	for key in ["residents", "workers"]:
+		stats[key].visible = not field
+		top.get_node(key).visible = not field
+	top.get_node("stock").visible = not field
+	if ledger != null and ledger.visible:
+		ledger.refresh()
+	stats.residents.text = str(game.residents)
+	stats.workers.text = "%d/%d" % [game.worker_count(), game.population_limit()]
+	stats.gold.text = str(game.treasury)
+	if units != _members:
+		_populate(units)
+	var active := not units.is_empty() and not building
+	var single := game.config.has("skirmish") and units.size() == 1
+	portraits.visible = active and not single
+	filters.visible = active
+	commands.visible = active
+	build_info.visible = building
+	plans.visible = building
+	if building:
+		plans.position.x = 260 if single else 170
+		var columns := 6 if single and bar.size.x < 900 else 8
+		if plans.columns != columns:
+			plans.columns = columns
+			plans.reset_size()
+		if game.research == null and not plans.expanded and choice in plans.buttons and not plans.buttons[choice].visible:
+			plans.show_all_plans(true)
+		plans.refresh(game, choice)
+		page.text = "可建" if plans.expanded else "全部"
+		build_status.text = _construction_status(game)
+	elif active:
+		for i in units.size():
+			var unit := units[i]
+			_icons[i].texture = _textures[_portrait(unit)]
+			_bars[i].size.x = 30.0 * unit.health / unit.data.hp
+		_enable("return", units.any(func(u): return u.cargo_material > 0))
+		_enable("cancel", not choice.is_empty() or units.any(func(u): return not u.orders.is_empty()))
+		_enable("build", game.active_map == 0)
+		_enable("repair", game.active_map == 0)
+		_enable("leave", game.active_map != RtsMatch.CityConnections.FIELD)
+
+
+func _enable(id: String, enabled: bool) -> void:
+	var btn := commands.get_node(id) as Button
+	btn.disabled = not enabled
+	btn.material = null if enabled else Art.gray()

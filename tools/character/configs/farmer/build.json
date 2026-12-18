@@ -1,0 +1,85 @@
+{
+  "name": "farmer",
+  "output": "client/assets/characters/farmer",
+  "body": {
+    "source": ".asset/source/characters/farmer/farmer_body.fbx",
+    "height_m": 1.7,
+    "target_tris": 5000,
+    "texture_size": 512,
+    "protect_share": 0.3
+  },
+  "budget": {
+    "max_tris": 6000,
+    "max_texture": 512,
+    "max_deform_bones": 30
+  },
+  "rig": {
+    "arm_down_deg": 8,
+    "overrides": {}
+  },
+  "props": {
+    "sources": [
+      {
+        "file": ".asset/source/characters/farmer/farmer_tools.fbx",
+        "texture_size": 512,
+        "parts_by_x": [
+          {
+            "name": "hoe",
+            "length_m": 1.35,
+            "grip": 0.12,
+            "target_tris": 200
+          },
+          {
+            "name": "shovel",
+            "length_m": 1.25,
+            "grip": 0.12,
+            "target_tris": 250
+          },
+          {
+            "name": "sickle",
+            "length_m": 0.55,
+            "grip": 0.2,
+            "target_tris": 200
+          }
+        ]
+      }
+    ],
+    "placeholders": {
+      "axe": "axe",
+      "hammer": "hammer",
+      "sack": "sack"
+    },
+    "attach": {
+      "sack": {
+        "bone": "Chest",
+        "at": "right_shoulder"
+      }
+    }
+  },
+  "animations": [
+    "idle",
+    "walk",
+    "carry_idle",
+    "carry_walk",
+    "chop",
+    "mine",
+    "farm",
+    "harvest",
+    "build",
+    "death"
+  ],
+  "action_props": {
+    "carry_idle": "sack",
+    "carry_walk": "sack",
+    "chop": "axe",
+    "mine": "shovel",
+    "farm": "hoe",
+    "harvest": "sickle",
+    "build": "hammer"
+  },
+  "two_hand_grip": {
+    "chop": 0.22,
+    "mine": 0.35,
+    "farm": 0.38
+  }
+}

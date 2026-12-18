@@ -1,0 +1,70 @@
+{
+  "name": "farmer",
+  "source": ".asset/source/characters/farmer/rigged/farmer_unirig_gpu.glb",
+  "output": "client/assets/characters/farmer",
+  "model_file": "farmer_rigged.glb",
+  "height_m": 1.7,
+  "budget": {
+    "max_tris": 6000,
+    "max_texture": 1024,
+    "max_deform_bones": 60
+  },
+  "bone_map": {
+    "bone_0": "Hips", "bone_1": "Spine", "bone_2": "Chest", "bone_3": "UpperChest",
+    "bone_4": "Neck", "bone_5": "Head",
+    "bone_6": "LeftShoulder", "bone_7": "LeftUpperArm", "bone_8": "LeftLowerArm", "bone_9": "LeftHand",
+    "bone_10": "LeftThumbMetacarpal", "bone_11": "LeftThumbProximal", "bone_12": "LeftThumbDistal",
+    "bone_13": "LeftIndexProximal", "bone_14": "LeftIndexIntermediate", "bone_15": "LeftIndexDistal",
+    "bone_16": "LeftMiddleProximal", "bone_17": "LeftMiddleIntermediate", "bone_18": "LeftMiddleDistal",
+    "bone_19": "LeftRingProximal", "bone_20": "LeftRingIntermediate", "bone_21": "LeftRingDistal",
+    "bone_22": "LeftLittleProximal", "bone_23": "LeftLittleIntermediate", "bone_24": "LeftLittleDistal",
+    "bone_25": "RightShoulder", "bone_26": "RightUpperArm", "bone_27": "RightLowerArm", "bone_28": "RightHand",
+    "bone_29": "RightThumbMetacarpal", "bone_30": "RightThumbProximal", "bone_31": "RightThumbDistal",
+    "bone_32": "RightIndexProximal", "bone_33": "RightIndexIntermediate", "bone_34": "RightIndexDistal",
+    "bone_35": "RightMiddleProximal", "bone_36": "RightMiddleIntermediate", "bone_37": "RightMiddleDistal",
+    "bone_38": "RightRingProximal", "bone_39": "RightRingIntermediate", "bone_40": "RightRingDistal",
+    "bone_41": "RightLittleProximal", "bone_42": "RightLittleIntermediate", "bone_43": "RightLittleDistal",
+    "bone_44": "LeftUpperLeg", "bone_45": "LeftLowerLeg", "bone_46": "LeftFoot", "bone_47": "LeftToes",
+    "bone_48": "RightUpperLeg", "bone_49": "RightLowerLeg", "bone_50": "RightFoot", "bone_51": "RightToes"
+  },
+  "rig": {
+    "arm_down_deg": 8,
+    "leg_out_deg": 2,
+    "reweight": {
+      "LeftUpperArm": [0.05, 0.1],
+      "RightUpperArm": [0.05, 0.1]
+    }
+  },
+  "props": {
+    "hat": {"file": "client/assets/characters/farmer/hat.glb", "bone": "Head", "place": "on_head"},
+    "basket": {"file": "client/assets/characters/farmer/basket.glb", "bone": "UpperChest", "place": "on_back"},
+    "hoe": {"file": "client/assets/characters/farmer/hoe.glb", "bone": "RightHandProp", "place": "in_hand"},
+    "shovel": {"file": "client/assets/characters/farmer/shovel.glb", "bone": "RightHandProp", "place": "in_hand"},
+    "sickle": {"file": "client/assets/characters/farmer/sickle.glb", "bone": "RightHandProp", "place": "in_hand"}
+  },
+  "animations": ["idle", "walk", "carry_idle", "carry_walk", "dig", "farm", "harvest", "feed", "death"],
+  "action_props": {
+    "carry_idle": ["basket", "hat"],
+    "carry_walk": ["basket", "hat"],
+    "dig": ["shovel", "hat"],
+    "farm": ["hoe", "hat"],
+    "harvest": ["sickle", "hat"],
+    "feed": ["hat"],
+    "death": ["hat"]
+  },
+  "drop_props": {
+    "death": {"hat": 0.25}
+  },
+  "grip": {
+    "carry_idle": ["Left", "Right"],
+    "carry_walk": ["Left", "Right"],
+    "dig": ["Left", "Right"],
+    "farm": ["Left", "Right"],
+    "harvest": ["Right"],
+    "feed": ["Left"]
+  },
+  "two_hand_grip": {
+    "dig": 0.32,
+    "farm": 0.38
+  }
+}

@@ -1,0 +1,799 @@
+class_name RtsUnit
+extends Node3D
+
+const Occlusion := preload("res://scripts/rts/map/structure_occlusion.gd")
+const SimRules := preload("res://scripts/sim/sim_rules.gd")
+const WorkerLoad := preload("res://scripts/rts/units/worker_load.gd")
+const WorkshopTools := preload("res://scripts/rts/units/workshop_tools.gd")
+const FacilityMotion := preload("res://scripts/rts/units/facility_motion.gd")
+# Normalized contact frames of the tools in farmer_work_rig.
+const Motion := preload("res://scripts/rts/units/worker_motion.gd")
+const TOOL_IMPACT := {"chop_tree_2": Motion.CONTACT / float(Motion.AXE), "kneel_hammer": 15.0 / 27.0, "shovel_swing": 0.675}
+const MILITARY := ["swordsman", "spearman", "archer", "general", "commander"]
+
+enum Walk { BLOCKED, MOVING, ARRIVED }
+
+var kind: String
+var side: int
+var map_index: int
+var data: Dictionary
+var health: float
+var _base_stats: Dictionary
+var research: RefCounted:
+	set(value):
+		research = value
+		refresh_research()
+var alive := true
+var in_training := false
+var orders: Array[RtsOrder] = []
+var labor_level := 1
+var labor_xp := 0
+var cargo_material := 0
+var material_kind := "wood"
+var indoors := false
+var interior: RtsStructure
+var plot_index := -1
+var plot_retry := 0.0
+var entered_facility := false
+var processing_goods := false:
+	set(value):
+		if processing_goods and not value and _tools != null:
+			_tools.stop()
+		processing_goods = value
+var _tools: WorkshopTools
+var _station_lane: Array[Vector3] = []
+var _station_index := 0
+var _station_slot := -1
+var resting := false
+var farm_working := false
+var cargo_food := 0
+var work_time := 0.0
+var harvest_clock := 0.0
+var swing_steps := 0
+var felling := false
+var cutting_tree: WoodSource
+var return_delay := 0.0
+var labor_progress := 0
+var field_steps := 0
+var field_stand := Vector2i(-1, -1)
+var field_action := ""
+var collecting_plot := false
+var waiting_material := false
+var delivery_target: RtsStructure
+var delivery_gate := Vector2i(-1, -1)
+var unload_time := 0.0
+var _lowering := -1.0
+var _load_visual: WorkerLoad
+var _chips: CPUParticles3D
+var _shaft: WoodSource
+var _shaft_progress := 0.0
+var _shaft_platform := Vector3.ZERO
+var _mining := false
+var _before_impact := false
+var cooldown := 0.0
+var bow_target: Node3D
+var _draw_time := 0.0
+var _release_time := 0.0
+var _nocked_arrow: Node3D
+var hungry := false
+var home_city := 0
+var commander: RtsUnit
+var assigned: RtsStructure
+var transient_target: Node3D
+var intent := ""
+var approach_area := Rect2i()
+var approach_goal := Vector2i(-1, -1)
+var _model: CharacterModel
+var _capture_meshes: Array[Node] = []
+var _capture_layers := 0
+var display_scale := 1.0
+var _ring: MeshInstance3D
+var _route: Array[Vector2i] = []
+var _goal := Vector2i(-1, -1)
+var _index := 0
+var _retry := 0.0
+var _subpixel := 0
+var _previous_pace := 0
+
+
+func configure(unit_kind: String, team: int, region: int, stats: Dictionary) -> void:
+	side = team
+	map_index = region
+	home_city = region
+	change_role(unit_kind, stats)
+
+
+func change_role(unit_kind: String, stats: Dictionary) -> void:
+	_tools = null
+	_load_visual = null
+	kind = unit_kind
+	data = stats
+	_base_stats = stats
+	health = float(stats.hp)
+	refresh_research()
+	if _model != null:
+		remove_child(_model)
+		_model.queue_free()
+	_model = CharacterModel.new()
+	add_child(_model)
+	display_scale = float(stats.get("display_scale", 1.0))
+	_model.scale = Vector3.ONE * (1.30 if kind == "commander" else 1.16) * display_scale
+	var asset := String(stats.model)
+	var directory := "res://assets/characters/" + asset
+	if asset.is_empty() or not FileAccess.file_exists(directory.path_join(asset + ".json")) or not _model.setup(directory):
+		_model.add_child(preload("res://scripts/rts/map/source_placeholder.gd").make(stats.label))
+	if kind == "worker" and stats.get("worker_hud", false) and _model.anim != null:
+		Motion.install(_model)
+		_model.anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		_model.anim.advance(0.0)
+	_nocked_arrow = _model.find_child("NockedArrow", true, false) as Node3D if kind == "archer" else null
+	_release_time = 0.0
+	if _nocked_arrow != null:
+		var samples: Array = _model.action_info("shoot").get("frame_times", [])
+		if not samples.is_empty():
+			_release_time = float(samples.back())
+	bow_target = null
+	if stats.has("team_color"):
+		_dress_team(stats.team_color)
+	_capture_meshes.clear()
+	if bool(stats.get("multi03_occlusion", false)):
+		_capture_meshes = _model.find_children("*", "MeshInstance3D", true, false)
+		for mesh: MeshInstance3D in _capture_meshes:
+			mesh.layers |= _capture_layers
+	else:
+		Occlusion.reveal_character(_model)
+	if _ring == null:
+		_ring = _make_ring()
+	_ring.scale = Vector3.ONE * display_scale
+	if stats.has("team_color"):
+		_ring.material_override.albedo_color = stats.team_color
+
+
+const CLOTHING := preload("res://scripts/rts/units/team_cloth.gdshader")
+static var _rest_maps := {}
+
+
+# Vertex-indexed rest positions follow the original skin and blend shapes.
+# Only override the material on this instance. Equipment and the imported mesh stay intact.
+func _dress_team(color: Color) -> void:
+	for node: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null or node.mesh.get_surface_count() != 1 or node.skin == null:
+			continue
+		var original := node.get_active_material(0) as StandardMaterial3D
+		if original == null or original.albedo_texture == null:
+			continue
+		var fabric := original.resource_name
+		if fabric not in ["farmer", "strategist", "spearman", "archer", "swordsman"]:
+			continue
+		var key := node.mesh.resource_path
+		if key.is_empty():
+			key = str(node.mesh.get_instance_id())
+		if not _rest_maps.has(key):
+			var vertices: PackedVector3Array = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			var positions := Image.create_empty(256, ceili(vertices.size() / 256.0), false, Image.FORMAT_RGF)
+			for i in vertices.size():
+				positions.set_pixel(i % 256, i >> 8, Color(absf(vertices[i].x), vertices[i].y, 0))
+			_rest_maps[key] = ImageTexture.create_from_image(positions)
+		var cloth := ShaderMaterial.new()
+		cloth.shader = CLOTHING
+		cloth.set_shader_parameter("rest_map", _rest_maps[key])
+		cloth.set_shader_parameter("base_map", original.albedo_texture)
+		cloth.set_shader_parameter("team", color)
+		cloth.set_shader_parameter("garment", 0 if fabric == "farmer" else (1 if fabric == "strategist" else 2))
+		node.set_surface_override_material(0, cloth)
+
+
+func set_team_color(color: Color) -> void:
+	_ring.material_override.albedo_color = color
+	for node: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null or node.mesh.get_surface_count() == 0:
+			continue
+		var material := node.get_surface_override_material(0) as ShaderMaterial
+		if material != null and material.shader == CLOTHING:
+			material.set_shader_parameter("team", color)
+
+
+func worker_modifier(family: int) -> int:
+	if kind != "worker" or research == null:
+		return 0
+	return research.modifier(family)
+
+
+func sight_radius() -> int:
+	# 443b80 / 5e8490. Workers also benefit from the archery sight bonus.
+	var base := 10 if kind == "worker" else 12
+	if research != null and (kind == "worker" or kind in MILITARY):
+		base += research.modifier(15)
+	return base
+
+
+func research_defense(ranged: bool) -> int:
+	# 5e8e40 uses shield for ranged attacks and armour for melee.
+	if research == null or kind not in MILITARY:
+		return 0
+	return research.modifier(13 if ranged else 14)
+
+
+func refresh_research() -> void:
+	if not alive or _base_stats.is_empty():
+		return
+	if kind in MILITARY:
+		# 5e9350 / 5e90d0. Always start from the shared, unmodified
+		# definition. Only bow attacks gain range with sight research.
+		data = _base_stats
+		if research != null:
+			data = _base_stats.duplicate()
+			var attack: int = research.modifier(12)
+			for key in ["damage", "min_damage", "max_damage"]:
+				if data.has(key):
+					data[key] += attack
+			if data.has("speed"):
+				data.speed += research.modifier(11)
+			if kind == "archer" and data.has("range"):
+				data.range += research.modifier(15)
+		return
+	# 480820/444c30 refresh existing workers proportionally. The shared
+	# role definition must keep the base HP for other factions and recruits.
+	if kind != "worker" or _base_stats.hp <= 0:
+		return
+	var previous := int(data.hp)
+	var maximum := int(_base_stats.hp) + worker_modifier(2)
+	if maximum == previous:
+		return
+	data = data.duplicate()
+	data.hp = maximum
+	health = floorf(minf(health, maximum) * maximum / previous)
+
+
+func carry_capacity(faction_carry_bonus := 0) -> int:
+	return SimRules.worker_carry_capacity(labor_level, faction_carry_bonus + worker_modifier(1))
+
+
+func set_occlusion_capture_layers(bits: int) -> void:
+	if bits == _capture_layers:
+		return
+	for mesh: MeshInstance3D in _capture_meshes:
+		mesh.layers = (mesh.layers & ~_capture_layers) | bits
+	_capture_layers = bits
+
+
+func farm_status() -> String:
+	if cargo_material > 0 and not collecting_plot:
+		return "运送"
+	if not entered_facility:
+		return "进驻"
+	if resting:
+		return "待命" if assigned.reserved_jobs.get(self, "") == "" else "休工"
+	if intent.begins_with("缺"):
+		return intent
+	if assigned.kind == "workshop":
+		return intent if processing_goods else "赶路"
+	if plot_index < 0:
+		return "待开工"
+	if not farm_working:
+		return "赶路"
+	return "养猪" if assigned.reserved_jobs[self] == "meat" else "种田"
+
+
+func gain_labor(amount: int) -> void:
+	var updated := SimRules.worker_gain_xp(labor_level, labor_xp, amount)
+	labor_level = int(updated["level"])
+	labor_xp = int(updated["experience"])
+
+
+func clear_orders() -> void:
+	orders.clear()
+	reset_task()
+
+
+func enter_facility(building: RtsStructure, slot: int, delta: float, seen: bool) -> bool:
+	# The walk grid ends at the door. Continue the visible journey down the
+	# aisle without reserving additional path cells inside the footprint.
+	if building.data.asset not in ["farm", "workshop_yard"]:
+		show_interior_visual(building, slot, seen)
+		return true
+	if interior != building:
+		interior = building
+		_station_lane.assign([position])
+		if building.kind == "workshop":
+			# Dismissal compacts the HUD, but the others can keep using
+			# their own mortars. Take the first available place on return.
+			var taken: Array[int] = []
+			for other: RtsUnit in building.reserved_jobs:
+				if other != self and other.interior == building:
+					taken.append(other._station_slot)
+			for i in RtsStructure.WORKSHOP_STATIONS.size():
+				if slot not in taken:
+					break
+				slot = (slot + 1) % RtsStructure.WORKSHOP_STATIONS.size()
+		_station_slot = slot
+		_station_index = 0
+		var model := building._model
+		if building.kind == "farm":
+			_station_lane.append(model.to_global(Vector3(-4.7, 0, 2.5)))
+			_station_lane.append(model.to_global(Vector3(-3.45, 0, 2.5)))
+		else:
+			_station_lane.append(model.to_global(Vector3(-0.18, 0, -0.51)))
+			# Pass beside the kiln, never through its central stack.
+			if slot == 1:
+				_station_lane.append(model.to_global(Vector3(-0.20, 0, -0.15)))
+				_station_lane.append(model.to_global(Vector3(-0.13, 0, -0.01)))
+			elif slot >= 3:
+				_station_lane.append(model.to_global(Vector3(0.065, 0, -0.44)))
+			_station_lane.append(building.workshop_spot(slot))
+	if _station_index < _station_lane.size() - 1:
+		visible = seen
+		if _walk_inside(_station_lane[_station_index + 1], delta):
+			_station_index += 1
+		return false
+	show_interior_visual(building, _station_slot, seen)
+	return true
+
+
+func pace() -> int:
+	# 444420 adds the faction's movement research before the load penalty.
+	var amount := int(data.get("speed", 3)) + worker_modifier(0)
+	return maxi(1, amount - int(cargo_material > 0 or cargo_food > 0))
+
+
+func travel_speed(diagonal := false) -> float:
+	if not data.get("worker_hud", false):
+		return float(data.get("speed", 3.0))
+	# 444420 and 6131d0. One tile is 32 pixels of 256 subunits each.
+	var stride := 90.0 * sqrt(2.0) if diagonal else 128.0
+	return float(pace()) * stride / (8192.0 * Motion.STEP)
+
+
+func walk_pixels(diagonal: bool) -> int:
+	# 612aa0 retains the low byte between ticks. 6131d0 clears it on
+	# a change of speed, for instance when the worker shoulders a load.
+	var current := pace()
+	if current != _previous_pace:
+		_previous_pace = current
+		_subpixel = 0
+	_subpixel += current * (90 if diagonal else 128)
+	var pixels := _subpixel >> 8
+	_subpixel &= 255
+	return pixels
+
+
+func _walk_inside(goal: Vector3, delta: float) -> bool:
+	var here := _model.global_position
+	var direction := goal - here
+	if direction.length_squared() > 0.001:
+		rotation.y = atan2(direction.x, direction.z)
+	_model.global_position = here.move_toward(goal, travel_speed() * delta)
+	play("carry_walk" if cargo_material > 0 else "walk")
+	return _model.global_position.is_equal_approx(goal)
+
+
+func exit_facility(delta: float) -> bool:
+	processing_goods = false
+	if _station_index <= 0:
+		return true
+	if interior.kind == "farm" or side == 0:
+		show()
+	if _walk_inside(_station_lane[_station_index - 1], delta):
+		_station_index -= 1
+	return _station_index == 0
+
+
+func show_interior_visual(building: RtsStructure, slot: int, visible_to_player: bool) -> void:
+	interior = building
+	if building.kind == "farm":
+		hide()
+	elif building.kind == "workshop" and building.data.asset == "workshop_yard":
+		# In the fitted courtyard, facing the cauldrons, clear of the chimney and roofs.
+		var spot := building.workshop_spot(slot)
+		var aim := building._model.to_global(Vector3(0.006, 0, -0.226))
+		rotation.y = atan2(aim.x - spot.x, aim.z - spot.z)
+		_model.position = to_local(spot)
+		visible = visible_to_player and not resting
+	else:
+		var offset := Vector3((slot % 3 - 1) * 1.2, 0, (floori(float(slot) / 3.0) - 1) * 0.95)
+		_model.position = to_local(building.global_position + offset)
+		visible = visible_to_player
+	if not processing_goods:
+		play("idle")
+
+
+func clear_interior_visual() -> void:
+	if interior == null:
+		return
+	interior = null
+	_station_index = 0
+	_station_slot = -1
+	_station_lane.clear()
+	_model.position = Vector3.ZERO
+
+
+func reset_task() -> void:
+	if _shaft != null:
+		_clear_mine()
+	if is_instance_valid(assigned):
+		assigned.reserved_jobs.erase(self)
+		# 411f80 / 42bd20 only clear the switch on the last departure.
+		if assigned.reserved_jobs.is_empty():
+			assigned.facility_started = false
+	assigned = null
+	plot_index = -1
+	plot_retry = 0.0
+	entered_facility = false
+	processing_goods = false
+	resting = false
+	farm_working = false
+	if indoors:
+		clear_interior_visual()
+		indoors = false
+		visible = alive and not in_training
+	swing_steps = 0
+	felling = false
+	reset_production()
+	cancel_bow()
+	transient_target = null
+	reset_path()
+	intent = ""
+	# Idle city units are skipped by the simulation after the last order.
+	if orders.is_empty() and alive and not in_training:
+		play("idle")
+
+
+func reset_production() -> void:
+	return_delay = 0.0
+	labor_progress = 0
+	field_steps = 0
+	field_stand = Vector2i(-1, -1)
+	field_action = ""
+	waiting_material = false
+	work_time = 0.0
+	harvest_clock = 0.0
+	collecting_plot = false
+
+
+func finish_order() -> void:
+	if not orders.is_empty():
+		orders.pop_front()
+	reset_task()
+
+
+func reset_path() -> void:
+	if is_instance_valid(cutting_tree):
+		cutting_tree.show_cutter(self, false)
+		cutting_tree = null
+	unload_time = 0.0
+	_lowering = -1.0
+	delivery_gate = Vector2i(-1, -1)
+	delivery_target = null
+	approach_area = Rect2i()
+	approach_goal = Vector2i(-1, -1)
+	_goal = Vector2i(-1, -1)
+	_route.clear()
+	_index = 0
+	_retry = 0.0
+
+
+func advance_worker_motion(delta: float) -> void:
+	var player := _model.anim
+	if player == null or player.callback_mode_process != AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
+		return
+	player.advance(delta)
+	if _lowering >= 0.0 and _load_visual != null and _model.current_action.contains("dropoff"):
+		_load_visual.lower(_model, _lowering)
+	if _model.current_action in ["chop_tree_2", "shovel_swing"]:
+		gather_impact(_model.current_action == "chop_tree_2")
+
+
+func play(action: String, period := 0.0, offset := 0.0) -> void:
+	if action != "shoot":
+		cancel_bow()
+	var name_to_play := action
+	if _model.anim == null:
+		return
+	if not _model.anim.has_animation(name_to_play):
+		name_to_play = "idle"
+	if _model.current_action != name_to_play:
+		_before_impact = false
+		if name_to_play == "chop_tree_2":
+			period = Motion.AXE * Motion.STEP
+		elif name_to_play == "shovel_swing":
+			period = 36 * Motion.STEP
+		elif name_to_play == "carry_walk":
+			period = Motion.CARRY * Motion.STEP
+		elif name_to_play == "walk" and kind == "worker":
+			period = Motion.WALK * Motion.STEP
+		elif name_to_play == "kneel_hammer" and period <= 0.0:
+			period = Motion.HAMMER * Motion.STEP
+		var speed := _model.anim.get_animation(name_to_play).length / period if period > 0 else 1.0
+		_model.play(name_to_play, speed, offset)
+	if kind == "worker" and _model.props.has("CarryBasket"):
+		var loaded := cargo_material > 0 and (name_to_play in ["carry_walk", "idle"] or name_to_play.contains("dropoff"))
+		if loaded and _load_visual == null:
+			_load_visual = WorkerLoad.new(_model)
+			_capture_meshes.append(_load_visual)
+			_load_visual.layers |= _capture_layers
+		if _load_visual != null:
+			_load_visual.display(_model, name_to_play, material_kind if loaded else "")
+
+
+func _lower_load(distance_left: float) -> void:
+	# Bend during the last stride rather than delaying the next job by
+	# the duration of a presentation clip. Keep the bundle on this actor.
+	var duration := 0.58
+	_lowering = clampf(1.0 - distance_left / (travel_speed() * duration), 0.0, 1.0)
+	var action := "dg-civilian-dropoff-dropoff-01"
+	if material_kind == "wood":
+		action = "dg-logger-shared-dropoff-inplace-01"
+	elif material_kind == "iron":
+		action = "dg-miner-shared-dropoff-inplace-01"
+	play(action, duration * (1.85 if material_kind == "wood" else 1.0))
+
+
+func unload(delta: float) -> bool:
+	# 43de70 acknowledges arrival. 44c3e0 credits the next dispatch.
+	if unload_time > 0.0:
+		return true
+	_lower_load(0.0)
+	unload_time = delta
+	return false
+
+
+func process_goods(job: String) -> void:
+	if processing_goods:
+		return
+	processing_goods = true
+	if not _model.props.has("Hammer"):
+		play("kneel_hammer" if job == "food" else "sow")
+		return
+	if _tools == null:
+		_tools = WorkshopTools.new(_model)
+	var action := "craft/pound" if job == "food" else "craft/stir"
+	play(action, FacilityMotion.POUND_TIME if job == "food" else FacilityMotion.BREW_TIME)
+	_tools.work(job)
+
+
+func work_field(action: String) -> void:
+	play(action, FacilityMotion.FIELD_TIME)
+
+
+func feed_hogs(side_length: int) -> void:
+	if not _model.props.has("SeedBasket"):
+		play("sow")
+		return
+	if _tools == null:
+		_tools = WorkshopTools.new(_model)
+	play("craft/feed%d" % side_length, FacilityMotion.FEED_TIME)
+
+
+# Keep the pathfinder's reserved J cell. The final step is a continuous
+# walk along the gallery beyond the boundary of the traversable grid.
+func enter_mine(source: WoodSource, delta: float) -> bool:
+	if source.mine == null:
+		return true
+	if _shaft != source:
+		_clear_mine()
+		_shaft = source
+		_mining = true
+		source.mine.change_crew(1)
+		_shaft_platform = position
+		_shaft_progress = 0.0
+	if _shaft_progress >= 1.0:
+		return true
+	var end := source.mine.work_position(position)
+	var duration := position.distance_to(end) / travel_speed()
+	_shaft_progress = minf(1.0, _shaft_progress + delta / maxf(duration, 0.01))
+	face(end)
+	_model.position = to_local(position.lerp(end, _shaft_progress))
+	play("walk")
+	return _shaft_progress >= 1.0
+
+
+func leave_mine(delta: float) -> bool:
+	if not is_instance_valid(_shaft):
+		return true
+	if _mining:
+		_shaft.mine.change_crew(-1)
+		_mining = false
+	var end := _shaft.mine.work_position(_shaft_platform)
+	var duration := _shaft_platform.distance_to(end) / travel_speed()
+	var moving := not position.is_equal_approx(_shaft_platform)
+	if moving:
+		duration *= 1.6
+	_shaft_progress = maxf(0.0, _shaft_progress - delta / maxf(duration, 0.01))
+	var foot := _shaft_platform.lerp(end, _shaft_progress)
+	if moving:
+		# The route is already advancing. Keep the visual on the tunnel
+		# centreline until it clears the lintel, then join the return path.
+		foot = foot.lerp(position, 1.0 - smoothstep(0.0, 0.68, _shaft_progress))
+	if not moving or _shaft_progress > 0.5:
+		face(position + (_shaft_platform - end))
+	_model.position = to_local(foot)
+	play("carry_walk" if cargo_material > 0 else "walk")
+	if _shaft_progress > 0.0:
+		return false
+	_clear_mine()
+	return true
+
+
+func _clear_mine() -> void:
+	if _mining and is_instance_valid(_shaft):
+		_shaft.mine.change_crew(-1)
+	_mining = false
+	_shaft = null
+	_shaft_progress = 0.0
+	_model.position = Vector3.ZERO
+
+
+func mine_position() -> Vector3:
+	return _model.global_position if _shaft != null else position
+
+
+func inside_mine() -> bool:
+	# The lintel masks the head as the worker crosses the last stretch of tunnel.
+	return is_instance_valid(_shaft) and _shaft.mine.to_local(_model.global_position).z < -0.7
+
+
+func gather_impact(wood: bool) -> void:
+	var anim := _model.anim
+	if anim == null or not anim.is_playing() or not TOOL_IMPACT.has(_model.current_action):
+		return
+	# Match the tool contact frame even when the sound effects are muted.
+	if anim.current_animation_position + 0.00001 < anim.current_animation_length * TOOL_IMPACT[_model.current_action]:
+		_before_impact = true
+		return
+	if not _before_impact:
+		return
+	_before_impact = false
+	if _chips == null:
+		_chips = CPUParticles3D.new()
+		_chips.emitting = false
+		_chips.one_shot = true
+		_chips.amount = 9
+		_chips.explosiveness = 0.9
+		_chips.lifetime = 0.38
+		_chips.spread = 63
+		_chips.direction = Vector3.UP
+		_chips.gravity = Vector3.DOWN * 8.5
+		_chips.initial_velocity_min = 0.9
+		_chips.initial_velocity_max = 2.3
+		_chips.angular_velocity_max = 560
+		_chips.angular_velocity_min = -420
+		_chips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var flake := BoxMesh.new()
+		flake.size = Vector3(0.045, 0.032, 0.125)
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flake.material = mat
+		_chips.mesh = flake
+		add_child(_chips)
+	_chips.position = to_local(Motion.tool_position(_model, wood))
+	_chips.color = Color("#ecbf85") if wood else Color("#ffe9a4")
+	_chips.restart()
+
+
+func strike() -> void:
+	if _model.anim != null and _model.anim.has_animation("attack"):
+		_model.anim.stop()
+		_model.play("attack")
+
+
+func ready_bow(target: Node3D, aim: Vector3) -> bool:
+	if _release_time <= 0.0 or _model.anim == null or not _model.anim.has_animation("shoot"):
+		return false
+	bow_target = target
+	_draw_time = 0.0
+	_model.anim.stop()
+	_model.play("shoot")
+	_model.anim.advance(0.0)
+	_model.anim.pause()
+	_pose_bow(aim, 0.0)
+	return true
+
+
+func draw_bow(aim: Vector3, delta: float) -> Vector3:
+	_draw_time += delta
+	_pose_bow(aim, minf(_draw_time, _release_time - 0.001))
+	if _draw_time < _release_time:
+		return Vector3.INF
+	var launch := _nocked_arrow.global_position
+	_model.anim.seek(_release_time, true)
+	bow_target = null
+	return launch
+
+
+func cancel_bow() -> void:
+	bow_target = null
+	_model.rotation.y = 0.0
+
+
+func _pose_bow(aim: Vector3, at: float) -> void:
+	_model.anim.seek(at, true)
+	var shaft := -_nocked_arrow.global_basis.x
+	var forward := Vector2(shaft.x, shaft.z).normalized()
+	var nock := _nocked_arrow.global_position - global_position
+	var across := Vector2(forward.y, -forward.x)
+	var delta := aim - global_position
+	var target := Vector2(delta.x, delta.z)
+	if target.length_squared() < 0.001:
+		return
+	# Rotate the authored shooting pose so the nock-to-tip line intersects the target.
+	var offset := across.dot(Vector2(nock.x, nock.z))
+	var yaw := atan2(target.x, target.y) - asin(clampf(offset / target.length(), -1.0, 1.0))
+	_model.rotation.y = wrapf(_model.rotation.y + yaw - atan2(forward.x, forward.y), -PI, PI)
+
+
+func select(value: bool) -> void:
+	if _ring != null:
+		# The Multi03 worker HUD draws a screen-space orange oval.
+		_ring.visible = value and alive and not in_training and not (kind == "worker" and data.get("worker_hud", false))
+
+
+func face(point: Vector3) -> void:
+	var horizontal := Vector2(point.x - position.x, point.z - position.z)
+	if horizontal.length_squared() > 0.001:
+		rotation.y = atan2(horizontal.x, horizontal.y)
+
+
+func walk(region: RtsRegion, goal: Vector2i, delta: float, preview_speed := -1.0) -> Walk:
+	_retry -= delta
+	if _goal != goal or (_index < _route.size() and not region.is_open(_route[_index])):
+		_route = region.route(position, goal)
+		_index = region.first_waypoint(position, _route)
+		_goal = goal
+		_retry = 0.35
+	elif _route.is_empty() and _retry <= 0.0:
+		_goal = Vector2i(-1, -1)
+		return Walk.BLOCKED
+	if _route.is_empty():
+		play("idle")
+		return Walk.MOVING
+	var time_left := delta
+	while _index < _route.size():
+		var point := region.cell_center(_route[_index])
+		var distance := Vector2(point.x - position.x, point.z - position.z).length()
+		var discrete := bool(data.get("worker_hud", false))
+		var speed := preview_speed if preview_speed >= 0.0 else travel_speed()
+		var left := time_left * speed
+		if discrete:
+			var diagonal := absf(point.x - position.x) > 0.001 and absf(point.z - position.z) > 0.001
+			var pixels := walk_pixels(diagonal)
+			speed = travel_speed(diagonal)
+			left = pixels * (sqrt(2.0) if diagonal else 1.0) / 32.0
+			if pixels == 0:
+				return Walk.MOVING
+		face(point)
+		if distance > left + 0.0001:
+			position = region.surface_position(position.lerp(point, left / distance))
+			var remaining := position.distance_to(region.cell_center(goal))
+			if delivery_target != null and goal == approach_goal and cargo_material > 0 \
+					and _index >= _route.size() - 2 and remaining <= 0.58 * speed:
+				_lower_load(remaining)
+			else:
+				play("carry_walk" if cargo_material > 0 or cargo_food > 0 else "walk")
+			return Walk.MOVING
+		position = point
+		time_left -= distance / maxf(0.001, speed)
+		_index += 1
+		if discrete and _index < _route.size():
+			# Centre of the next tile. Only the fractional byte carries over.
+			return Walk.MOVING
+	return Walk.ARRIVED
+
+
+func _make_ring() -> MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.56
+	mesh.outer_radius = 0.65
+	mesh.rings = 20
+	mesh.ring_segments = 6
+	ring.mesh = mesh
+	var ink := StandardMaterial3D.new()
+	ink.albedo_color = Color("#49a4d0")
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = ink
+	ring.position.y = 0.055
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.hide()
+	add_child(ring)
+	return ring

@@ -1,0 +1,244 @@
+{
+  "model_source": {
+    "path": "DATA/MODEL.MDL",
+    "sha256": "56473a18b6a5e72882d3491fe93b3480407bbe2753f8efd42b04f8b8f7ff956a"
+  },
+  "mask_layout": {
+    "dimensions_offset_in_record": [
+      "0xAC",
+      "0xB0"
+    ],
+    "sprite_id_offset_in_record": "0xA0",
+    "grid_offset_in_record": "0xB4",
+    "row_cells": 32,
+    "bytes_per_cell": 2,
+    "grid_origin_offsets_in_record": [
+      "0x5FC",
+      "0x600"
+    ],
+    "checked_by_instructions": [
+      "0x40B2E2",
+      "0x40B2F9",
+      "0x40B30C",
+      "0x40B311",
+      "0x40B362"
+    ]
+  },
+  "original_orientation": {
+    "yaw_degrees_verified": false,
+    "verified_directional_model_variants": {
+      "wall": [
+        49,
+        50
+      ],
+      "wharf": [
+        137,
+        138,
+        139,
+        140
+      ],
+      "pigpen": [
+        169,
+        170
+      ]
+    }
+  },
+  "sprite_canvas": {
+    "source": ".asset/素材参考/原版图片导出/建筑与构件",
+    "scope": "available PNG canvas sizes in the existing group-0 index"
+  },
+  "current_godot_mission": {
+    "path": "client/data/mvp/mission.json",
+    "buildings": {
+      "house": {
+        "label": "民居",
+        "footprint_cells": [
+          7,
+          7
+        ],
+        "glb_path": "client/assets/buildings/house/house.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "barracks": {
+        "label": "刀兵营",
+        "footprint_cells": [
+          10,
+          10
+        ],
+        "glb_path": "client/assets/buildings/barracks/barracks.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "farm": {
+        "label": "农场",
+        "footprint_cells": [
+          11,
+          9
+        ],
+        "glb_path": "client/assets/buildings/farm/farm.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "workshop": {
+        "label": "作坊",
+        "footprint_cells": [
+          10,
+          9
+        ],
+        "glb_path": "client/assets/buildings/workshop/workshop.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "warehouse": {
+        "label": "仓库",
+        "footprint_cells": [
+          14,
+          17
+        ],
+        "glb_path": "client/assets/buildings/granary/granary.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "arch": {
+        "label": "牌楼",
+        "footprint_cells": [
+          19,
+          18
+        ],
+        "glb_path": "client/assets/buildings/recruitment_arch/recruitment_arch.glb",
+        "asset_yaw_degrees": 62
+      },
+      "office": {
+        "label": "县衙",
+        "footprint_cells": [
+          26,
+          26
+        ],
+        "glb_path": "client/assets/buildings/county_office/county_office.glb",
+        "asset_yaw_degrees": 61
+      },
+      "camp": {
+        "label": "行营",
+        "footprint_cells": [
+          6,
+          6
+        ],
+        "glb_path": null,
+        "asset_yaw_degrees": null
+      },
+      "gate": {
+        "label": "城门",
+        "footprint_cells": [
+          2,
+          5
+        ],
+        "glb_path": null,
+        "asset_yaw_degrees": null
+      },
+      "spear_barracks": {
+        "label": "枪兵营",
+        "footprint_cells": [
+          10,
+          10
+        ],
+        "glb_path": "client/assets/buildings/barracks/barracks.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "bow_barracks": {
+        "label": "弓兵营",
+        "footprint_cells": [
+          10,
+          10
+        ],
+        "glb_path": "client/assets/buildings/barracks/barracks.glb",
+        "asset_yaw_degrees": -45.0
+      },
+      "village": {
+        "label": "村庄",
+        "footprint_cells": [
+          6,
+          5
+        ],
+        "glb_path": null,
+        "asset_yaw_degrees": null
+      }
+    }
+  },
+  "original_records": [
+    {"record_index": 0, "model_name": "客栈", "record_file_offset": 4, "footprint_bounds_cells": [15, 10], "footprint_bounds_area_cells": 150, "mask_flag_0x80_cells": 118, "mask_flags_0x84_cells": 20, "sprite_resource_id": 1002, "group_0_frame_canvases_px": [[500, 310]]},
+    {"record_index": 1, "model_name": "刀兵营", "record_file_offset": 1784, "footprint_bounds_cells": [15, 11], "footprint_bounds_area_cells": 165, "mask_flag_0x80_cells": 116, "mask_flags_0x84_cells": 41, "sprite_resource_id": 1214, "group_0_frame_canvases_px": [[450, 300]]},
+    {"record_index": 2, "model_name": "枪兵营", "record_file_offset": 3564, "footprint_bounds_cells": [12, 11], "footprint_bounds_area_cells": 132, "mask_flag_0x80_cells": 95, "mask_flags_0x84_cells": 25, "sprite_resource_id": 1215, "group_0_frame_canvases_px": [[405, 310]]},
+    {"record_index": 3, "model_name": "弓兵营", "record_file_offset": 5344, "footprint_bounds_cells": [13, 12], "footprint_bounds_area_cells": 156, "mask_flag_0x80_cells": 91, "mask_flags_0x84_cells": 31, "sprite_resource_id": 1216, "group_0_frame_canvases_px": [[430, 330], [430, 340]]},
+    {"record_index": 4, "model_name": "寺庙", "record_file_offset": 7124, "footprint_bounds_cells": [19, 16], "footprint_bounds_area_cells": 304, "mask_flag_0x80_cells": 193, "mask_flags_0x84_cells": 40, "sprite_resource_id": 1104, "group_0_frame_canvases_px": [[600, 510]]},
+    {"record_index": 5, "model_name": "仓库", "record_file_offset": 8904, "footprint_bounds_cells": [12, 8], "footprint_bounds_area_cells": 96, "mask_flag_0x80_cells": 71, "mask_flags_0x84_cells": 31, "sprite_resource_id": 1017, "group_0_frame_canvases_px": [[370, 260]]},
+    {"record_index": 6, "model_name": "兵器厂", "record_file_offset": 10684, "footprint_bounds_cells": [16, 12], "footprint_bounds_area_cells": 192, "mask_flag_0x80_cells": 152, "mask_flags_0x84_cells": 42, "sprite_resource_id": 1027, "group_0_frame_canvases_px": [[540, 380]]},
+    {"record_index": 7, "model_name": "县衙", "record_file_offset": 12464, "footprint_bounds_cells": [23, 16], "footprint_bounds_area_cells": 368, "mask_flag_0x80_cells": 276, "mask_flags_0x84_cells": 65, "sprite_resource_id": 1018, "group_0_frame_canvases_px": [[751, 527]]},
+    {"record_index": 8, "model_name": "民居", "record_file_offset": 14244, "footprint_bounds_cells": [10, 8], "footprint_bounds_area_cells": 80, "mask_flag_0x80_cells": 64, "mask_flags_0x84_cells": 7, "sprite_resource_id": 1103, "group_0_frame_canvases_px": [[283, 286]]},
+    {"record_index": 16, "model_name": "市场", "record_file_offset": 28484, "footprint_bounds_cells": [12, 12], "footprint_bounds_area_cells": 144, "mask_flag_0x80_cells": 97, "mask_flags_0x84_cells": 33, "sprite_resource_id": 1019, "group_0_frame_canvases_px": [[404, 334]]},
+    {"record_index": 34, "model_name": "作坊", "record_file_offset": 37708, "footprint_bounds_cells": [17, 11], "footprint_bounds_area_cells": 187, "mask_flag_0x80_cells": 140, "mask_flags_0x84_cells": 37, "sprite_resource_id": 1208, "group_0_frame_canvases_px": [[535, 310]]},
+    {"record_index": 35, "model_name": "农场", "record_file_offset": 39488, "footprint_bounds_cells": [11, 8], "footprint_bounds_area_cells": 88, "mask_flag_0x80_cells": 59, "mask_flags_0x84_cells": 19, "sprite_resource_id": 1004, "group_0_frame_canvases_px": [[359, 212]]},
+    {"record_index": 36, "model_name": "田地", "record_file_offset": 41268, "footprint_bounds_cells": [6, 3], "footprint_bounds_area_cells": 18, "mask_flag_0x80_cells": 14, "mask_flags_0x84_cells": 14, "sprite_resource_id": 1003, "group_0_frame_canvases_px": [[192, 96]]},
+    {"record_index": 37, "model_name": "牌楼", "record_file_offset": 43048, "footprint_bounds_cells": [15, 12], "footprint_bounds_area_cells": 180, "mask_flag_0x80_cells": 126, "mask_flags_0x84_cells": 52, "sprite_resource_id": 1209, "group_0_frame_canvases_px": [[480, 350]]},
+    {"record_index": 38, "model_name": "马棚", "record_file_offset": 44828, "footprint_bounds_cells": [11, 8], "footprint_bounds_area_cells": 88, "mask_flag_0x80_cells": 73, "mask_flags_0x84_cells": 33, "sprite_resource_id": 1207, "group_0_frame_canvases_px": [[410, 270]]},
+    {"record_index": 39, "model_name": "行营", "record_file_offset": 46608, "footprint_bounds_cells": [14, 8], "footprint_bounds_area_cells": 112, "mask_flag_0x80_cells": 92, "mask_flags_0x84_cells": 40, "sprite_resource_id": 1210, "group_0_frame_canvases_px": [[470, 240]]},
+    {"record_index": 43, "model_name": "翰林院", "record_file_offset": 49360, "footprint_bounds_cells": [18, 14], "footprint_bounds_area_cells": 252, "mask_flag_0x80_cells": 199, "mask_flags_0x84_cells": 38, "sprite_resource_id": 1000, "group_0_frame_canvases_px": [[590, 400]]},
+    {"record_index": 48, "model_name": "城市", "record_file_offset": 55388, "footprint_bounds_cells": [20, 15], "footprint_bounds_area_cells": 300, "mask_flag_0x80_cells": 213, "mask_flags_0x84_cells": 57, "sprite_resource_id": 1211, "group_0_frame_canvases_px": [[660, 470]]},
+    {"record_index": 49, "model_name": "城墙(左)", "record_file_offset": 57168, "footprint_bounds_cells": [4, 10], "footprint_bounds_area_cells": 40, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 10, "sprite_resource_id": 1300, "group_0_frame_canvases_px": [[128, 320]]},
+    {"record_index": 50, "model_name": "城墙(右)", "record_file_offset": 58948, "footprint_bounds_cells": [4, 10], "footprint_bounds_area_cells": 40, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 10, "sprite_resource_id": 1301, "group_0_frame_canvases_px": [[128, 320]]},
+    {"record_index": 51, "model_name": "城门", "record_file_offset": 60728, "footprint_bounds_cells": [16, 16], "footprint_bounds_area_cells": 256, "mask_flag_0x80_cells": 241, "mask_flags_0x84_cells": 113, "sprite_resource_id": 1306, "group_0_frame_canvases_px": [[512, 608]]},
+    {"record_index": 52, "model_name": "城楼", "record_file_offset": 62508, "footprint_bounds_cells": [10, 14], "footprint_bounds_area_cells": 140, "mask_flag_0x80_cells": 109, "mask_flags_0x84_cells": 37, "sprite_resource_id": 1312, "group_0_frame_canvases_px": [[320, 416]]},
+    {"record_index": 54, "model_name": "牛棚", "record_file_offset": 64652, "footprint_bounds_cells": [32, 14], "footprint_bounds_area_cells": 448, "mask_flag_0x80_cells": 135, "mask_flags_0x84_cells": 45, "sprite_resource_id": 1312, "group_0_frame_canvases_px": [[320, 416]]},
+    {"record_index": 71, "model_name": "寨 左上门上", "record_file_offset": 89208, "footprint_bounds_cells": [7, 7], "footprint_bounds_area_cells": 49, "mask_flag_0x80_cells": 32, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1401, "group_0_frame_canvases_px": [[192, 192]]},
+    {"record_index": 72, "model_name": "寨 左下门上", "record_file_offset": 90988, "footprint_bounds_cells": [6, 7], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 32, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1402, "group_0_frame_canvases_px": [[192, 192]]},
+    {"record_index": 73, "model_name": "寨 右上门上", "record_file_offset": 92768, "footprint_bounds_cells": [6, 7], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 33, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1403, "group_0_frame_canvases_px": [[192, 192]]},
+    {"record_index": 74, "model_name": "寨 左下门下", "record_file_offset": 94548, "footprint_bounds_cells": [7, 8], "footprint_bounds_area_cells": 56, "mask_flag_0x80_cells": 35, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1404, "group_0_frame_canvases_px": [[159, 224]]},
+    {"record_index": 75, "model_name": "寨 右上门下", "record_file_offset": 96328, "footprint_bounds_cells": [6, 8], "footprint_bounds_area_cells": 48, "mask_flag_0x80_cells": 33, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1405, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 76, "model_name": "寨 右下门上", "record_file_offset": 98108, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 35, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1406, "group_0_frame_canvases_px": [[160, 224]]},
+    {"record_index": 77, "model_name": "寨 右下门下", "record_file_offset": 99888, "footprint_bounds_cells": [6, 8], "footprint_bounds_area_cells": 48, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1407, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 78, "model_name": "寨 下角内", "record_file_offset": 101668, "footprint_bounds_cells": [7, 7], "footprint_bounds_area_cells": 49, "mask_flag_0x80_cells": 37, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1408, "group_0_frame_canvases_px": [[160, 224]]},
+    {"record_index": 79, "model_name": "寨 左角内", "record_file_offset": 103448, "footprint_bounds_cells": [7, 8], "footprint_bounds_area_cells": 56, "mask_flag_0x80_cells": 39, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1409, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 80, "model_name": "寨 右上门下大", "record_file_offset": 105228, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 34, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1410, "group_0_frame_canvases_px": [[192, 160]]},
+    {"record_index": 81, "model_name": "寨 右上门上大", "record_file_offset": 107008, "footprint_bounds_cells": [6, 6], "footprint_bounds_area_cells": 36, "mask_flag_0x80_cells": 29, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1411, "group_0_frame_canvases_px": [[192, 160]]},
+    {"record_index": 82, "model_name": "寨 左下门上大", "record_file_offset": 108788, "footprint_bounds_cells": [6, 6], "footprint_bounds_area_cells": 36, "mask_flag_0x80_cells": 29, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1412, "group_0_frame_canvases_px": [[192, 160]]},
+    {"record_index": 83, "model_name": "寨 右下门上大", "record_file_offset": 110568, "footprint_bounds_cells": [7, 7], "footprint_bounds_area_cells": 49, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1413, "group_0_frame_canvases_px": [[160, 192]]},
+    {"record_index": 84, "model_name": "寨 右下门下大新", "record_file_offset": 112348, "footprint_bounds_cells": [9, 6], "footprint_bounds_area_cells": 54, "mask_flag_0x80_cells": 39, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1414, "group_0_frame_canvases_px": [[224, 192]]},
+    {"record_index": 106, "model_name": "关", "record_file_offset": 151508, "footprint_bounds_cells": [17, 15], "footprint_bounds_area_cells": 255, "mask_flag_0x80_cells": 201, "mask_flags_0x84_cells": 63, "sprite_resource_id": 1213, "group_0_frame_canvases_px": [[544, 448]]},
+    {"record_index": 107, "model_name": "寨 左上门下", "record_file_offset": 153288, "footprint_bounds_cells": [6, 8], "footprint_bounds_area_cells": 48, "mask_flag_0x80_cells": 34, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1400, "group_0_frame_canvases_px": [[192, 256]]},
+    {"record_index": 108, "model_name": "寨 左上门下大", "record_file_offset": 155068, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 34, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1415, "group_0_frame_canvases_px": [[224, 192]]},
+    {"record_index": 109, "model_name": "寨 左上门上大", "record_file_offset": 156848, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 33, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1416, "group_0_frame_canvases_px": [[192, 160]]},
+    {"record_index": 110, "model_name": "寨 右下门下大", "record_file_offset": 158628, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 33, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1417, "group_0_frame_canvases_px": [[224, 192]]},
+    {"record_index": 111, "model_name": "寨 左下", "record_file_offset": 160408, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1418, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 112, "model_name": "寨 右下", "record_file_offset": 162188, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1419, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 113, "model_name": "寨 左上", "record_file_offset": 163968, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1420, "group_0_frame_canvases_px": [[64, 128]]},
+    {"record_index": 114, "model_name": "寨 右上", "record_file_offset": 165748, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1421, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 115, "model_name": "寨 右角内", "record_file_offset": 167528, "footprint_bounds_cells": [6, 8], "footprint_bounds_area_cells": 48, "mask_flag_0x80_cells": 34, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1422, "group_0_frame_canvases_px": [[192, 256]]},
+    {"record_index": 116, "model_name": "寨 上角内", "record_file_offset": 169308, "footprint_bounds_cells": [8, 7], "footprint_bounds_area_cells": 56, "mask_flag_0x80_cells": 38, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1423, "group_0_frame_canvases_px": [[224, 256]]},
+    {"record_index": 117, "model_name": "大寨", "record_file_offset": 171088, "footprint_bounds_cells": [11, 11], "footprint_bounds_area_cells": 121, "mask_flag_0x80_cells": 91, "mask_flags_0x84_cells": 3, "sprite_resource_id": 1213, "group_0_frame_canvases_px": [[544, 448]]},
+    {"record_index": 118, "model_name": "垛楼", "record_file_offset": 172868, "footprint_bounds_cells": [12, 15], "footprint_bounds_area_cells": 180, "mask_flag_0x80_cells": 146, "mask_flags_0x84_cells": 68, "sprite_resource_id": 1510, "group_0_frame_canvases_px": []},
+    {"record_index": 119, "model_name": "寨 右角外", "record_file_offset": 174648, "footprint_bounds_cells": [7, 7], "footprint_bounds_area_cells": 49, "mask_flag_0x80_cells": 34, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1424, "group_0_frame_canvases_px": [[192, 256]]},
+    {"record_index": 120, "model_name": "寨 下角外", "record_file_offset": 176428, "footprint_bounds_cells": [8, 7], "footprint_bounds_area_cells": 56, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1425, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 121, "model_name": "寨 左角外", "record_file_offset": 178208, "footprint_bounds_cells": [7, 7], "footprint_bounds_area_cells": 49, "mask_flag_0x80_cells": 36, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1426, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 122, "model_name": "寨 上角外", "record_file_offset": 179988, "footprint_bounds_cells": [8, 8], "footprint_bounds_area_cells": 64, "mask_flag_0x80_cells": 44, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1427, "group_0_frame_canvases_px": [[192, 224]]},
+    {"record_index": 130, "model_name": "城楼(右)", "record_file_offset": 185652, "footprint_bounds_cells": [9, 12], "footprint_bounds_area_cells": 108, "mask_flag_0x80_cells": 93, "mask_flags_0x84_cells": 13, "sprite_resource_id": 1313, "group_0_frame_canvases_px": [[320, 416]]},
+    {"record_index": 131, "model_name": "城楼(左)", "record_file_offset": 187432, "footprint_bounds_cells": [10, 14], "footprint_bounds_area_cells": 140, "mask_flag_0x80_cells": 114, "mask_flags_0x84_cells": 15, "sprite_resource_id": 1314, "group_0_frame_canvases_px": [[320, 416]]},
+    {"record_index": 136, "model_name": "造船厂", "record_file_offset": 190548, "footprint_bounds_cells": [15, 11], "footprint_bounds_area_cells": 165, "mask_flag_0x80_cells": 113, "mask_flags_0x84_cells": 36, "sprite_resource_id": 1521, "group_0_frame_canvases_px": [[470, 310]]},
+    {"record_index": 137, "model_name": "码头右下", "record_file_offset": 192328, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 4, "sprite_resource_id": 1524, "group_0_frame_canvases_px": [[192, 128]]},
+    {"record_index": 138, "model_name": "码头左下", "record_file_offset": 194108, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 4, "sprite_resource_id": 1522, "group_0_frame_canvases_px": [[173, 127]]},
+    {"record_index": 139, "model_name": "码头右上", "record_file_offset": 195888, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 4, "sprite_resource_id": 1525, "group_0_frame_canvases_px": [[173, 127]]},
+    {"record_index": 140, "model_name": "码头左上", "record_file_offset": 197668, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 4, "sprite_resource_id": 1523, "group_0_frame_canvases_px": [[173, 127]]},
+    {"record_index": 141, "model_name": "佛像0", "record_file_offset": 199448, "footprint_bounds_cells": [4, 5], "footprint_bounds_area_cells": 20, "mask_flag_0x80_cells": 18, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1527, "group_0_frame_canvases_px": [[96, 114]]},
+    {"record_index": 142, "model_name": "佛像1", "record_file_offset": 201228, "footprint_bounds_cells": [4, 5], "footprint_bounds_area_cells": 20, "mask_flag_0x80_cells": 18, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1526, "group_0_frame_canvases_px": [[96, 114]]},
+    {"record_index": 143, "model_name": "佛像2", "record_file_offset": 203008, "footprint_bounds_cells": [4, 5], "footprint_bounds_area_cells": 20, "mask_flag_0x80_cells": 18, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1528, "group_0_frame_canvases_px": [[96, 114]]},
+    {"record_index": 145, "model_name": "村落", "record_file_offset": 205152, "footprint_bounds_cells": [14, 10], "footprint_bounds_area_cells": 140, "mask_flag_0x80_cells": 103, "mask_flags_0x84_cells": 39, "sprite_resource_id": 1217, "group_0_frame_canvases_px": [[480, 270]]},
+    {"record_index": 169, "model_name": "猪圈右下", "record_file_offset": 245000, "footprint_bounds_cells": [8, 5], "footprint_bounds_area_cells": 40, "mask_flag_0x80_cells": 29, "mask_flags_0x84_cells": 13, "sprite_resource_id": 1006, "group_0_frame_canvases_px": [[230, 148]]},
+    {"record_index": 170, "model_name": "猪圈左下", "record_file_offset": 246780, "footprint_bounds_cells": [7, 6], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 30, "mask_flags_0x84_cells": 11, "sprite_resource_id": 1005, "group_0_frame_canvases_px": [[209, 138]]},
+    {"record_index": 180, "model_name": "监狱", "record_file_offset": 254628, "footprint_bounds_cells": [14, 10], "footprint_bounds_area_cells": 140, "mask_flag_0x80_cells": 118, "mask_flags_0x84_cells": 25, "sprite_resource_id": 1002, "group_0_frame_canvases_px": [[500, 310]]},
+    {"record_index": 181, "model_name": "升级场", "record_file_offset": 256408, "footprint_bounds_cells": [16, 13], "footprint_bounds_area_cells": 208, "mask_flag_0x80_cells": 123, "mask_flags_0x84_cells": 39, "sprite_resource_id": 20, "group_0_frame_canvases_px": [[520, 362]]},
+    {"record_index": 182, "model_name": "岗楼", "record_file_offset": 258188, "footprint_bounds_cells": [6, 7], "footprint_bounds_area_cells": 42, "mask_flag_0x80_cells": 29, "mask_flags_0x84_cells": 14, "sprite_resource_id": 1400, "group_0_frame_canvases_px": [[192, 256]]},
+    {"record_index": 217, "model_name": "民居1", "record_file_offset": 309040, "footprint_bounds_cells": [9, 9], "footprint_bounds_area_cells": 81, "mask_flag_0x80_cells": 64, "mask_flags_0x84_cells": 7, "sprite_resource_id": 1999, "group_0_frame_canvases_px": [[283, 286]]},
+    {"record_index": 244, "model_name": "寨 下面左", "record_file_offset": 345532, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1418, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 245, "model_name": "寨 下面左1", "record_file_offset": 347312, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1421, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 246, "model_name": "寨 下面右", "record_file_offset": 349092, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1419, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 247, "model_name": "寨 下面右1", "record_file_offset": 350872, "footprint_bounds_cells": [4, 3], "footprint_bounds_area_cells": 12, "mask_flag_0x80_cells": 10, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1420, "group_0_frame_canvases_px": [[64, 128]]},
+    {"record_index": 269, "model_name": "新寨子0", "record_file_offset": 388576, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1428, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 270, "model_name": "新寨子1", "record_file_offset": 390356, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1429, "group_0_frame_canvases_px": [[64, 96]]},
+    {"record_index": 271, "model_name": "新寨子2", "record_file_offset": 392136, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1460, "group_0_frame_canvases_px": [[64, 128]]},
+    {"record_index": 272, "model_name": "新寨子3", "record_file_offset": 393916, "footprint_bounds_cells": [4, 4], "footprint_bounds_area_cells": 16, "mask_flag_0x80_cells": 12, "mask_flags_0x84_cells": 0, "sprite_resource_id": 1461, "group_0_frame_canvases_px": [[64, 96]]}
+  ]
+}

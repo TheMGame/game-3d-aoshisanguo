@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "items": {
+    "rush_fiber": {"label": "蒲丝", "kind": "stock", "behavior_ids": ["gather"]},
+    "bog_ore": {"label": "沼铁砂", "kind": "stock", "behavior_ids": ["gather"]},
+    "dry_ration": {"label": "炊饼", "kind": "stock", "behavior_ids": ["craft", "train"]},
+    "reed_guard": {"label": "蒲编护臂", "kind": "equipment", "stack_limit": 1, "equipment": {"slot": "arms", "armor_bonus": 2}, "behavior_ids": ["craft", "equip"]},
+    "salve": {"label": "白芷散", "kind": "consumable", "stack_limit": 4, "consumable": {"heal_hp": 22, "cooldown_s": 16}, "behavior_ids": ["craft", "use_item"]}
+  },
+  "units": {
+    "reed_worker": {"label": "苇滩采工", "hp": 84, "speed": 3.8, "armor": 0, "vision": 9, "population": 1, "train_seconds": 13, "cost": {"dry_ration": 18}, "carry_capacity": 12, "behavior_ids": ["move", "gather", "build", "equip", "use_item"]},
+    "ford_guard": {"label": "渡口戍卒", "hp": 146, "speed": 3.2, "armor": 3, "vision": 10, "population": 1, "train_seconds": 23, "cost": {"dry_ration": 26, "bog_ore": 14}, "attack": {"damage": 17, "range": 1.9, "period_s": 1.6, "windup_s": 0.35}, "behavior_ids": ["move", "attack", "equip", "use_item"]},
+    "lantern_captain": {"label": "灯巡队长", "hp": 232, "speed": 3.5, "armor": 4, "vision": 14, "population": 2, "train_seconds": 38, "cost": {"dry_ration": 52, "bog_ore": 27}, "attack": {"damage": 24, "range": 2.1, "period_s": 1.4, "windup_s": 0.4}, "behavior_ids": ["move", "attack", "equip", "use_item"]}
+  },
+  "buildings": {
+    "waterside_depot": {"label": "埠口货栈", "hp": 610, "build_seconds": 19, "footprint": [4, 3], "cost": {"rush_fiber": 44}, "accepts_stock": ["rush_fiber", "bog_ore", "dry_ration"], "behavior_ids": ["build", "deposit"]},
+    "watch_compound": {"label": "巡堤营棚", "hp": 850, "build_seconds": 34, "footprint": [5, 4], "cost": {"rush_fiber": 76, "bog_ore": 30}, "train_queue": {"capacity": 4, "unit_ids": ["reed_worker", "ford_guard", "lantern_captain"]}, "behavior_ids": ["build", "train"]},
+    "reed_kiln": {
+      "label": "暖泥灶坊",
+      "hp": 520,
+      "build_seconds": 28,
+      "footprint": [4, 4],
+      "cost": {"rush_fiber": 58, "bog_ore": 12},
+      "recipes": {
+        "ration_batch": {"seconds": 8, "cost": {"rush_fiber": 4}, "output_item": "dry_ration", "output_quantity": 6},
+        "arm_guard": {"seconds": 17, "cost": {"rush_fiber": 7, "bog_ore": 2}, "output_item": "reed_guard", "output_quantity": 1},
+        "salve_pouch": {"seconds": 11, "cost": {"rush_fiber": 3, "dry_ration": 2}, "output_item": "salve", "output_quantity": 2}
+      },
+      "behavior_ids": ["build", "craft"]
+    }
+  }
+}

@@ -1,0 +1,59 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/rts/map/skirmish_region.gd" id="region"]
+[ext_resource type="Script" path="res://scripts/rts/map/terrain_camera.gd" id="rig"]
+
+[ext_resource type="Terrain3DAssets" path="res://scenes/maps/lanxi/surfaces.tres" id="terrain_assets"]
+
+[sub_resource type="Terrain3DMaterial" id="terrain_material"]
+resource_local_to_scene = true
+world_background = 0
+auto_shader_enabled = false
+
+[sub_resource type="Environment" id="day"]
+background_mode = 1
+background_color = Color(0.008, 0.009, 0.008, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.77, 0.84, 0.96, 1)
+ambient_light_energy = 0.64
+ssao_enabled = true
+ssao_radius = 1.8
+ssao_intensity = 1.1
+
+[node name="SkirmishRegion" type="Node3D"]
+script = ExtResource("region")
+playable_cells = Rect2i(0, 0, 128, 128)
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("day")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-47, -38, 0)
+light_color = Color(1, 0.93, 0.82, 1)
+light_energy = 0.9
+shadow_enabled = true
+directional_shadow_max_distance = 126.0
+
+[node name="Terrain" type="Terrain3D" parent="."]
+region_size = 128
+free_editor_textures = false
+collision_mode = 0
+material = SubResource("terrain_material")
+assets = ExtResource("terrain_assets")
+data_directory = "res://scenes/maps/lanxi/region_0"
+
+[node name="Placements" type="Node3D" parent="."]
+[node name="WoodSources" type="Node3D" parent="."]
+[node name="Markers" type="Node3D" parent="."]
+[node name="CameraRig" type="Node3D" parent="." node_paths=PackedStringArray("map")]
+position = Vector3(54, 0, 49)
+script = ExtResource("rig")
+map = NodePath("..")
+ground_bounds = Rect2(2, 2, 124, 124)
+yaw_degrees = 17.0
+pitch_degrees = 31.0
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+projection = 1
+size = 46.0
+far = 250.0

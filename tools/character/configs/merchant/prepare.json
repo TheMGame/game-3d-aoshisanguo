@@ -1,0 +1,18 @@
+{
+  "name": "merchant",
+  "output": ".asset/lowpoly/characters/merchant",
+  "body": {
+    "source": ".asset/source/characters/merchant/merchant.glb",
+    "height_m": 1.7,
+    "target_tris": 6000,
+    "protect_share": 0.38,
+    "texture_size": 1024,
+    "voxel_frac": 0.0025,
+    "whole_mesh_remesh": {
+      "head_min_z": 0.806,
+      "hand_min_x": 0.213,
+      "hand_z_range": [0.43, 0.573]
+    },
+    "head_uv_scale": 2.5
+  }
+}

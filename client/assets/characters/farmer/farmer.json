@@ -1,0 +1,262 @@
+{
+  "name": "farmer",
+  "model": "farmer_rigged.glb",
+  "source": ".asset/source/characters/farmer/rigged/farmer_unirig_gpu.glb",
+  "height_m": 1.7,
+  "tris": 4995,
+  "texture_size": 1024,
+  "bones": 54,
+  "deform_bones": 52,
+  "budget": {
+    "max_tris": 6000,
+    "max_texture": 1024,
+    "max_deform_bones": 60
+  },
+  "glb_bytes": 978796,
+  "actions": [
+    {
+      "name": "idle",
+      "loop": true,
+      "frames": 60,
+      "fps": 30,
+      "seconds": 2.0,
+      "props": [],
+      "drop_props": {}
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "frames": 32,
+      "fps": 30,
+      "seconds": 1.067,
+      "props": [],
+      "drop_props": {}
+    },
+    {
+      "name": "carry_idle",
+      "loop": true,
+      "frames": 60,
+      "fps": 30,
+      "seconds": 2.0,
+      "props": [
+        "basket",
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "carry_walk",
+      "loop": true,
+      "frames": 36,
+      "fps": 30,
+      "seconds": 1.2,
+      "props": [
+        "basket",
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "dig",
+      "loop": true,
+      "frames": 44,
+      "fps": 30,
+      "seconds": 1.467,
+      "props": [
+        "shovel",
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "farm",
+      "loop": true,
+      "frames": 34,
+      "fps": 30,
+      "seconds": 1.133,
+      "props": [
+        "hoe",
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "harvest",
+      "loop": true,
+      "frames": 30,
+      "fps": 30,
+      "seconds": 1.0,
+      "props": [
+        "sickle",
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "feed",
+      "loop": true,
+      "frames": 36,
+      "fps": 30,
+      "seconds": 1.2,
+      "props": [
+        "hat"
+      ],
+      "drop_props": {}
+    },
+    {
+      "name": "death",
+      "loop": false,
+      "frames": 42,
+      "fps": 30,
+      "seconds": 1.4,
+      "props": [
+        "hat"
+      ],
+      "drop_props": {
+        "hat": 0.25
+      }
+    }
+  ],
+  "props": {
+    "hat": {
+      "file": "hat.glb",
+      "bone": "Head",
+      "rest": {
+        "basis": [
+          [
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            1.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "origin": [
+          -0.003628,
+          1.478668,
+          -0.028685
+        ]
+      }
+    },
+    "basket": {
+      "file": "basket.glb",
+      "bone": "UpperChest",
+      "rest": {
+        "basis": [
+          [
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            1.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "origin": [
+          0.0,
+          0.814499,
+          -0.33758
+        ]
+      }
+    },
+    "hoe": {
+      "file": "hoe.glb",
+      "bone": "RightHandProp",
+      "rest": {
+        "basis": [
+          [
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          [
+            0.0,
+            -0.0,
+            1.0
+          ],
+          [
+            0.0,
+            1.0,
+            -0.0
+          ]
+        ],
+        "origin": [
+          -0.210975,
+          0.799586,
+          -0.034187
+        ]
+      }
+    },
+    "shovel": {
+      "file": "shovel.glb",
+      "bone": "RightHandProp",
+      "rest": {
+        "basis": [
+          [
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          [
+            0.0,
+            -0.0,
+            1.0
+          ],
+          [
+            0.0,
+            1.0,
+            -0.0
+          ]
+        ],
+        "origin": [
+          -0.210975,
+          0.799586,
+          -0.034187
+        ]
+      }
+    },
+    "sickle": {
+      "file": "sickle.glb",
+      "bone": "RightHandProp",
+      "rest": {
+        "basis": [
+          [
+            -1.0,
+            0.0,
+            -0.0
+          ],
+          [
+            0.0,
+            -0.0,
+            1.0
+          ],
+          [
+            0.0,
+            1.0,
+            -0.0
+          ]
+        ],
+        "origin": [
+          -0.210975,
+          0.799586,
+          -0.034187
+        ]
+      }
+    }
+  }
+}

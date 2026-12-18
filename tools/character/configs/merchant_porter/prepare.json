@@ -1,0 +1,18 @@
+{
+  "name": "merchant_porter",
+  "output": ".asset/lowpoly/characters/merchant_porter",
+  "body": {
+    "source": ".asset/source/characters/merchant/porter.glb",
+    "height_m": 1.7,
+    "target_tris": 6800,
+    "protect_share": 0.32,
+    "texture_size": 1024,
+    "voxel_frac": 0.0017,
+    "whole_mesh_remesh": {
+      "head_min_z": 0.806,
+      "hand_min_x": 0.213,
+      "hand_z_range": [0.43, 0.573]
+    },
+    "head_uv_scale": 2.5
+  }
+}

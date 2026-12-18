@@ -1,0 +1,168 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scenes/farmer_showcase/farmer_showcase.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/character/character_model.gd" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/farmer_showcase/chopping_target.tscn" id="3"]
+
+[sub_resource type="Environment" id="Environment_studio"]
+background_mode = 1
+background_color = Color(0.125, 0.165, 0.162, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.79, 0.87, 0.83, 1)
+ambient_light_energy = 0.62
+
+[sub_resource type="StandardMaterial3D" id="Material_floor"]
+albedo_color = Color(0.16, 0.215, 0.207, 1)
+roughness = 1.0
+
+[sub_resource type="PlaneMesh" id="Mesh_floor"]
+material = SubResource("Material_floor")
+size = Vector2(100, 100)
+
+[sub_resource type="StandardMaterial3D" id="Material_pad"]
+albedo_color = Color(0.285, 0.327, 0.295, 1)
+roughness = 0.91
+
+[sub_resource type="CylinderMesh" id="Mesh_pad"]
+material = SubResource("Material_pad")
+top_radius = 1.60
+bottom_radius = 1.68
+height = 0.14
+radial_segments = 96
+
+[sub_resource type="StandardMaterial3D" id="Material_ring"]
+albedo_color = Color(0.53, 0.51, 0.36, 1)
+roughness = 0.94
+
+[sub_resource type="TorusMesh" id="Mesh_ring"]
+material = SubResource("Material_ring")
+inner_radius = 1.49
+outer_radius = 1.499
+rings = 96
+ring_segments = 8
+
+[sub_resource type="StandardMaterial3D" id="Material_base"]
+albedo_color = Color(0.12, 0.17, 0.16, 1)
+roughness = 1.0
+
+[sub_resource type="CylinderMesh" id="Mesh_base"]
+material = SubResource("Material_base")
+top_radius = 1.695
+bottom_radius = 1.695
+height = 0.06
+radial_segments = 96
+
+[sub_resource type="StyleBoxFlat" id="Style_sidebar"]
+content_margin_left = 24.0
+content_margin_top = 22.0
+content_margin_right = 24.0
+content_margin_bottom = 18.0
+bg_color = Color(0.086, 0.115, 0.113, 1)
+border_width_left = 1
+border_color = Color(0.24, 0.30, 0.27, 1)
+
+[node name="FarmerShowcase" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Layout" type="HBoxContainer" parent="."]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/separation = 0
+
+[node name="Preview" type="Control" parent="Layout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ViewportContainer" type="SubViewportContainer" parent="Layout/Preview"]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+stretch = true
+
+[node name="Viewport" type="SubViewport" parent="Layout/Preview/ViewportContainer"]
+own_world_3d = true
+msaa_3d = 2
+render_target_update_mode = 4
+
+[node name="Stage" type="Node3D" parent="Layout/Preview/ViewportContainer/Viewport"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+environment = SubResource("Environment_studio")
+
+[node name="Key" type="DirectionalLight3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+rotation_degrees = Vector3(-49, 31, 0)
+light_color = Color(1, 0.89, 0.7, 1)
+light_energy = 0.80
+shadow_enabled = true
+directional_shadow_mode = 0
+directional_shadow_max_distance = 10.0
+
+[node name="Rim" type="DirectionalLight3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+rotation_degrees = Vector3(-32, 158, 0)
+light_color = Color(0.70, 0.88, 1, 1)
+light_energy = 0.42
+
+[node name="Floor" type="MeshInstance3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+position = Vector3(0, -0.2, 0)
+mesh = SubResource("Mesh_floor")
+
+[node name="Base" type="MeshInstance3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+position = Vector3(0, -0.165, 0)
+mesh = SubResource("Mesh_base")
+
+[node name="Platform" type="MeshInstance3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+position = Vector3(0, -0.07, 0)
+mesh = SubResource("Mesh_pad")
+
+[node name="BrassRing" type="MeshInstance3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+position = Vector3(0, 0.002, 0)
+cast_shadow = 0
+mesh = SubResource("Mesh_ring")
+
+[node name="Camera" type="Camera3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+unique_name_in_owner = true
+position = Vector3(0, 4.7, 7.0)
+rotation_degrees = Vector3(-29, 0, 0)
+projection = 1
+current = true
+size = 3.95
+near = 0.05
+far = 55.0
+
+[node name="Facing" type="Node3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage"]
+unique_name_in_owner = true
+rotation_degrees = Vector3(0, -45, 0)
+
+[node name="Farmer" type="Node3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage/Facing"]
+unique_name_in_owner = true
+script = ExtResource("2")
+
+[node name="Archer" type="Node3D" parent="Layout/Preview/ViewportContainer/Viewport/Stage/Facing"]
+unique_name_in_owner = true
+visible = false
+script = ExtResource("2")
+
+[node name="ChoppingTarget" parent="Layout/Preview/ViewportContainer/Viewport/Stage/Facing" instance=ExtResource("3")]
+unique_name_in_owner = true
+
+[node name="Sidebar" type="PanelContainer" parent="Layout"]
+layout_mode = 2
+custom_minimum_size = Vector2(340, 0)
+theme_override_styles/panel = SubResource("Style_sidebar")
+
+[node name="Scroll" type="ScrollContainer" parent="Layout/Sidebar"]
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Controls" type="VBoxContainer" parent="Layout/Sidebar/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 9

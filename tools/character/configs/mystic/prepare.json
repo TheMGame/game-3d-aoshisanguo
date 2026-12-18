@@ -1,0 +1,36 @@
+{
+  "name": "mystic",
+  "output": ".asset/lowpoly/characters/mystic",
+  "glb_output": "client/assets/characters/mystic",
+  "body": {
+    "source": ".asset/source/characters/mystic/mystic_body.glb",
+    "height_m": 1.8,
+    "target_tris": 10000,
+    "texture_size": 1024,
+    "voxel_frac": 0.001
+  },
+  "props": [
+    {
+      "file": ".asset/source/characters/_shared/halberd_staff_sword.glb",
+      "material": "mystic_weapons",
+      "texture_size": 512,
+      "parts_by_x": [
+        {
+          "name": "halberd",
+          "skip": true
+        },
+        {
+          "name": "staff",
+          "orient": "upright",
+          "length_m": 1.8,
+          "grip": 0.4,
+          "target_tris": 600
+        },
+        {
+          "name": "sword",
+          "skip": true
+        }
+      ]
+    }
+  ]
+}

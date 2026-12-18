@@ -1,0 +1,407 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/rts/map/foothill_map.gd" id="map"]
+[ext_resource type="Script" path="res://scripts/rts/map/terrain_camera.gd" id="camera"]
+[ext_resource type="Terrain3DAssets" path="res://scenes/maps/foothill/terrain/surfaces.res" id="surfaces"]
+[ext_resource type="Terrain3DMaterial" path="res://scenes/maps/foothill/terrain/material.tres" id="terrain_material"]
+[ext_resource type="PackedScene" path="res://assets/environment/vegetation/broadleaf.tscn" id="tree"]
+[ext_resource type="PackedScene" path="res://assets/environment/vegetation/tallbroadleaf.tscn" id="tall_tree"]
+[ext_resource type="PackedScene" path="res://assets/environment/vegetation/rock.tscn" id="rock"]
+[ext_resource type="PackedScene" path="res://assets/environment/vegetation/shrub.tscn" id="shrub"]
+[ext_resource type="PackedScene" path="res://assets/buildings/granary/granary.glb" id="warehouse"]
+
+[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
+sky_top_color = Color(0.27, 0.46, 0.65, 1)
+sky_horizon_color = Color(0.72, 0.81, 0.86, 1)
+ground_bottom_color = Color(0.4, 0.45, 0.38, 1)
+ground_horizon_color = Color(0.72, 0.81, 0.86, 1)
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.75, 0.8, 0.87, 1)
+ambient_light_energy = 0.58
+tonemap_mode = 2
+
+[sub_resource type="StandardMaterial3D" id="stone"]
+albedo_color = Color(0.52, 0.47, 0.39, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="wall"]
+material = SubResource("stone")
+size = Vector3(2.3, 3.6, 12)
+
+[sub_resource type="BoxMesh" id="tower"]
+material = SubResource("stone")
+size = Vector3(3.4, 5.0, 3.6)
+
+[sub_resource type="StandardMaterial3D" id="roof_mat"]
+albedo_color = Color(0.30, 0.22, 0.17, 1)
+roughness = 1.0
+
+[sub_resource type="PrismMesh" id="roof"]
+material = SubResource("roof_mat")
+size = Vector3(4.2, 1.4, 4.5)
+
+[node name="Foothill" type="Node3D"]
+script = ExtResource("map")
+
+[node name="Terrain" type="Terrain3D" parent="."]
+region_size = 256
+data_directory = "res://scenes/maps/foothill/terrain"
+material = ExtResource("terrain_material")
+assets = ExtResource("surfaces")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-43, -55, 0)
+light_color = Color(1, 0.92, 0.79, 1)
+light_energy = 1.12
+shadow_enabled = true
+directional_shadow_max_distance = 165.0
+
+[node name="CameraRig" type="Node3D" parent="." node_paths=PackedStringArray("map")]
+position = Vector3(124, 0, 126)
+script = ExtResource("camera")
+map = NodePath("..")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+position = Vector3(44.62, 45.85, 44.62)
+rotation_degrees = Vector3(-36, 45, 0)
+projection = 1
+size = 52.0
+current = true
+far = 280.0
+
+[node name="Placements" type="Node3D" parent="."]
+
+[node name="Warehouse" parent="Placements" instance=ExtResource("warehouse")]
+position = Vector3(128.5, 0, 123.5)
+metadata/footprint = Vector2i(7, 9)
+
+[node name="NorthWall" type="Node3D" parent="Placements"]
+position = Vector3(152.5, 0, 125.5)
+metadata/footprint = Vector2i(3, 12)
+
+[node name="Mesh" type="MeshInstance3D" parent="Placements/NorthWall"]
+position = Vector3(0, 1.8, 0)
+mesh = SubResource("wall")
+
+[node name="SouthWall" type="Node3D" parent="Placements"]
+position = Vector3(152.5, 0, 144.5)
+metadata/footprint = Vector2i(3, 12)
+
+[node name="Mesh" type="MeshInstance3D" parent="Placements/SouthWall"]
+position = Vector3(0, 1.8, 0)
+mesh = SubResource("wall")
+
+[node name="NorthTower" type="Node3D" parent="Placements"]
+position = Vector3(152.5, 0, 130.5)
+metadata/footprint = Vector2i(4, 4)
+
+[node name="Stone" type="MeshInstance3D" parent="Placements/NorthTower"]
+position = Vector3(0, 2.5, 0)
+mesh = SubResource("tower")
+
+[node name="Roof" type="MeshInstance3D" parent="Placements/NorthTower"]
+position = Vector3(0, 5.5, 0)
+mesh = SubResource("roof")
+
+[node name="SouthTower" type="Node3D" parent="Placements"]
+position = Vector3(152.5, 0, 139.5)
+metadata/footprint = Vector2i(4, 4)
+
+[node name="Stone" type="MeshInstance3D" parent="Placements/SouthTower"]
+position = Vector3(0, 2.5, 0)
+mesh = SubResource("tower")
+
+[node name="Roof" type="MeshInstance3D" parent="Placements/SouthTower"]
+position = Vector3(0, 5.5, 0)
+mesh = SubResource("roof")
+
+[node name="WoodSources" type="Node3D" parent="."]
+
+[node name="Tree01" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(105.5, 0, 107.5)
+rotation = Vector3(0, 0.19, 0)
+scale = Vector3(1.14, 1.14, 1.14)
+
+[node name="Tree02" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(110.5, 0, 109.5)
+rotation = Vector3(0, 1.99, 0)
+scale = Vector3(1.16, 1.16, 1.16)
+
+[node name="Tree03" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(114.5, 0, 110.5)
+rotation = Vector3(0, 0.44, 0)
+scale = Vector3(0.83, 0.83, 0.83)
+
+[node name="Tree04" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(106.5, 0, 112.5)
+rotation = Vector3(0, 3.97, 0)
+scale = Vector3(1.03, 1.03, 1.03)
+
+[node name="Tree05" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(112.5, 0, 114.5)
+rotation = Vector3(0, 5.13, 0)
+scale = Vector3(1.15, 1.15, 1.15)
+
+[node name="Tree06" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(102.5, 0, 113.5)
+rotation = Vector3(0, 5.42, 0)
+scale = Vector3(0.87, 0.87, 0.87)
+
+[node name="Tree07" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(105.5, 0, 119.5)
+rotation = Vector3(0, 5.15, 0)
+scale = Vector3(0.87, 0.87, 0.87)
+
+[node name="Tree08" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(110.5, 0, 119.5)
+rotation = Vector3(0, 3.65, 0)
+scale = Vector3(1.01, 1.01, 1.01)
+
+[node name="Tree09" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(108.5, 0, 124.5)
+rotation = Vector3(0, 1.31, 0)
+scale = Vector3(1.13, 1.13, 1.13)
+
+[node name="Tree10" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(102.5, 0, 124.5)
+rotation = Vector3(0, 5.56, 0)
+scale = Vector3(0.85, 0.85, 0.85)
+
+[node name="Tree11" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(99.5, 0, 118.5)
+rotation = Vector3(0, 1.79, 0)
+scale = Vector3(0.9, 0.9, 0.9)
+
+[node name="Tree12" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(100.5, 0, 108.5)
+rotation = Vector3(0, 2.48, 0)
+scale = Vector3(0.86, 0.86, 0.86)
+
+[node name="Tree13" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(104.5, 0, 103.5)
+rotation = Vector3(0, 3.01, 0)
+scale = Vector3(0.94, 0.94, 0.94)
+
+[node name="Tree14" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(113.5, 0, 105.5)
+rotation = Vector3(0, 3.10, 0)
+scale = Vector3(1.2, 1.2, 1.2)
+
+[node name="Tree15" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(117.5, 0, 107.5)
+rotation = Vector3(0, 4.78, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+
+[node name="Tree16" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(97.5, 0, 111.5)
+rotation = Vector3(0, 1.28, 0)
+scale = Vector3(1.1, 1.1, 1.1)
+
+[node name="Tree17" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(97.5, 0, 123.5)
+rotation = Vector3(0, 4.98, 0)
+scale = Vector3(1.16, 1.16, 1.16)
+
+[node name="Tree18" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(102.5, 0, 130.5)
+rotation = Vector3(0, 3.29, 0)
+scale = Vector3(0.93, 0.93, 0.93)
+
+[node name="Tree19" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(106.5, 0, 131.5)
+rotation = Vector3(0, 2.30, 0)
+scale = Vector3(1.08, 1.08, 1.08)
+
+[node name="Tree20" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(96.5, 0, 130.5)
+rotation = Vector3(0, 3.85, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+
+[node name="Tree21" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(98.5, 0, 102.5)
+rotation = Vector3(0, 4.88, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+
+[node name="Tree22" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(109.5, 0, 101.5)
+rotation = Vector3(0, 4.42, 0)
+scale = Vector3(0.89, 0.89, 0.89)
+
+[node name="Tree23" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(113.5, 0, 98.5)
+rotation = Vector3(0, 4.20, 0)
+scale = Vector3(1.13, 1.13, 1.13)
+
+[node name="Tree24" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(119.5, 0, 103.5)
+rotation = Vector3(0, 5.04, 0)
+scale = Vector3(1.18, 1.18, 1.18)
+
+[node name="Tree25" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(94.5, 0, 115.5)
+rotation = Vector3(0, 0.35, 0)
+scale = Vector3(1.01, 1.01, 1.01)
+
+[node name="Tree26" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(92.5, 0, 109.5)
+rotation = Vector3(0, 0.09, 0)
+scale = Vector3(0.87, 0.87, 0.87)
+
+[node name="Tree27" parent="WoodSources" instance=ExtResource("tree")]
+position = Vector3(93.5, 0, 123.5)
+rotation = Vector3(0, 4.91, 0)
+scale = Vector3(0.9, 0.9, 0.9)
+
+[node name="Tree28" parent="WoodSources" instance=ExtResource("tall_tree")]
+position = Vector3(94.5, 0, 134.5)
+rotation = Vector3(0, 5.16, 0)
+scale = Vector3(1.19, 1.19, 1.19)
+
+[node name="Prop01" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(92, 0, 107)
+rotation = Vector3(0, 5.74, 0)
+
+[node name="Prop02" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(93, 0, 115)
+rotation = Vector3(0, 3.38, 0)
+
+[node name="Prop03" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(96, 0, 128)
+rotation = Vector3(0, 5.12, 0)
+
+[node name="Prop04" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(97, 0, 135)
+rotation = Vector3(0, 4.06, 0)
+
+[node name="Prop05" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(101, 0, 132)
+rotation = Vector3(0, 6.10, 0)
+
+[node name="Prop06" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(112, 0, 125)
+rotation = Vector3(0, 0.34, 0)
+
+[node name="Prop07" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(115, 0, 118)
+rotation = Vector3(0, 5.05, 0)
+
+[node name="Prop08" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(115, 0, 105)
+rotation = Vector3(0, 2.08, 0)
+
+[node name="Prop09" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(99, 0, 101)
+rotation = Vector3(0, 1.51, 0)
+
+[node name="Prop10" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(121, 0, 102)
+rotation = Vector3(0, 5.06, 0)
+
+[node name="Prop11" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(116, 0, 133)
+rotation = Vector3(0, 3.22, 0)
+
+[node name="Prop12" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(117, 0, 137)
+rotation = Vector3(0, 4.85, 0)
+
+[node name="Prop13" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(108, 0, 141)
+rotation = Vector3(0, 2.07, 0)
+
+[node name="Prop14" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(119, 0, 144)
+rotation = Vector3(0, 2.38, 0)
+
+[node name="Prop15" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(139, 0, 142)
+rotation = Vector3(0, 4.51, 0)
+
+[node name="Prop16" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(146, 0, 143)
+rotation = Vector3(0, 4.23, 0)
+
+[node name="Prop17" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(158, 0, 128)
+rotation = Vector3(0, 3.28, 0)
+
+[node name="Prop18" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(158, 0, 138)
+rotation = Vector3(0, 3.33, 0)
+
+[node name="Prop19" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(161, 0, 139)
+rotation = Vector3(0, 4.53, 0)
+
+[node name="Prop20" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(155, 0, 119)
+rotation = Vector3(0, 4.49, 0)
+
+[node name="Prop21" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(153, 0, 116)
+rotation = Vector3(0, 4.41, 0)
+
+[node name="Prop22" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(141, 0, 101)
+rotation = Vector3(0, 4.86, 0)
+
+[node name="Prop23" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(133, 0, 102)
+rotation = Vector3(0, 0.24, 0)
+
+[node name="Prop24" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(127, 0, 98)
+rotation = Vector3(0, 5.86, 0)
+
+[node name="Prop25" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(95, 0, 99)
+rotation = Vector3(0, 1.89, 0)
+
+[node name="Prop26" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(140, 0, 103)
+rotation = Vector3(0, 5.22, 0)
+
+[node name="Prop27" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(138, 0, 105)
+rotation = Vector3(0, 2.03, 0)
+
+[node name="Prop28" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(104, 0, 137)
+rotation = Vector3(0, 4.82, 0)
+
+[node name="Prop29" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(114, 0, 138)
+rotation = Vector3(0, 1.60, 0)
+
+[node name="Prop30" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(111, 0, 108)
+rotation = Vector3(0, 2.29, 0)
+
+[node name="Prop31" parent="Placements" instance=ExtResource("rock")]
+position = Vector3(111, 0, 127)
+rotation = Vector3(0, 1.39, 0)
+
+[node name="Prop32" parent="Placements" instance=ExtResource("shrub")]
+position = Vector3(110, 0, 142)
+rotation = Vector3(0, 1.82, 0)
+
+[node name="Markers" type="Node3D" parent="."]
+
+[node name="LaborerSpawn" type="Marker3D" parent="Markers"]
+position = Vector3(134.5, 0, 120.5)
+
+[node name="WarehouseApproach" type="Marker3D" parent="Markers"]
+position = Vector3(120.5, 0, 123.5)
+
+[node name="GateApproach" type="Marker3D" parent="Markers"]
+position = Vector3(156.5, 0, 135.5)

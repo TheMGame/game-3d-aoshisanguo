@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://eoeehrbtq2bh"
+path.s3tc="res://.godot/imported/spearman_spearman_basecolor.jpg-934c4267d8cd481ab33547a0f8d1e159.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "ef45b4eb793e225f821a8d9279f85eae"
+}
+
+[deps]
+
+source_file="res://assets/characters/spearman/spearman_spearman_basecolor.jpg"
+dest_files=["res://.godot/imported/spearman_spearman_basecolor.jpg-934c4267d8cd481ab33547a0f8d1e159.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=0

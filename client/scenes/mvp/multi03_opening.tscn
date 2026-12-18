@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ui/rts/multi03_ui.gd" id="ui"]
+[ext_resource type="Script" path="res://scripts/rts/map/multi03_opening.gd" id="match"]
+
+[node name="Langzhong" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("ui")
+
+[node name="Match" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("match")
+mission_file = "res://data/mvp/multi03_buildings.json"

@@ -1,0 +1,28 @@
+{
+  "name": "warrior",
+  "output": ".asset/lowpoly/characters/warrior",
+  "glb_output": "client/assets/characters/warrior",
+  "body": {
+    "source": ".asset/source/characters/warrior/warrior_body.glb",
+    "height_m": 1.8,
+    "target_tris": 10000,
+    "protect_share": 0.3,
+    "texture_size": 1024
+  },
+  "props": [
+    {
+      "file": ".asset/source/characters/warrior/warrior_weapons.glb",
+      "material": "warrior_weapons",
+      "texture_size": 512,
+      "parts_by_x": [
+        {
+          "name": "spear",
+          "orient": "upright",
+          "length_m": 2.6,
+          "grip": 0.35,
+          "target_tris": 600
+        }
+      ]
+    }
+  ]
+}

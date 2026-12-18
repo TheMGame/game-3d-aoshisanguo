@@ -1,0 +1,19 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Slate"]
+albedo_color = Color(0.41, 0.40, 0.37, 1)
+roughness = 1.0
+
+[sub_resource type="SphereMesh" id="Stone"]
+material = SubResource("Slate")
+radius = 0.052
+height = 0.078
+radial_segments = 7
+rings = 3
+
+[node name="Stone" type="Node3D"]
+
+[node name="Pebble" type="MeshInstance3D" parent="."]
+rotation = Vector3(0.23, 0.16, -0.32)
+scale = Vector3(1.14, 1, 0.85)
+mesh = SubResource("Stone")

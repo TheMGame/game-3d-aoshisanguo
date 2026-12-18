@@ -1,0 +1,14 @@
+{
+  "name": "granary",
+  "output": ".asset/lowpoly/buildings/granary",
+  "glb_output": "client/assets/buildings/granary",
+  "models": [
+    {
+      "name": "granary",
+      "source": ".asset/source/buildings/granary/granary.glb",
+      "size_m": 8,
+      "target_tris": 6000,
+      "texture_size": 1024
+    }
+  ]
+}

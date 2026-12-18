@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="GrainMaterial"]
+albedo_color = Color(0.93, 0.71, 0.31, 1)
+roughness = 0.94
+
+[sub_resource type="SphereMesh" id="Grain"]
+material = SubResource("GrainMaterial")
+radius = 0.011
+height = 0.03
+radial_segments = 5
+rings = 2
+
+[node name="Seeds" type="Node3D"]
+
+[node name="Grain1" type="MeshInstance3D" parent="."]
+mesh = SubResource("Grain")
+
+[node name="Grain2" type="MeshInstance3D" parent="."]
+position = Vector3(0.031, 0.017, -0.013)
+rotation = Vector3(0.3, 0, -0.8)
+mesh = SubResource("Grain")
+
+[node name="Grain3" type="MeshInstance3D" parent="."]
+position = Vector3(-0.027, -0.021, 0.019)
+rotation = Vector3(-0.2, 0, 0.6)
+mesh = SubResource("Grain")
+
+[node name="Grain4" type="MeshInstance3D" parent="."]
+position = Vector3(0.021, -0.035, 0.036)
+rotation = Vector3(0.6, 0, 0.2)
+mesh = SubResource("Grain")

@@ -1,0 +1,46 @@
+{
+  "examined_on": "2026-12-06",
+  "executable": {
+    "path": "dragonthrone.exe",
+    "bytes": 2908160,
+    "sha256": "5f31d5ac6080a54649580ef6ce30cdb748e72919a54475a0342b8c3f8bf58444",
+    "format": "PE32",
+    "architecture": "x86",
+    "image_base": "0x00400000",
+    "entry_virtual_address": "0x006621FD",
+    "sections": [".text", ".rdata", ".data", ".rsrc"]
+  },
+  "directories": {
+    "DATA": {"files_recursive": 37, "bytes": 33300028},
+    "Res": {"files_recursive": 7, "bytes": 136015209},
+    "LEVS": {"files_recursive": 96, "bytes": 1972519},
+    "SCNS": {"files_recursive": 273, "bytes": 19561636},
+    "Dialog": {"files_recursive": 246, "bytes": 59271799},
+    "Face": {"files_recursive": 14, "bytes": 380204}
+  },
+  "data_files": {
+    "DATA/MODEL.MDL": {"bytes": 395696, "status": "record_framing_verified"},
+    "DATA/obd.tbl": {"bytes": 2760, "status": "identified_only"},
+    "DATA/skilltable.tbl": {"bytes": 81380, "status": "identified_only"},
+    "DATA/SCIENCE.INX": {"bytes": 774, "status": "identified_only"},
+    "DATA/SCIENCE.LIB": {"bytes": 982, "status": "identified_only"},
+    "DATA/ACT.LIB": {"bytes": 2408, "status": "identified_only"},
+    "DATA/adv.tem": {"bytes": 14408, "status": "identified_only"},
+    "Res/adv.lib": {"bytes": 11611440, "status": "identified_only"}
+  },
+  "model_record_framing": {
+    "byte_order": "little",
+    "count_offset": 0,
+    "count_type": "uint32",
+    "first_record_offset": 4,
+    "record_count": 273,
+    "length_offset_within_record": 0,
+    "length_type": "uint32",
+    "length_includes_prefix": true,
+    "length_histogram_bytes": {"324": 26, "364": 37, "1780": 210},
+    "trailing_bytes": 0,
+    "loader_evidence_va": {"read_count": "0x004B6038", "read_length": "0x004B6072", "read_remainder": "0x004B6092"},
+    "entity_category_assignment_verified": false,
+    "all_fields_decoded": false
+  }
+}

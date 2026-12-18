@@ -1,0 +1,40 @@
+[gd_resource type="Terrain3DAssets" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/meadow_albedo_height.png" id="1_di8md"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/meadow_normal_roughness.png" id="2_quf77"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/soil_albedo_height.png" id="3_6pr8d"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/soil_normal_roughness.png" id="4_k0vpb"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/forest_albedo_height.png" id="5_lmhdc"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/forest_normal_roughness.png" id="6_sutgy"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/gravel_albedo_height.png" id="7_qglkn"]
+[ext_resource type="Texture2D" path="res://assets/environment/terrain/gravel_normal_roughness.png" id="8_h7208"]
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_1a6rk"]
+name = "meadow"
+albedo_texture = ExtResource("1_di8md")
+normal_texture = ExtResource("2_quf77")
+uv_scale = 0.26
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_1vhbk"]
+name = "soil"
+id = 1
+albedo_texture = ExtResource("3_6pr8d")
+normal_texture = ExtResource("4_k0vpb")
+uv_scale = 0.24
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_y67xy"]
+name = "forest"
+id = 2
+albedo_texture = ExtResource("5_lmhdc")
+normal_texture = ExtResource("6_sutgy")
+uv_scale = 0.24
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_uqg2o"]
+name = "gravel"
+id = 3
+albedo_texture = ExtResource("7_qglkn")
+normal_texture = ExtResource("8_h7208")
+uv_scale = 0.16
+
+[resource]
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_1a6rk"), SubResource("Terrain3DTextureAsset_1vhbk"), SubResource("Terrain3DTextureAsset_y67xy"), SubResource("Terrain3DTextureAsset_uqg2o")])

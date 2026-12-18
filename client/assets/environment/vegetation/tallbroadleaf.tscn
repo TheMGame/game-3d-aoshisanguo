@@ -1,0 +1,115 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/rts/map/wood_source.gd" id="1"]
+
+[sub_resource type="StandardMaterial3D" id="Bark"]
+albedo_color = Color(0.3, 0.2, 0.12, 1)
+roughness = 1.0
+
+[sub_resource type="StandardMaterial3D" id="Cut"]
+albedo_color = Color(0.63, 0.47, 0.27, 1)
+roughness = 1.0
+
+[sub_resource type="StandardMaterial3D" id="LeavesDark"]
+albedo_color = Color(0.3, 0.37, 0.13, 1)
+roughness = 1.0
+
+[sub_resource type="StandardMaterial3D" id="LeavesLight"]
+albedo_color = Color(0.42, 0.49, 0.2, 1)
+roughness = 1.0
+
+[sub_resource type="CylinderMesh" id="Trunk"]
+material = SubResource("Bark")
+top_radius = 0.13
+bottom_radius = 0.26
+height = 5.1
+radial_segments = 7
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Branch"]
+material = SubResource("Bark")
+top_radius = 0.065
+bottom_radius = 0.13
+height = 1.45
+radial_segments = 7
+rings = 0
+
+[sub_resource type="CylinderMesh" id="StumpMesh"]
+material = SubResource("Bark")
+top_radius = 0.21
+bottom_radius = 0.27
+height = 0.38
+radial_segments = 7
+rings = 0
+
+[sub_resource type="CylinderMesh" id="CutMesh"]
+material = SubResource("Cut")
+top_radius = 0.19
+bottom_radius = 0.19
+height = 0.035
+radial_segments = 7
+rings = 0
+
+[sub_resource type="SphereMesh" id="LeafMeshDark"]
+material = SubResource("LeavesDark")
+radius = 1.0
+height = 2.0
+radial_segments = 7
+rings = 4
+is_hemisphere = false
+
+[sub_resource type="SphereMesh" id="LeafMeshLight"]
+material = SubResource("LeavesLight")
+radius = 1.0
+height = 2.0
+radial_segments = 7
+rings = 4
+is_hemisphere = false
+
+[node name="TallBroadleaf" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Canopy" type="Node3D" parent="."]
+
+[node name="Stump" type="Node3D" parent="."]
+visible = false
+
+[node name="Trunk" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(0, 2.55, 0)
+mesh = SubResource("Trunk")
+
+[node name="BranchLeft" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(-0.36, 4.1, 0)
+mesh = SubResource("Branch")
+rotation = Vector3(0, 0, 0.66)
+
+[node name="BranchRight" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(0.39, 4.18, 0.15)
+mesh = SubResource("Branch")
+rotation = Vector3(0.2, 0, -0.65)
+
+[node name="Bark" type="MeshInstance3D" parent="Stump"]
+position = Vector3(0, 0.19, 0)
+mesh = SubResource("StumpMesh")
+
+[node name="EndGrain" type="MeshInstance3D" parent="Stump"]
+position = Vector3(0, 0.38, 0)
+mesh = SubResource("CutMesh")
+
+[node name="Leaves1" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(0.05, 5.9, 0)
+mesh = SubResource("LeafMeshLight")
+scale = Vector3(1.55, 1.9, 1.4)
+rotation = Vector3(0, 0.0, 0)
+
+[node name="Leaves2" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(-0.72, 4.7, -0.24)
+mesh = SubResource("LeafMeshDark")
+scale = Vector3(1.28, 1.62, 1.15)
+rotation = Vector3(0, 0.6, 0)
+
+[node name="Leaves3" type="MeshInstance3D" parent="Canopy"]
+position = Vector3(0.83, 4.9, 0.32)
+mesh = SubResource("LeafMeshLight")
+scale = Vector3(1.26, 1.58, 1.15)
+rotation = Vector3(0, 1.2, 0)

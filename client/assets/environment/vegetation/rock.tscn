@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Stone"]
+albedo_color = Color(0.37, 0.36, 0.34, 1)
+roughness = 1.0
+
+[sub_resource type="SphereMesh" id="Body"]
+material = SubResource("Stone")
+radius = 1.0
+height = 2.0
+radial_segments = 7
+rings = 4
+is_hemisphere = false
+
+[node name="Rock" type="Node3D"]
+
+[node name="Stone" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.44, 0)
+mesh = SubResource("Body")
+scale = Vector3(0.93, 0.71, 0.78)
+rotation = Vector3(0.17, 0.6, 0.12)

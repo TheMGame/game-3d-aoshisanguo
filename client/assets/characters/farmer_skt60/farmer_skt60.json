@@ -1,0 +1,379 @@
+{
+  "name": "民夫（像素参考动作）",
+  "model": "farmer_animated.glb",
+  "height_m": 1.7,
+  "tris": 4995,
+  "texture_size": 1024,
+  "bones": 60,
+  "deform_bones": 60,
+  "budget": {
+    "max_tris": 6000,
+    "max_texture": 1024,
+    "max_deform_bones": 60
+  },
+  "glb_bytes": 4917012,
+  "actions": [
+    {
+      "name": "idle",
+      "loop": true,
+      "seconds": 3.0,
+      "frames": 4,
+      "props": [
+        "HatBack"
+      ],
+      "label": "站立",
+      "reference": "民夫 · 第 9–11、13–14 组",
+      "direction": 6,
+      "frame_step": 0.75
+    },
+    {
+      "name": "idle_rest",
+      "loop": true,
+      "seconds": 5.6,
+      "frames": 168,
+      "props": [
+        "HatBack"
+      ],
+      "label": "歇脚",
+      "reference": "民夫 · 第 12 组",
+      "direction": 3,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "idle_gesture",
+      "loop": true,
+      "seconds": 4.2,
+      "frames": 126,
+      "props": [
+        "HatBack"
+      ],
+      "label": "擦汗",
+      "reference": "民夫 · 第 15 组",
+      "direction": 6,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "drink",
+      "loop": true,
+      "seconds": 4.6,
+      "frames": 138,
+      "props": [
+        "HatBack",
+        "Cup"
+      ],
+      "label": "端碗喝水",
+      "reference": "民夫 · 第 16 组",
+      "direction": 7,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "seconds": 0.776,
+      "frames": 8,
+      "props": [
+        "HatBack"
+      ],
+      "label": "行走",
+      "reference": "民夫 · 第 0–7 组",
+      "direction": 5,
+      "frame_step": 0.097
+    },
+    {
+      "name": "carry_walk",
+      "loop": true,
+      "seconds": 0.864,
+      "frames": 8,
+      "props": [
+        "CarryStraps",
+        "CarryBasket"
+      ],
+      "label": "负重行走",
+      "reference": "民夫 · 第 19–26 组",
+      "direction": 1,
+      "frame_step": 0.108
+    },
+    {
+      "name": "hoe_lift",
+      "loop": true,
+      "seconds": 1.32,
+      "frames": 6,
+      "props": [
+        "Hoe",
+        "Hat"
+      ],
+      "label": "抬锄",
+      "reference": "民夫 · 第 17 组",
+      "direction": 1,
+      "frame_step": 0.22
+    },
+    {
+      "name": "hoe_till",
+      "loop": true,
+      "seconds": 1.6,
+      "frames": 48,
+      "props": [
+        "Hoe",
+        "Hat"
+      ],
+      "label": "俯身锄地",
+      "reference": "民夫 · 第 18 组",
+      "direction": 5,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "kneel_hammer",
+      "loop": true,
+      "seconds": 1.36,
+      "frames": 8,
+      "props": [
+        "Hammer",
+        "HatBack"
+      ],
+      "label": "跪姿锤击",
+      "reference": "民夫 · 第 27–34 组",
+      "direction": 4,
+      "frame_step": 0.17
+    },
+    {
+      "name": "shovel_swing",
+      "loop": true,
+      "seconds": 1.7,
+      "frames": 51,
+      "props": [
+        "Shovel",
+        "HatBack"
+      ],
+      "label": "腾身挥长铲",
+      "reference": "民夫 · 第 35–42 组",
+      "direction": 5,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "sow",
+      "loop": true,
+      "seconds": 2.7,
+      "frames": 81,
+      "props": [
+        "HatBack",
+        "SeedBasket",
+        "Seeds"
+      ],
+      "label": "撒种",
+      "reference": "民夫 · 第 43–44 组",
+      "direction": 5,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "harvest",
+      "loop": true,
+      "seconds": 0.952,
+      "frames": 8,
+      "props": [
+        "Sickle",
+        "HatBack"
+      ],
+      "label": "镰刀收割",
+      "reference": "补充动作 · 镰刀",
+      "direction": 5,
+      "frame_step": 0.119
+    },
+    {
+      "name": "pick_throw",
+      "loop": false,
+      "seconds": 1.74,
+      "frames": 9,
+      "props": [
+        "HatBack",
+        "Stone"
+      ],
+      "label": "拾石抛出",
+      "reference": "民夫 · 第 45–52 组",
+      "direction": 5,
+      "frame_step": 0.18
+    },
+    {
+      "name": "fall_back_a",
+      "loop": false,
+      "seconds": 1.06,
+      "frames": 6,
+      "props": [
+        "Hat"
+      ],
+      "label": "后倒 · 左转",
+      "reference": "人物尸体 · 第 4 组",
+      "direction": 1,
+      "frame_step": 0.116
+    },
+    {
+      "name": "fall_back_b",
+      "loop": false,
+      "seconds": 1.06,
+      "frames": 6,
+      "props": [
+        "Hat"
+      ],
+      "label": "后倒 · 右转",
+      "reference": "人物尸体 · 第 5 组",
+      "direction": 3,
+      "frame_step": 0.116
+    },
+    {
+      "name": "fall_forward_a",
+      "loop": false,
+      "seconds": 1.06,
+      "frames": 6,
+      "props": [
+        "Hat"
+      ],
+      "label": "前倒 · 左转",
+      "reference": "人物尸体 · 第 6 组",
+      "direction": 7,
+      "frame_step": 0.116
+    },
+    {
+      "name": "fall_forward_b",
+      "loop": false,
+      "seconds": 1.06,
+      "frames": 6,
+      "props": [
+        "Hat"
+      ],
+      "label": "前倒 · 右转",
+      "reference": "人物尸体 · 第 7 组",
+      "direction": 5,
+      "frame_step": 0.116
+    },
+    {
+      "name": "chop_tree",
+      "loop": true,
+      "seconds": 1.667,
+      "frames": 50,
+      "props": [
+        "Axe",
+        "HatBack"
+      ],
+      "label": "砍树",
+      "reference": "短挥斧",
+      "direction": 0,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "chop_tree_2",
+      "loop": true,
+      "seconds": 1.567,
+      "frames": 47,
+      "props": [
+        "Axe",
+        "HatBack"
+      ],
+      "label": "砍树2",
+      "reference": "补充伐木 · 参考第 35–42 组",
+      "direction": 0,
+      "frame_step": 0.03333333333333333
+    }
+  ],
+  "props": {
+    "CarryStraps": {},
+    "Hoe": {
+      "file": "../farmer/hoe.glb",
+      "anchor": "HoeMount"
+    },
+    "Shovel": {
+      "file": "../farmer/shovel.glb",
+      "anchor": "ShovelMount"
+    },
+    "Sickle": {
+      "file": "../farmer/sickle.glb",
+      "anchor": "SickleMount"
+    },
+    "Hat": {
+      "file": "../farmer/hat.glb",
+      "anchor": "HatMount"
+    },
+    "CarryBasket": {
+      "file": "../farmer/basket.glb",
+      "anchor": "CarryBasketMount"
+    },
+    "SeedBasket": {
+      "file": "../farmer/basket.glb",
+      "anchor": "SeedBasketMount"
+    },
+    "Axe": {
+      "file": "../farmer/axe.glb",
+      "anchor": "AxeMount"
+    },
+    "HatHead": {
+      "file": "../farmer/hat.glb",
+      "bone": "Head",
+      "rest": {
+        "basis": [
+          [
+            0.8998629256407523,
+            -0.015549301285899004,
+            -0.0022213254571469255
+          ],
+          [
+            0.015668903927121457,
+            0.8975274207421354,
+            0.06479980297572525
+          ],
+          [
+            0.0010956764982727539,
+            -0.06482860669095483,
+            0.8976614346442209
+          ]
+        ],
+        "origin": [
+          0.003048293525353074,
+          1.5107042840481617,
+          -0.0684477558403859
+        ]
+      }
+    },
+    "HatBack": {
+      "file": "../farmer/hanging_hat.tscn",
+      "bone": "Spine2",
+      "rest": {
+        "basis": [
+          [
+            1.0000000000000002,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.9922778634072014,
+            -0.12403484104089274
+          ],
+          [
+            0.0,
+            0.12403484104089274,
+            0.9922778634072014
+          ]
+        ],
+        "origin": [
+          0.003048293525353074,
+          1.245271051161906,
+          -0.022627221229914445
+        ]
+      }
+    },
+    "Hammer": {
+      "file": "../farmer/hammer.glb",
+      "anchor": "HammerMount"
+    },
+    "Cup": {
+      "file": "../farmer/drinking_bowl.tscn",
+      "anchor": "CupMount"
+    },
+    "Stone": {
+      "file": "../farmer/throwing_stone.tscn",
+      "anchor": "StoneMount"
+    },
+    "Seeds": {
+      "file": "../farmer/seed_grains.tscn",
+      "anchor": "SeedsMount"
+    }
+  }
+}

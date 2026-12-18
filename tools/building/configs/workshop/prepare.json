@@ -1,0 +1,14 @@
+{
+  "name": "workshop",
+  "output": ".asset/lowpoly/buildings/workshop",
+  "glb_output": "client/assets/buildings/workshop",
+  "models": [
+    {
+      "name": "workshop",
+      "source": ".asset/source/buildings/workshop/workshop.glb",
+      "size_m": 10,
+      "target_tris": 12000,
+      "texture_size": 1024
+    }
+  ]
+}

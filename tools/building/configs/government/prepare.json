@@ -1,0 +1,14 @@
+{
+  "name": "government",
+  "output": ".asset/lowpoly/buildings/government",
+  "glb_output": "client/assets/buildings/government",
+  "models": [
+    {
+      "name": "government",
+      "source": ".asset/source/buildings/government/government.glb",
+      "size_m": 14,
+      "target_tris": 12000,
+      "texture_size": 1024
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "random_city_sites": true,
+  "starting_stock": {"grain": 100, "meat": 100, "wood": 100, "iron": 100, "food": 85, "wine": 100},
+  "base_population": 8,
+  "worker_seconds": 6,
+  "farm_seconds": 30.0,
+  "workshop_seconds": 15,
+  "wood_job_seconds": 10.0,
+  "capture_seconds": 5.0,
+  "opponent_scout_seconds": 85,
+  "units": {
+    "worker": {"label": "民夫", "model": "farmer_work_rig", "hp": 250, "speed": 4.2, "damage": 0, "range": 1.4, "period": 1.2, "seconds": 0, "cost": {"grain": 20, "wood": 20}},
+    "swordsman": {"label": "刀兵", "model": "swordsman", "hp": 200, "speed": 4.6, "damage": 17.5, "min_damage": 15, "max_damage": 20, "range": 1.35, "period": 1.2, "seconds": 20, "cost": {"gold": 40, "wood": 30}},
+    "spearman": {"label": "枪兵", "model": "spearman", "hp": 230, "speed": 4.4, "damage": 12, "range": 2.0, "period": 1.4, "seconds": 25, "cost": {"gold": 20, "wood": 10, "iron": 40}},
+    "archer": {"label": "弓兵", "model": "archer", "hp": 170, "speed": 4.5, "damage": 8.5, "min_damage": 6, "max_damage": 11, "range": 5.5, "period": 1.5, "seconds": 25, "cost": {"gold": 30, "wood": 60, "iron": 20}},
+    "commander": {"label": "校尉沈衡", "model": "strategist", "hp": 470, "speed": 4.8, "damage": 35, "min_damage": 31, "max_damage": 40, "range": 1.65, "period": 1.2, "seconds": 0}
+  },
+  "buildings": {
+    "house": {"label": "民居", "asset": "house", "yaw_degrees": 45, "staged_construction": true, "footprint": [7, 7], "scale": 1.25, "seconds": 25, "hp": 1500, "height": 5.5, "cost": {"wood": 50}},
+    "barracks": {"label": "刀兵营", "asset": "sword_hall", "yaw_degrees": 45, "staged_construction": true, "footprint": [10, 10], "scale": 1.4, "seconds": 50, "hp": 2000, "height": 5.2, "trains": "swordsman", "cost": {"gold": 30, "wood": 100}},
+    "farm": {"label": "农场", "asset": "farm", "yaw_degrees": 45, "staged_construction": true, "footprint": [11, 9], "scale": 1.3, "seconds": 28, "hp": 1800, "height": 2.6, "cost": {"gold": 25, "wood": 70}},
+    "workshop": {"label": "作坊", "asset": "workshop_yard", "yaw_degrees": 45, "staged_construction": true, "footprint": [10, 9], "scale": 1.35, "seconds": 32, "hp": 2800, "height": 3.5, "cost": {"gold": 45, "wood": 120}},
+    "warehouse": {"label": "仓库", "asset": "warehouse", "yaw_degrees": 45, "staged_construction": true, "footprint": [14, 17], "scale": 2.0, "seconds": 25, "hp": 1600, "height": 9.7, "cost": {"gold": 20, "wood": 40}},
+    "arch": {"label": "牌楼", "asset": "recruitment_arch", "footprint": [19, 18], "yaw_degrees": 62, "walkthrough": true, "seconds": 1, "hp": 10000, "height": 8.8, "cost": {}},
+    "office": {"label": "县衙", "asset": "county_office", "footprint": [26, 26], "yaw_degrees": 61, "walkthrough": true, "seconds": 1, "hp": 10000, "height": 9.5, "cost": {}},
+    "camp": {"label": "行营", "asset": "camp", "yaw_degrees": 45, "footprint": [6, 6], "scale": 1.0, "seconds": 20, "hp": 2000, "height": 2.8, "cost": {}},
+    "gate": {"label": "城门", "asset": "", "footprint": [2, 5], "scale": 1.0, "seconds": 1, "hp": 10000, "height": 4.7, "cost": {}},
+    "spear_barracks": {"label": "枪兵营", "asset": "spear_hall", "yaw_degrees": 45, "staged_construction": true, "footprint": [10, 10], "scale": 1.4, "seconds": 50, "hp": 3000, "height": 5.2, "trains": "spearman", "cost": {"gold": 80, "wood": 100, "iron": 100}},
+    "bow_barracks": {"label": "弓兵营", "asset": "bow_hall", "yaw_degrees": 45, "staged_construction": true, "footprint": [10, 10], "scale": 1.4, "seconds": 50, "hp": 1500, "height": 5.2, "trains": "archer", "cost": {"gold": 75, "wood": 200, "iron": 80}},
+    "village": {"label": "村庄", "asset": "village", "scene": "res://assets/buildings/village/variants/village_multi03.glb", "yaw_degrees": 0, "footprint": [6, 5], "scale": 1, "seconds": 1, "hp": 8000, "height": 4.5, "cost": {}}
+  },
+  "maps": [
+    {"label": "石桥镇", "center": [41, 45], "camera_size": 28.0},
+    {"label": "岚溪战区", "center": [24, 78]},
+    {"label": "北坪", "center": [52, 44]},
+    {"label": "东渡", "center": [58, 45]},
+    {"label": "松坳", "center": [48, 45]}
+  ],
+  "setup": [
+    {"kind": "office", "map": 0, "side": 0, "at": [40, 46]},
+    {"kind": "arch", "map": 0, "side": 0, "at": [65, 49]},
+    {"kind": "office", "map": 2, "side": 1, "at": [44, 39]},
+    {"kind": "arch", "map": 2, "side": 1, "at": [70, 49]},
+    {"kind": "office", "map": 3, "side": 2, "at": [52, 44]},
+    {"kind": "arch", "map": 3, "side": 2, "at": [74, 49]},
+    {"kind": "office", "map": 4, "side": 3, "at": [42, 43]},
+    {"kind": "arch", "map": 4, "side": 3, "at": [67, 46]},
+    {"kind": "village", "map": 1, "side": -1, "at": [43, 64]},
+    {"kind": "village", "map": 1, "side": -1, "at": [34, 31]},
+    {"kind": "village", "map": 1, "side": -1, "at": [79, 43]},
+    {"kind": "village", "map": 1, "side": -1, "at": [85, 87]},
+    {"kind": "village", "map": 1, "side": -1, "at": [102, 57]}
+  ],
+  "starting_units": [
+    {"kind": "worker", "side": 0, "map": 0, "relative_to": "arch", "positions": [[-6.5, 8.5], [-1.5, 9.5], [1.5, 8.5], [5.5, 6.5], [8.5, 7.5]]},
+    {"kind": "commander", "side": 0, "map": 0, "relative_to": "office", "positions": [[-10.5, 14.5]]},
+    {"kind": "swordsman", "side": 0, "map": 0, "relative_to": "office", "positions": [[-13.5, 10.5]]},
+    {"kind": "archer", "side": 0, "map": 0, "relative_to": "office", "positions": [[-13.5, 13.5]]},
+    {"kind": "spearman", "side": 0, "map": 0, "relative_to": "office", "positions": [[-7.5, 14.5]]}
+  ],
+  "cities": [
+    {"map": 0, "center": [24, 65], "north": "mountain", "east": "road", "south": "road", "west": "river"},
+    {"map": 2, "center": [20, 23], "north": "road", "east": "mountain", "south": "river", "west": "road"},
+    {"map": 3, "center": [102, 39], "north": "road", "east": "mountain", "south": "road", "west": "river"},
+    {"map": 4, "center": [99, 99], "north": "road", "east": "river", "south": "road", "west": "mountain"}
+  ],
+  "starting_gold": 156,
+  "house_capacity": 8,
+  "facility_capacity": 5,
+  "layout": "res://data/mvp/lanxi.json",
+  "scenario_name": "岚溪谷",
+  "starting_residents": 5084
+}

@@ -1,0 +1,197 @@
+{
+  "model": "merchant_rigged.glb",
+  "triangles": {
+    "FarPack": 380,
+    "Halter": 264,
+    "Hat": 760,
+    "Lead": 192,
+    "merchant": 5964,
+    "NearPack": 380,
+    "PackHorse": 5599,
+    "Parcel": 380,
+    "Payment": 664,
+    "Staff": 156
+  },
+  "actions": [
+    {
+      "name": "idle",
+      "label": "拄杖候客",
+      "reference": "补作 · 驻足环顾",
+      "duration": 3.0,
+      "frames": 91,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 6,
+      "props": [
+        "Hat",
+        "Staff"
+      ]
+    },
+    {
+      "name": "walk",
+      "label": "持杖行走",
+      "reference": "商人 2003 · 0–7 组 · 8 帧",
+      "duration": 1.0666666666666667,
+      "frames": 8,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 6,
+      "props": [
+        "Hat",
+        "Staff"
+      ],
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8,
+        0.9333333333333333
+      ]
+    },
+    {
+      "name": "lead_horse",
+      "label": "牵马赶路",
+      "reference": "商人行走 · 补作牵绳与商马慢步",
+      "duration": 1.0666666666666667,
+      "frames": 8,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 5,
+      "props": [
+        "Hat",
+        "Staff",
+        "PackHorse",
+        "NearPack",
+        "FarPack",
+        "Halter",
+        "Lead"
+      ],
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8,
+        0.9333333333333333
+      ]
+    },
+    {
+      "name": "lead_idle",
+      "label": "驻马等候",
+      "reference": "商马 7 · 8–15 组待机参考 · 补作驻马",
+      "duration": 3.2,
+      "frames": 97,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 5,
+      "props": [
+        "Hat",
+        "PackHorse",
+        "NearPack",
+        "FarPack",
+        "Halter",
+        "Lead"
+      ]
+    },
+    {
+      "name": "greet",
+      "label": "招呼客人",
+      "reference": "补作 · 扬手招呼",
+      "duration": 1.8,
+      "frames": 55,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 5,
+      "props": [
+        "Hat",
+        "PackHorse",
+        "NearPack",
+        "FarPack",
+        "Halter",
+        "Lead"
+      ]
+    },
+    {
+      "name": "show_goods",
+      "label": "展示货样",
+      "reference": "补作 · 展开手臂展示布包",
+      "duration": 2.0,
+      "frames": 61,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 5,
+      "props": [
+        "Hat",
+        "PackHorse",
+        "NearPack",
+        "FarPack",
+        "Halter",
+        "Lead",
+        "Parcel"
+      ]
+    },
+    {
+      "name": "trade",
+      "label": "成交付钱",
+      "reference": "补作 · 收购货物、递钱、点头致意",
+      "duration": 2.4,
+      "frames": 73,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 5,
+      "props": [
+        "Hat",
+        "PackHorse",
+        "NearPack",
+        "FarPack",
+        "Halter",
+        "Lead",
+        "Payment"
+      ]
+    },
+    {
+      "name": "hit",
+      "label": "受惊退缩",
+      "reference": "受袭反馈 · 补作",
+      "duration": 0.7,
+      "frames": 22,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 6,
+      "props": [
+        "Hat",
+        "Staff"
+      ]
+    },
+    {
+      "name": "death",
+      "label": "倒地",
+      "reference": "通用倒地动作适配",
+      "duration": 1.3,
+      "frames": 40,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 6,
+      "props": [
+        "Hat",
+        "Staff"
+      ]
+    }
+  ],
+  "props": {
+    "FarPack": {},
+    "Halter": {},
+    "Hat": {},
+    "Lead": {},
+    "NearPack": {},
+    "PackHorse": {},
+    "Parcel": {},
+    "Payment": {},
+    "Staff": {}
+  }
+}

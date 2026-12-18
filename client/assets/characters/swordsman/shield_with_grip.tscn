@@ -1,0 +1,35 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/characters/swordsman/shield.glb" id="1"]
+
+[sub_resource type="StandardMaterial3D" id="Leather"]
+albedo_color = Color(0.23, 0.115, 0.055, 1)
+roughness = 0.86
+
+[sub_resource type="CylinderMesh" id="Grip"]
+material = SubResource("Leather")
+top_radius = 0.017
+bottom_radius = 0.017
+height = 0.145
+radial_segments = 12
+rings = 0
+
+[sub_resource type="BoxMesh" id="Foot"]
+material = SubResource("Leather")
+size = Vector3(0.032, 0.024, 0.112)
+
+[node name="Shield" type="Node3D"]
+
+[node name="Face" parent="." instance=ExtResource("1")]
+
+[node name="Grip" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.30, -0.072)
+mesh = SubResource("Grip")
+
+[node name="TopLoop" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.37, -0.029)
+mesh = SubResource("Foot")
+
+[node name="BottomLoop" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.23, -0.029)
+mesh = SubResource("Foot")

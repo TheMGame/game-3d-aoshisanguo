@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Wood"]
+albedo_color = Color(0.37, 0.206, 0.103, 1)
+roughness = 0.92
+
+[sub_resource type="CylinderMesh" id="Handle"]
+material = SubResource("Wood")
+top_radius = 0.021
+bottom_radius = 0.026
+height = 0.87
+radial_segments = 8
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.32, 0.34, 0.34, 1)
+metallic = 0.55
+roughness = 0.64
+
+[sub_resource type="StandardMaterial3D" id="Edge"]
+albedo_color = Color(0.53, 0.56, 0.55, 1)
+metallic = 0.65
+roughness = 0.54
+
+[node name="ChoppingAxe" type="Node3D"]
+
+[node name="Handle" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.072, 0)
+mesh = SubResource("Handle")
+
+[node name="Head" type="CSGPolygon3D" parent="."]
+position = Vector3(0.031, 0.434, 0)
+rotation_degrees = Vector3(0, -90, 0)
+polygon = PackedVector2Array(-0.065, -0.041, 0.023, -0.039, 0.094, -0.068, 0.169, -0.101, 0.182, -0.049, 0.184, 0.021, 0.173, 0.083, 0.088, 0.062, 0.02, 0.046, -0.065, 0.045)
+depth = 0.062
+material = SubResource("Iron")
+
+[node name="BladeEdge" type="CSGPolygon3D" parent="."]
+position = Vector3(0.013, 0.434, 0)
+rotation_degrees = Vector3(0, -90, 0)
+polygon = PackedVector2Array(0.157, -0.096, 0.179, -0.105, 0.193, -0.05, 0.196, 0.023, 0.185, 0.088, 0.163, 0.08, 0.176, 0.017, 0.173, -0.04)
+depth = 0.026
+material = SubResource("Edge")

@@ -1,0 +1,38 @@
+{
+  "name": "spearman",
+  "output": ".asset/lowpoly/characters/spearman",
+  "glb_output": "client/assets/characters/spearman",
+  "body": {
+    "source": ".asset/source/characters/_shared/archer_spearman_hd_body.glb",
+    "height_m": 1.7,
+    "target_tris": 10000,
+    "protect_share": 0.37,
+    "texture_size": 1024,
+    "voxel_frac": 0.002,
+    "whole_mesh_remesh": {
+      "head_min_z": 0.7852941176470588,
+      "hand_min_x": 0.1970588235294118,
+      "hand_z_range": [
+        0.43529411764705883,
+        0.5588235294117647
+      ]
+    },
+    "head_uv_scale": 2.8
+  },
+  "props": [
+    {
+      "file": ".asset/source/characters/spearman/spearman_weapons.glb",
+      "material": "spearman_weapons",
+      "texture_size": 512,
+      "parts_by_x": [
+        {
+          "name": "halberd",
+          "orient": "upright",
+          "length_m": 2.4,
+          "grip": 0.35,
+          "target_tris": 400
+        }
+      ]
+    }
+  ]
+}

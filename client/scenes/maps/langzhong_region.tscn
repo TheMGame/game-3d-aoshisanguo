@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/maps/skirmish_region.tscn" id="region"]
+
+[node name="LangzhongTerrain" instance=ExtResource("region")]
+preview_layout_file = "res://data/mvp/multi03.json"
+preview_objects_file = "res://data/mvp/multi03_objects.json"
+
+[node name="Terrain" parent="." index="2"]
+data_directory = "res://scenes/maps/langzhong_cells"

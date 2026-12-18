@@ -1,0 +1,28 @@
+{
+  "name": "defender",
+  "output": ".asset/lowpoly/characters/defender",
+  "glb_output": "client/assets/characters/defender",
+  "body": {
+    "source": ".asset/source/characters/defender/defender_body.glb",
+    "height_m": 1.8,
+    "target_tris": 10000,
+    "protect_share": 0.3,
+    "texture_size": 1024
+  },
+  "props": [
+    {
+      "file": ".asset/source/characters/defender/defender_weapons.glb",
+      "material": "defender_weapons",
+      "texture_size": 512,
+      "parts_by_x": [
+        {
+          "name": "guandao",
+          "orient": "upright",
+          "length_m": 2.4,
+          "grip": 0.3,
+          "target_tris": 600
+        }
+      ]
+    }
+  ]
+}

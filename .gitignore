@@ -1,0 +1,11 @@
+temp
+原版图片导出
+.godot
+.DS_Store
+*.blend1
+__pycache__/
+/.asset/
+/sanguo-three-kingdoms-research/
+/client/data/original/
+*~RF*.TMP
+~*.dll

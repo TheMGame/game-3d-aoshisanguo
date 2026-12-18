@@ -1,0 +1,208 @@
+{
+  "source_version": "dt-5f31d5ac6080a546",
+  "source_pixels_per_cell": 32,
+  "viewport_height": 900,
+  "orthographic_size": 35,
+  "camera_yaw": 17,
+  "camera_pitch": 31,
+  "construction_widths_cells": {
+    "house": [4.855, 5.086, 5.132],
+    "house_alt": [5.101, 5.344, 5.393],
+    "sword_hall": [10.188, 10.39, 10.441],
+    "spear_hall": [11.616, 11.702, 11.76],
+    "bow_hall": [9.874, 9.926, 9.926],
+    "market_square": [6.68, 6.831, 6.875],
+    "farm": [6.806, 7.009, 7.049],
+    "workshop_yard": [8.915, 9.057, 9.057],
+    "warehouse": [6.079, 6.235, 6.235],
+    "inn": [7.176, 7.355, 7.39],
+    "stable": [6.29, 6.495, 6.537],
+    "arsenal": [8.421, 8.566, 8.566],
+    "academy": [10.441, 10.465, 10.465],
+    "temple": [14.127, 14.18, 14.18],
+    "elite_barracks": [8.675, 8.892, 8.935],
+    "shipyard": [9.84, 10.033, 10.033]
+  },
+  "models": {
+    "MODEL-007": {
+      "source_pixels": [
+        641,
+        522
+      ],
+      "glb_pixels_at_base_scale": [
+        378,
+        311
+      ]
+    },
+    "MODEL-037": {
+      "source_pixels": [
+        443,
+        329
+      ],
+      "glb_pixels_at_base_scale": [
+        274,
+        221
+      ]
+    },
+    "MODEL-008": {
+      "source_pixels": [
+        275,
+        229
+      ],
+      "glb_pixels_at_base_scale": [
+        150,
+        105
+      ]
+    },
+    "MODEL-001": {
+      "source_pixels": [
+        437,
+        264
+      ],
+      "glb_pixels_at_base_scale": [
+        233,
+        169
+      ]
+    },
+    "MODEL-002": {
+      "source_pixels": [
+        384,
+        277
+      ],
+      "glb_pixels_at_base_scale": [
+        242,
+        169
+      ]
+    },
+    "MODEL-003": {
+      "source_pixels": [
+        408,
+        315
+      ],
+      "glb_pixels_at_base_scale": [
+        236,
+        237
+      ]
+    },
+    "MODEL-016": {
+      "source_pixels": [
+        403,
+        334
+      ],
+      "glb_pixels_at_base_scale": [
+        233,
+        209
+      ]
+    },
+    "MODEL-035": {
+      "source_pixels": [
+        347,
+        207
+      ],
+      "glb_pixels_at_base_scale": [
+        171,
+        87
+      ]
+    },
+    "MODEL-034": {
+      "source_pixels": [
+        520,
+        292
+      ],
+      "glb_pixels_at_base_scale": [
+        220,
+        131
+      ]
+    },
+    "MODEL-005": {
+      "source_pixels": [
+        338,
+        235
+      ],
+      "glb_pixels_at_base_scale": [
+        142,
+        136
+      ]
+    },
+    "MODEL-017": {
+      "source_pixels": [
+        24.0,
+        36.5
+      ],
+      "glb_pixels_at_base_scale": [
+        18.0,
+        47.0
+      ]
+    },
+    "MODEL-020": {
+      "source_pixels": [
+        25.0,
+        38.5
+      ],
+      "glb_pixels_at_base_scale": [
+        31.5,
+        47.0
+      ]
+    },
+    "MODEL-021": {
+      "source_pixels": [
+        29.0,
+        41.5
+      ],
+      "glb_pixels_at_base_scale": [
+        30.5,
+        47.5
+      ]
+    },
+    "MODEL-022": {
+      "source_pixels": [
+        22.0,
+        50.5
+      ],
+      "glb_pixels_at_base_scale": [
+        20.5,
+        68.0
+      ]
+    },
+    "MODEL-023": {
+      "source_pixels": [
+        18.0,
+        41.0
+      ],
+      "glb_pixels_at_base_scale": [
+        29.5,
+        51.5
+      ]
+    },
+    "MODEL-024": {
+      "source_pixels": [
+        30.5,
+        53.5
+      ],
+      "glb_pixels_at_base_scale": [
+        51.5,
+        51.5
+      ]
+    },
+    "MODEL-025": {
+      "source_pixels": [
+        24.0,
+        46.0
+      ],
+      "glb_pixels_at_base_scale": [
+        26.5,
+        57.5
+      ]
+    },
+    "MODEL-184": {
+      "source_pixels": [
+        35.5,
+        58.0
+      ],
+      "glb_pixels_at_base_scale": [
+        30.0,
+        74.0
+      ]
+    }
+  }
+}

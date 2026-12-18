@@ -1,0 +1,14 @@
+{
+  "name": "barracks",
+  "output": ".asset/lowpoly/buildings/barracks",
+  "glb_output": "client/assets/buildings/barracks",
+  "models": [
+    {
+      "name": "barracks",
+      "source": ".asset/source/buildings/barracks/barracks.glb",
+      "size_m": 14,
+      "target_tris": 20000,
+      "texture_size": 1024
+    }
+  ]
+}

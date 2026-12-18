@@ -1,0 +1,14 @@
+{
+  "name": "city_hall",
+  "output": ".asset/lowpoly/buildings/city_hall",
+  "glb_output": "client/assets/buildings/city_hall",
+  "models": [
+    {
+      "name": "city_hall",
+      "source": ".asset/source/buildings/city_hall/city_hall.glb",
+      "size_m": 24,
+      "target_tris": 20000,
+      "texture_size": 1024
+    }
+  ]
+}

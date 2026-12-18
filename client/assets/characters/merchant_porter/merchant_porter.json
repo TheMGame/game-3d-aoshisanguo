@@ -1,0 +1,94 @@
+{
+  "model": "merchant_porter_rigged.glb",
+  "triangles": {
+    "merchant_porter": 6750,
+    "Yoke": 1500
+  },
+  "actions": [
+    {
+      "name": "idle",
+      "label": "扶担歇脚",
+      "reference": "挑担的 2034 · 8–15 组 · 5 帧",
+      "duration": 1.2,
+      "frames": 5,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 6,
+      "props": [
+        "Yoke"
+      ],
+      "frame_times": [
+        0.0,
+        0.26666666666666666,
+        0.5333333333333333,
+        0.8,
+        1.0666666666666667
+      ]
+    },
+    {
+      "name": "walk",
+      "label": "挑担行走",
+      "reference": "挑担的 2034 · 0–7 组 · 8 帧",
+      "duration": 1.6,
+      "frames": 8,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 6,
+      "props": [
+        "Yoke"
+      ],
+      "frame_times": [
+        0.0,
+        0.2,
+        0.4,
+        0.6,
+        0.8,
+        1.0,
+        1.2,
+        1.4
+      ]
+    },
+    {
+      "name": "put_down",
+      "label": "卸担",
+      "reference": "补作 · 屈膝卸担",
+      "duration": 1.8,
+      "frames": 55,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 6,
+      "props": [
+        "Yoke"
+      ]
+    },
+    {
+      "name": "rest",
+      "label": "守货",
+      "reference": "补作 · 货担落地",
+      "duration": 2.8,
+      "frames": 85,
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 6,
+      "props": [
+        "Yoke"
+      ]
+    },
+    {
+      "name": "pick_up",
+      "label": "起担",
+      "reference": "补作 · 起身上肩",
+      "duration": 1.8,
+      "frames": 55,
+      "frame_step": 0.03333333333333333,
+      "loop": false,
+      "direction": 6,
+      "props": [
+        "Yoke"
+      ]
+    }
+  ],
+  "props": {
+    "Yoke": {}
+  }
+}

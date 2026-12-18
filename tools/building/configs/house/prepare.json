@@ -1,0 +1,14 @@
+{
+  "name": "house",
+  "output": ".asset/lowpoly/buildings/house",
+  "glb_output": "client/assets/buildings/house",
+  "models": [
+    {
+      "name": "house",
+      "source": ".asset/source/buildings/house/house.glb",
+      "size_m": 10,
+      "target_tris": 12000,
+      "texture_size": 1024
+    }
+  ]
+}

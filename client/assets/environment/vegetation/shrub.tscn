@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Leaf"]
+albedo_color = Color(0.35, 0.47, 0.2, 1)
+roughness = 1.0
+
+[sub_resource type="SphereMesh" id="Body"]
+material = SubResource("Leaf")
+radius = 1.0
+height = 2.0
+radial_segments = 7
+rings = 4
+is_hemisphere = false
+
+[node name="Shrub" type="Node3D"]
+
+[node name="Main" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.31, 0)
+mesh = SubResource("Body")
+scale = Vector3(0.72, 0.55, 0.54)
+
+[node name="Side" type="MeshInstance3D" parent="."]
+position = Vector3(0.49, 0.28, 0.13)
+mesh = SubResource("Body")
+scale = Vector3(0.46, 0.37, 0.42)
+rotation = Vector3(0.21, 0.44, 0)

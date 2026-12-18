@@ -1,0 +1,562 @@
+{
+  "name": "民夫（新骨架）",
+  "model": "farmer_work_rig.glb",
+  "extra_animation_libraries": ["dg_animations.res", "dg_public_animations.res"],
+  "bones": 70,
+  "actions": [
+    {
+      "name": "idle",
+      "loop": true,
+      "seconds": 3.4,
+      "props": [
+        "HatBack"
+      ],
+      "label": "站立",
+      "reference": "民夫 · 第 9–11、13–14 组",
+      "direction": 6,
+      "frames": 102,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "idle_rest",
+      "loop": true,
+      "seconds": 5.6,
+      "props": [
+        "HatBack"
+      ],
+      "label": "歇脚",
+      "reference": "民夫 · 第 12 组",
+      "direction": 3,
+      "frames": 168,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "idle_gesture",
+      "loop": true,
+      "seconds": 4.2,
+      "props": [
+        "HatBack"
+      ],
+      "label": "擦汗",
+      "reference": "民夫 · 第 15 组",
+      "direction": 6,
+      "frames": 126,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "drink",
+      "loop": true,
+      "seconds": 4.6,
+      "props": [
+        "Cup",
+        "HatBack"
+      ],
+      "label": "端碗喝水",
+      "reference": "民夫 · 第 16 组",
+      "direction": 7,
+      "frames": 138,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "seconds": 1.1,
+      "props": [
+        "HatBack"
+      ],
+      "label": "行走",
+      "reference": "民夫 · 第 0–7 组",
+      "direction": 5,
+      "frames": 33,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "carry_walk",
+      "loop": true,
+      "seconds": 1.46,
+      "props": [
+        "CarryBasket",
+        "CarryStraps"
+      ],
+      "label": "负重行走",
+      "reference": "民夫 · 第 19–26 组",
+      "direction": 1,
+      "frames": 44,
+      "frame_step": 0.03318181818181818
+    },
+    {
+      "name": "hoe_lift",
+      "loop": true,
+      "seconds": 1.32,
+      "props": [
+        "Hat",
+        "Hoe"
+      ],
+      "label": "抬锄",
+      "reference": "民夫 · 第 17 组",
+      "direction": 1,
+      "frames": 40,
+      "frame_step": 0.033
+    },
+    {
+      "name": "hoe_till",
+      "loop": true,
+      "seconds": 2.13,
+      "props": [
+        "Hat",
+        "Hoe"
+      ],
+      "label": "俯身锄地",
+      "reference": "民夫 · 第 18 组",
+      "direction": 5,
+      "frames": 64,
+      "frame_step": 0.03328125
+    },
+    {
+      "name": "kneel_hammer",
+      "loop": true,
+      "seconds": 1.36,
+      "props": [
+        "Hammer",
+        "HatBack"
+      ],
+      "label": "跪姿锤击",
+      "reference": "民夫 · 第 27–34 组",
+      "direction": 4,
+      "frames": 41,
+      "frame_step": 0.033170731707317075
+    },
+    {
+      "name": "shovel_swing",
+      "loop": true,
+      "seconds": 1.7,
+      "props": [
+        "HatBack",
+        "Shovel"
+      ],
+      "label": "腾身挥长铲",
+      "reference": "民夫 · 第 35–42 组",
+      "direction": 5,
+      "frames": 51,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "sow",
+      "loop": true,
+      "seconds": 2.7,
+      "props": [
+        "HatBack",
+        "SeedBasket",
+        "Seeds"
+      ],
+      "label": "撒种",
+      "reference": "民夫 · 第 43–44 组",
+      "direction": 5,
+      "frames": 81,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "harvest",
+      "loop": true,
+      "seconds": 2.2,
+      "props": [
+        "HatBack",
+        "Sickle"
+      ],
+      "label": "镰刀收割",
+      "reference": "补充动作 · 镰刀",
+      "direction": 5,
+      "frames": 66,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "pick_throw",
+      "loop": false,
+      "seconds": 1.74,
+      "props": [
+        "HatBack",
+        "Stone"
+      ],
+      "label": "拾石抛出",
+      "reference": "民夫 · 第 45–52 组",
+      "direction": 5,
+      "frames": 53,
+      "frame_step": 0.03346153846153846
+    },
+    {
+      "name": "fall_back_a",
+      "loop": false,
+      "seconds": 1.06,
+      "props": [
+        "FallHat"
+      ],
+      "label": "后倒 · 左转",
+      "reference": "人物尸体 · 第 4 组",
+      "direction": 1,
+      "frames": 33,
+      "frame_step": 0.033125
+    },
+    {
+      "name": "fall_back_b",
+      "loop": false,
+      "seconds": 1.06,
+      "props": [
+        "FallHat"
+      ],
+      "label": "后倒 · 右转",
+      "reference": "人物尸体 · 第 5 组",
+      "direction": 3,
+      "frames": 33,
+      "frame_step": 0.033125
+    },
+    {
+      "name": "fall_forward_a",
+      "loop": false,
+      "seconds": 1.06,
+      "props": [
+        "FallHat"
+      ],
+      "label": "前倒 · 左转",
+      "reference": "人物尸体 · 第 6 组",
+      "direction": 7,
+      "frames": 33,
+      "frame_step": 0.033125
+    },
+    {
+      "name": "fall_forward_b",
+      "loop": false,
+      "seconds": 1.06,
+      "props": [
+        "FallHat"
+      ],
+      "label": "前倒 · 右转",
+      "reference": "人物尸体 · 第 7 组",
+      "direction": 5,
+      "frames": 33,
+      "frame_step": 0.033125
+    },
+    {
+      "name": "chop_tree",
+      "loop": true,
+      "seconds": 1.6666666666666667,
+      "props": [
+        "Axe",
+        "HatBack"
+      ],
+      "label": "砍树",
+      "reference": "短挥斧",
+      "direction": 0,
+      "frames": 50,
+      "frame_step": 0.03333333333333333
+    },
+    {
+      "name": "chop_tree_2",
+      "loop": true,
+      "seconds": 1.5666666666666667,
+      "props": [
+        "Axe",
+        "HatBack"
+      ],
+      "label": "砍树2",
+      "reference": "补充伐木 · 参考第 35–42 组",
+      "direction": 0,
+      "frames": 47,
+      "frame_step": 0.03333333333333333
+    }
+  ],
+  "props": {
+    "CarryStraps": "CarryStraps",
+    "Hat": {
+      "file": "../farmer/hat.glb",
+      "bone": "HeadwearSocket",
+      "rest": {
+        "basis": [
+          [
+            0.8998629256407523,
+            -0.015549301285899004,
+            -0.002221325457146925
+          ],
+          [
+            0.015668903927121457,
+            0.8975274207421355,
+            0.06479980297572528
+          ],
+          [
+            0.0010956764982727539,
+            -0.06482860669095485,
+            0.8976614346442209
+          ]
+        ],
+        "origin": [
+          0.003048293525353074,
+          1.510704284048162,
+          -0.0684477558403859
+        ]
+      }
+    },
+    "CarryBasket": {
+      "file": "../farmer/basket.glb",
+      "bone": "BackLoadSocket",
+      "rest": {
+        "basis": [
+          [
+            1.0000000000000002,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.9922778634072014,
+            -0.12403484104089273
+          ],
+          [
+            0.0,
+            0.12403484104089273,
+            0.9922778634072014
+          ]
+        ],
+        "origin": [
+          0.003048293525353074,
+          1.245271051161906,
+          -0.02262722122991445
+        ]
+      }
+    },
+    "SeedBasket": {
+      "file": "../farmer/basket.glb",
+      "bone": "LeftCarrySocket",
+      "rest": {
+        "basis": [
+          [
+            0.2631463972802574,
+            0.32444652114930206,
+            0.3096585676394834
+          ],
+          [
+            0.30965869153786485,
+            -0.3911474596595897,
+            0.1466804675371167
+          ],
+          [
+            0.32444640289804194,
+            0.11017313518260743,
+            -0.39114755774586707
+          ]
+        ],
+        "origin": [
+          0.4284164258120206,
+          0.9461840894263055,
+          -0.00933450261150959
+        ]
+      }
+    },
+    "Hoe": {
+      "file": "../farmer/hoe.glb",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Sickle": {
+      "file": "../farmer/sickle.glb",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Cup": {
+      "file": "../farmer/drinking_bowl.tscn",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Hammer": {
+      "file": "../farmer/hammer.glb",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Shovel": {
+      "file": "../farmer/shovel.glb",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Axe": {
+      "file": "../farmer/axe.glb",
+      "bone": "RightToolSocket",
+      "rest": {
+        "basis": [
+          [
+            0.5060508592938284,
+            -0.6239354062411697,
+            -0.5954973859276332
+          ],
+          [
+            -0.5954974943091191,
+            -0.7522067650408434,
+            0.28207750158130285
+          ],
+          [
+            -0.6239353027995281,
+            0.21187163912486154,
+            -0.7522068508429085
+          ]
+        ],
+        "origin": [
+          -0.4223200144453092,
+          0.9461841388717483,
+          -0.009334494286654085
+        ]
+      }
+    },
+    "Stone": {
+      "file": "../farmer/throwing_stone.tscn",
+      "anchor": "StoneMount"
+    },
+    "Seeds": {
+      "file": "../farmer/seed_grains.tscn",
+      "anchor": "SeedsMount"
+    },
+    "FallHat": {
+      "file": "../farmer/hat.glb",
+      "anchor": "HatMount"
+    },
+    "HatBack": {
+      "file": "../farmer/hanging_hat.tscn",
+      "bone": "Spine2",
+      "rest": {
+        "basis": [
+          [
+            1.0000000000000002,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.9922778634072014,
+            -0.12403484104089274
+          ],
+          [
+            0.0,
+            0.12403484104089274,
+            0.9922778634072014
+          ]
+        ],
+        "origin": [
+          0.003048293525353074,
+          1.245271051161906,
+          -0.022627221229914445
+        ]
+      }
+    }
+  }
+}

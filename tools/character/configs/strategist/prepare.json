@@ -1,0 +1,36 @@
+{
+  "name": "strategist",
+  "output": ".asset/lowpoly/characters/strategist",
+  "glb_output": "client/assets/characters/strategist",
+  "body": {
+    "source": ".asset/source/characters/strategist/strategist_body.glb",
+    "height_m": 1.8,
+    "target_tris": 10000,
+    "protect_share": 0.3,
+    "texture_size": 1024
+  },
+  "props": [
+    {
+      "file": ".asset/source/characters/_shared/halberd_staff_sword.glb",
+      "material": "strategist_weapons",
+      "texture_size": 512,
+      "parts_by_x": [
+        {
+          "name": "halberd",
+          "skip": true
+        },
+        {
+          "name": "staff",
+          "skip": true
+        },
+        {
+          "name": "sword",
+          "orient": "upright",
+          "length_m": 1.0,
+          "grip": 0.1,
+          "target_tris": 400
+        }
+      ]
+    }
+  ]
+}

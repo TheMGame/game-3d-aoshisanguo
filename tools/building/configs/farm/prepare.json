@@ -1,0 +1,14 @@
+{
+  "name": "farm",
+  "output": ".asset/lowpoly/buildings/farm",
+  "glb_output": "client/assets/buildings/farm",
+  "models": [
+    {
+      "name": "farm",
+      "source": ".asset/source/buildings/farm/farm.glb",
+      "size_m": 12,
+      "target_tris": 6000,
+      "texture_size": 1024
+    }
+  ]
+}

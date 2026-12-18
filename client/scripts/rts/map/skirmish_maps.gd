@@ -1,0 +1,86 @@
+extends RefCounted
+## Missions refer to source slots. Runtime maps always start with home, then the exterior.
+const DATA := "res://data/skirmish/"
+const COLORS := ["#b72127", "#f4da17", "#38924e", "#347bcb", "#996ace", "#42b7b3", "#e27b37", "#e0d8c2"]
+
+
+static func _read(stem: String) -> Variant:
+	return JSON.parse_string(FileAccess.get_file_as_string(DATA + stem + ".json"))
+
+
+static func missions() -> Array:
+	return _read("missions")
+
+
+static func configure(config: Dictionary, settings: Dictionary) -> Array:
+	var mission: Dictionary = missions()[settings.map]
+	var models: Dictionary = _read("models")
+	var slots := {1: 0, 0: 2}
+	for slot in range(2, settings.cities):
+		slots[slot] = slot + 1
+	config.scenario_name = mission.title
+	config.skirmish = settings.duplicate()
+	config.maps = []
+	config.cities = []
+	config.setup = []
+	var defaults: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/mvp/mission.json"))
+	config.capture_seconds = defaults.capture_seconds
+	config.opponent_scout_seconds = defaults.opponent_scout_seconds
+	config.commander_stats = defaults.units.commander
+	for kind in config.units:
+		config.units[kind].merge(defaults.units[kind])
+	var village: Dictionary = config.profiles["MODEL-145"]
+	config.buildings.village = {"label": "村庄", "model_id": "MODEL-145", "asset": "village",
+			"class_index": village.class_index, "sight": 12,
+			"scene": "res://assets/buildings/village/variants/village_multi03.glb", "yaw_degrees": 0,
+			"footprint": [village.geometry.width, village.geometry.height], "rows": village.geometry.mask_rows,
+			"cost": {}, "hp": village.hp, "seconds": 1}
+	var layouts := []
+	for index in range(settings.cities + 1):
+		var field := index == 1
+		var site: Dictionary = {} if field else mission.cities[slots.find_key(index)]
+		var layout := _region(mission.field if field else site.scene, models, slots, settings.statues)
+		layout.merge(site)
+		layouts.append(layout)
+		var center: Array = [64, 64] if field else site.office.duplicate()
+		if index == 0:
+			center = [site.office[0] - 10, site.office[1] + 7.5]
+		config.maps.append({"label": "城外战场" if field else site.label, "center": center,
+				"camera_size": 14.0 if index == 0 else 25.0, "yaw": 0.0, "pitch": 30.0,
+				"terrain_directory": ""})
+		if field:
+			for at: Array in layout.villages:
+				config.setup.append({"kind": "village", "map": index, "side": -1, "at": at})
+			continue
+		var side := 0 if index == 0 else (index - 1 if index <= settings.ai + 1 else -1)
+		for kind in ["office", "arch"]:
+			var cell: Array = site[kind]
+			config.setup.append({"kind": kind, "map": index, "side": side, "at": [cell[0] + 0.5, cell[1] + 0.5]})
+	return layouts
+
+
+static func _region(stem: String, models: Dictionary, slots: Dictionary, statues: bool) -> Dictionary:
+	var layout: Dictionary = _read(stem)
+	var records := []
+	layout.cities = []
+	layout.villages = []
+	for row: Array in layout.objects:
+		var id := int(row[1])
+		if id == 145:
+			# One live structure owns each village's mesh, picking, flag and tax state.
+			layout.villages.append([row[2], row[3]])
+			continue
+		if not statues and id in [141, 142, 143, 144]:
+			continue
+		if id == 48:
+			var slot := int(row[7])
+			if not slots.has(slot):
+				continue
+			layout.cities.append([row[4], row[5], slots[slot]])
+		var code := "MODEL-%03d" % id
+		records.append({"source_index": row[0], "model_id": code, "class_index": models[code].class_index,
+				"at": [row[2], row[3]], "origin": [row[4], row[5]], "capacity": row[6]})
+	layout.erase("objects")
+	layout.source_objects = {"objects": records, "models": models, "map_id": stem,
+			"mine_capacity": {"by_random_mod_3": [8000, 9000, 10000]}}
+	return layout
