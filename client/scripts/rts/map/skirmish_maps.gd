@@ -2,6 +2,16 @@ extends RefCounted
 ## Missions refer to source slots. Runtime maps always start with home, then the exterior.
 const DATA := "res://data/skirmish/"
 const COLORS := ["#b72127", "#f4da17", "#38924e", "#347bcb", "#996ace", "#42b7b3", "#e27b37", "#e0d8c2"]
+# MODEL-145 +0xB4. The combined M/J footprint also includes walkable stalls
+# and roads. Only cells with byte 0x81 block ground movement (0x482BA9).
+const VILLAGE_SOLID := [
+	"..............", "..............", "..............", "....MMMMMMMM..",
+	"...MMMMMMMMMM.", ".MMMMMM..MMMM.", ".MMMMMMMM.MMM.", "..MMMMMMM.....",
+	"....MMMMM.....", "..............",
+]
+# +0x4BC, relative to point 0. Of points 1 and 3..9 only these are
+# walkable. Prefer the right entrance next to point 1. Point 2 is the exit.
+const VILLAGE_CONTACTS := [Vector2i(2, 1), Vector2i(1, 0), Vector2i.ZERO]
 
 
 static func _read(stem: String) -> Variant:
@@ -12,8 +22,13 @@ static func missions() -> Array:
 	return _read("missions")
 
 
+static func supports_terrain_3d(index: int) -> bool:
+	return index in [0, 2]
+
+
 static func configure(config: Dictionary, settings: Dictionary) -> Array:
 	var mission: Dictionary = missions()[settings.map]
+	var relief := supports_terrain_3d(settings.map) and bool(settings.get("terrain_3d", false))
 	var models: Dictionary = _read("models")
 	var slots := {1: 0, 0: 2}
 	for slot in range(2, settings.cities):
@@ -33,7 +48,8 @@ static func configure(config: Dictionary, settings: Dictionary) -> Array:
 	config.buildings.village = {"label": "村庄", "model_id": "MODEL-145", "asset": "village",
 			"class_index": village.class_index, "sight": 12,
 			"scene": "res://assets/buildings/village/variants/village_multi03.glb", "yaw_degrees": 0,
-			"footprint": [village.geometry.width, village.geometry.height], "rows": village.geometry.mask_rows,
+			"footprint": [village.geometry.width, village.geometry.height], "rows": VILLAGE_SOLID,
+			"contacts": VILLAGE_CONTACTS, "exit": Vector2i(4, 4),
 			"cost": {}, "hp": village.hp, "seconds": 1}
 	var layouts := []
 	for index in range(settings.cities + 1):
@@ -41,6 +57,8 @@ static func configure(config: Dictionary, settings: Dictionary) -> Array:
 		var site: Dictionary = {} if field else mission.cities[slots.find_key(index)]
 		var layout := _region(mission.field if field else site.scene, models, slots, settings.statues)
 		layout.merge(site)
+		if relief:
+			layout.terrain_3d = true
 		layouts.append(layout)
 		var center: Array = [64, 64] if field else site.office.duplicate()
 		if index == 0:
@@ -67,7 +85,7 @@ static func _region(stem: String, models: Dictionary, slots: Dictionary, statues
 	for row: Array in layout.objects:
 		var id := int(row[1])
 		if id == 145:
-			# One live structure owns each village's mesh, picking, flag and tax state.
+			# One live structure owns each village's mesh, picking, colors and tax state.
 			layout.villages.append([row[2], row[3]])
 			continue
 		if not statues and id in [141, 142, 143, 144]:

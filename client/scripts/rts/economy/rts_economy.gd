@@ -21,16 +21,104 @@ var _build_phase := 0
 var _supply_clock := 0.0
 var _plot_offsets: Array[Vector2i] = []
 var _field_rng := RandomNumberGenerator.new()
+var _contact_time := -1.0
+var _contacts: Array[Dictionary] = []
 
 
 func _init(match_game: RtsMatch) -> void:
 	game = match_game
 	_field_rng.seed = game.opening_seed
+	# Sort the farm's search order before workers can request their first plots.
+	for z in range(-13, 14):
+		for x in range(-14, 15):
+			_plot_offsets.append(Vector2i(x, z))
+	var preferred := Vector2i(4, -2)
+	_plot_offsets.sort_custom(func(a: Vector2i, b: Vector2i): return a.distance_squared_to(preferred) < b.distance_squared_to(preferred))
+
+
+# 0x429E60. A neutral village already has a changing population. Keep it
+# through a transfer and start using the tax rate on the next update.
+func advance_village_population(item: RtsStructure) -> void:
+	var roll := _field_rng.randi()
+	var change: int
+	if item.side < 0:
+		var step := floori(item.villagers / 500.0)
+		change = step if roll % 10 < 7 else -step
+	else:
+		var fluctuation: int = [0, 3, -3][roll % 3]
+		var losses := floori(item.villagers * item.village_hits / 1000.0)
+		change = 2 * (50 - item.tax_rate - fluctuation) - losses
+	item.villagers = clampi(item.villagers + change, 500, 40000)
+	item.village_hits = 0
+
+
+# One index per simulation step, shared by work sites, resource nodes and depots.
+# Rebuild from actual orders so cancellation, death and old saves with duplicate
+# goals need no separate reservation lifecycle. The first claimant keeps its spot.
+func contacts(index: int) -> Dictionary[Vector2i, RtsUnit]:
+	if _contact_time != game.elapsed:
+		_contact_time = game.elapsed
+		while _contacts.size() < game.maps.size():
+			var cells: Dictionary[Vector2i, RtsUnit] = {}
+			_contacts.append(cells)
+		for slots in _contacts:
+			slots.clear()
+		for other in game.units:
+			if not other.alive or other.in_training or other.indoors or other.garrison_gate != null:
+				continue
+			var goal := MISSING
+			if other.clearing_site != null:
+				goal = other.clearance_cell(game.maps[other.map_index])
+			elif other.delivery_target != null or other.approach_area.has_area():
+				goal = other.approach_goal
+			elif other.field_stand != MISSING:
+				goal = other.field_stand
+			elif other.work_retry_at > 0.0:
+				goal = other._goal
+			if goal != MISSING:
+				_contacts[other.map_index].get_or_add(goal, other)
+	return _contacts[index]
+
+
+# Stand back from a busy contact, preferably one step to the side of the
+# approach. A waiting route is never a work or delivery reservation.
+func standby(unit: RtsUnit, contact: Vector2i, taken: Dictionary[Vector2i, RtsUnit]) -> Vector2i:
+	var region := game.maps[unit.map_index]
+	var previous := unit._goal if unit.work_retry_at > 0.0 else MISSING
+	var reuse: bool = region.is_open(previous) and taken.get(previous) == unit
+	if not reuse:
+		unit.reset_path()
+	unit.work_retry_at = game.elapsed + 0.24 + float(unit.get_index() % 7) * Harvest.STEP_SECONDS
+	if reuse:
+		return previous
+	var path := region.route(unit.position, contact)
+	# Only inspect the final approach, even on long routes across the city.
+	for i in range(path.size() - 3, maxi(-1, path.size() - 15), -1):
+		var here := path[i]
+		var forward := path[i + 1] - here
+		var right := Vector2i(-forward.y, forward.x)
+		for cell: Vector2i in [here + right, here - right, here + right * 2, here - right * 2]:
+			# Keep the through lane and the edge of the building free.
+			if taken.has(cell) or path.has(cell) or cell.distance_squared_to(contact) < 4:
+				continue
+			if not region.is_free(Rect2i(cell - Vector2i.ONE, Vector2i(3, 3))) or region.route(unit.position, cell).is_empty():
+				continue
+			taken[cell] = unit
+			return cell
+	return MISSING
+
+
+func wait_turn(unit: RtsUnit, goal: Vector2i, delta: float) -> void:
+	unit.intent = "等候空位"
+	if goal == MISSING or unit.walk(game.maps[unit.map_index], goal, delta) != RtsUnit.Walk.MOVING:
+		unit.play("idle")
 
 
 func gather(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	var tree := order.target as WoodSource
 	var exhausted := not is_instance_valid(tree) or tree.remaining <= 0
+	if not exhausted and unit.cargo_material > 0 and unit.material_kind != tree.resource_kind and game.config.has("harvest_step_seconds"):
+		unit.discard_load()
 	if unit.cargo_material > 0 and (exhausted or unit.cargo_material >= unit.carry_capacity()
 			or unit.material_kind != tree.resource_kind):
 		_deliver(unit, delta)
@@ -52,6 +140,9 @@ func gather(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	var wood := tree.resource_kind == "wood"
 	unit.intent = "伐木" if wood else "采铁"
 	var goal := game.work_position(unit, tree.work_area(region))
+	if unit.work_retry_at > 0.0:
+		wait_turn(unit, goal, delta)
+		return
 	if goal == MISSING:
 		# A click can land on a tree surrounded by other trunks. Work inward
 		# from the closest reachable edge of that forest.
@@ -74,7 +165,7 @@ func gather(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 		foot.y = 0.0
 		var reach := maxf(0.76, 1.24 * unit.display_scale)
 		var stance := region.surface_position(tree.position + foot.normalized() * reach)
-		if unit.position.distance_to(stance) > 0.005:
+		if unit.position.distance_to(stance) > 0.005 and region.crowd.is_free(unit, stance):
 			unit.position = unit.position.move_toward(stance, unit.travel_speed() * delta)
 			unit.play("walk")
 			return
@@ -164,6 +255,29 @@ func _end_after_load(unit: RtsUnit, order: RtsOrder) -> bool:
 	return unit.orders.size() > 1 or (order.option == "iron" and (not is_instance_valid(source) or source.remaining <= 0))
 
 
+func _leave_facility(unit: RtsUnit, delta: float) -> bool:
+	if not unit.exit_facility(delta):
+		return false
+	var crowd := game.maps[unit.map_index].crowd
+	# Indoor paths share a doorway. Let the previous worker clear it before
+	# joining the ground simulation. A guard camped outside must not trap the
+	# entire crew, so after a short wait let the normal overlap solver take over.
+	var through_door := not unit._station_lane.is_empty()
+	if through_door and not crowd.is_free(unit, unit.position):
+		if unit.work_retry_at == 0.0:
+			unit.work_retry_at = game.elapsed + 0.6
+		if game.elapsed < unit.work_retry_at:
+			unit.play("idle")
+			return false
+	unit.work_retry_at = 0.0
+	unit.indoors = false
+	unit.clear_interior_visual()
+	if through_door:
+		unit.crowd_last = Vector2.INF
+		crowd.add(unit)
+	return true
+
+
 func _deliver(unit: RtsUnit, delta: float) -> void:
 	if unit.return_delay > 0.0:
 		var wait := minf(unit.return_delay, delta)
@@ -171,7 +285,7 @@ func _deliver(unit: RtsUnit, delta: float) -> void:
 		delta -= wait
 		if delta <= 0.0:
 			return
-	if unit.indoors and not unit.exit_facility(delta):
+	if unit.indoors and not _leave_facility(unit, delta):
 		return
 	var order := unit.orders[0]
 	if unit.home_city != unit.map_index:
@@ -193,33 +307,39 @@ func _deliver(unit: RtsUnit, delta: float) -> void:
 		unit.finish_order()
 		return
 	var region := game.maps[unit.map_index]
-	unit.indoors = false
-	unit.clear_interior_visual()
 	unit.visible = unit.side == 0 or region.can_see(unit.position)
 	unit.intent = "运送物资"
+	if unit.work_retry_at > game.elapsed:
+		wait_turn(unit, unit._goal, delta)
+		unit.leave_mine(delta)
+		return
 	var store := unit.delivery_target
-	if not _valid_store(unit, store) or not region.is_open(unit.approach_goal):
-		unit.reset_path()
+	var taken := contacts(unit.map_index)
+	if not _valid_store(unit, store) or not region.is_open(unit.approach_goal) or taken.get(unit.approach_goal) != unit:
+		if unit.work_retry_at == 0.0:
+			unit.reset_path()
+		var busy := MISSING
+		var used: Array[Vector2i] = taken.keys()
 		for candidate in ([requested] if requested != null else _stores(unit)):
 			if not _valid_store(unit, candidate):
 				continue
-			var contact := _delivery_cell(region, unit.position, candidate)
+			var contact := _delivery_cell(region, unit.position, candidate, used, unit)
 			if contact != MISSING:
+				unit.work_retry_at = 0.0
 				unit.delivery_target = candidate
 				unit.approach_goal = contact
+				taken[contact] = unit
 				unit.play("carry_walk")
-				if candidate.kind == "arch" and candidate.entrance != null:
-					unit.delivery_gate = _front_gate(region, unit.position, candidate.entrance, contact)
 				break
+			if busy == MISSING and not used.is_empty():
+				busy = _delivery_cell(region, unit.position, candidate, [])
+		if unit.delivery_target == null and busy != MISSING:
+			wait_turn(unit, standby(unit, busy, taken), delta)
+			unit.leave_mine(delta)
+			return
 	if unit.delivery_target == null:
 		unit.finish_order()
 		game.notice.emit("没有可到达的牌楼或仓库，物资仍在民夫身上。")
-		return
-	if unit.delivery_gate != MISSING:
-		var approach := unit.walk(region, unit.delivery_gate, delta)
-		unit.leave_mine(delta)
-		if approach != RtsUnit.Walk.MOVING:
-			unit.delivery_gate = MISSING
 		return
 	var result := unit.walk(region, unit.approach_goal, delta)
 	unit.leave_mine(delta)
@@ -263,70 +383,34 @@ func _stores(unit: RtsUnit) -> Array[RtsStructure]:
 	return stores
 
 
-func _front_gate(region: RtsRegion, origin: Vector3, access: RtsBuildingAccess, hall: Vector2i) -> Vector2i:
-	var start := access.world_to_model * origin
-	if start.x > -0.52 and absf(start.z) < 0.12 and start.x < 0.247:
-		return MISSING
-	# Approach from outside the pillars, even when a shorter path exists
-	# into the paved courtyard from the side.
-	var gate := region.world_to_cell(access.model_to_world * Vector3(-0.62, 0, 0))
-	if region.is_open(gate) and not region.route(origin, gate).is_empty() and not region.route(region.cell_center(gate), hall).is_empty():
-		return gate
-	return MISSING
-
-
-func _delivery_cell(region: RtsRegion, origin: Vector3, store: RtsStructure) -> Vector2i:
+func _delivery_cell(region: RtsRegion, origin: Vector3, store: RtsStructure, reserved: Array[Vector2i] = [],
+		carrier: RtsUnit = null) -> Vector2i:
 	if store.kind == "arch" and store.entrance != null:
-		# Walk up the steps onto the hall floor. A perimeter contact can be on
-		# the wrong side of the wall, even when close to the building anchor.
+		# The grid already blocks walls and pillars. Route straight to a free
+		# place on the hall floor, entering the courtyard from the nearest side.
 		var access := store.entrance
-		var center := region.world_to_cell(access.model_to_world * Vector3(0.09, 0.022, 0))
+		var threshold := region.world_to_cell(access.model_to_world * Vector3(0, 0.022, 0))
 		var hall: Array[Vector2i] = []
-		var busy: Array[Vector2i] = []
-		for other in game.units:
-			if other.delivery_target == store:
-				busy.append(other.approach_goal)
 		for y in range(-3, 4):
 			for x in range(-3, 4):
-				var goal := center + Vector2i(x, y)
-				if not region.is_open(goal):
+				var goal := threshold + Vector2i(x, y)
+				if not region.is_open(goal) or reserved.has(goal):
 					continue
 				var local := access.world_to_model * region.cell_center(goal)
 				if local.x >= 0.0 and local.x <= 0.18 and absf(local.z) < 0.12:
 					hall.append(goal)
 		hall.sort_custom(func(a: Vector2i, b: Vector2i):
-			if busy.has(a) != busy.has(b):
-				return not busy.has(a)
-			return a.distance_squared_to(center) < b.distance_squared_to(center))
+			return a.distance_squared_to(threshold) < b.distance_squared_to(threshold))
+		var occupied := MISSING
 		for goal in hall:
-			if not region.route(origin, goal).is_empty():
+			if region.route(origin, goal).is_empty():
+				continue
+			if carrier == null or region.crowd.is_free(carrier, region.cell_center(goal)):
 				return goal
-		return MISSING
-	if not store.data.has("rows"):
-		return region.reachable_contact(store.occupied, origin)
-	# City handoff accepts cells within four steps of the anchor contact, or
-	# touching a J cell of the receiving mask. This includes the arch passage.
-	var anchor := region.world_to_cell(store.position)
-	var contact := anchor + (Vector2i(-1, -1) if store.kind == "arch" else Vector2i(-2, 0))
-	var options: Dictionary[Vector2i, bool] = {}
-	for y in range(-4, 5):
-		for x in range(-4, 5):
-			if absi(x) + absi(y) < 5:
-				options[contact + Vector2i(x, y)] = true
-	for y in store.data.rows.size():
-		var row: String = store.data.rows[y]
-		for x in row.length():
-			if row[x] == "J":
-				for dy in range(-1, 2):
-					for dx in range(-1, 2):
-						options[store.occupied.position + Vector2i(x + dx, y + dy)] = true
-	var start := region.world_to_cell(origin)
-	var cells := options.keys().filter(func(cell): return region.is_open(cell))
-	cells.sort_custom(func(a: Vector2i, b: Vector2i): return a.distance_squared_to(start) < b.distance_squared_to(start))
-	for cell: Vector2i in cells:
-		if not region.route(origin, cell).is_empty():
-			return cell
-	return MISSING
+			if occupied == MISSING:
+				occupied = goal
+		return occupied
+	return region.reachable_contact(store.occupied, origin, reserved, store.areas)
 
 
 func _nearest_source(unit: RtsUnit, resource: String, search_from := Vector3.INF) -> WoodSource:
@@ -362,16 +446,19 @@ func facility(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	if item == null or not item.is_complete() or item.kind != ("farm" if farm else "workshop"):
 		unit.finish_order()
 		return
-	if unit.cargo_material > 0 and (not unit.collecting_plot or unit.resting):
-		unit.collecting_plot = false
-		_deliver(unit, delta)
-		return
 	if unit.assigned != item:
 		if item.reserved_jobs.size() >= int(game.config.facility_capacity):
 			unit.finish_order()
 			game.notice.emit("%s的工位已满。" % item.data.label)
 			return
+		# A queued job can become active with cargo after a move.
+		if unit.cargo_material > 0 and game.config.has("harvest_step_seconds"):
+			unit.discard_load()
 		reserve_job(item, unit)
+	if unit.cargo_material > 0 and (not unit.collecting_plot or unit.resting):
+		unit.collecting_plot = false
+		_deliver(unit, delta)
+		return
 	var job: String = item.reserved_jobs[unit]
 	var stock := game.stocks[item.map_index]
 	if not unit.entered_facility or unit.resting or not farm:
@@ -379,6 +466,7 @@ func facility(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 			unit.intent = "前往" + str(item.data.label)
 			if not _approach_facility(unit, item, delta):
 				return
+			unit.reset_path()
 			unit.indoors = true
 			item.facility_started = true
 		if not unit.enter_facility(item, item.reserved_jobs.keys().find(unit), delta, unit.side == 0 or game.maps[item.map_index].can_see(item.position)):
@@ -540,10 +628,8 @@ func _work_plot(item: RtsStructure, unit: RtsUnit, job: String, delta: float, pr
 			unit.play("idle")
 			return false
 	if unit.indoors:
-		if not unit.exit_facility(delta):
+		if not _leave_facility(unit, delta):
 			return false
-		unit.indoors = false
-		unit.clear_interior_visual()
 		unit.show()
 	var cells: Rect2i = item.plots[unit.plot_index].cells
 	var region := game.maps[item.map_index]
@@ -577,12 +663,7 @@ func _work_plot(item: RtsStructure, unit: RtsUnit, job: String, delta: float, pr
 	else:
 		unit.intent = "前往猪圈"
 		var shed := cells.grow(-1)
-		if unit.approach_area != shed:
-			var cell := cells.end - Vector2i(2, 1)
-			if region.is_open(cell) and not region.route(unit.position, cell).is_empty():
-				unit.approach_area = shed
-				unit.approach_goal = cell
-		if not game.approach(unit, shed, delta):
+		if not game.approach(unit, shed, delta, [], cells.end - Vector2i(2, 1)):
 			return false
 		var pen := item.plots[unit.plot_index]
 		unit.face(pen.base.to_global(Vector3(-1.78, 0, -0.46)))
@@ -611,18 +692,15 @@ func _reserve_plot(item: RtsStructure, worker: RtsUnit, job: String) -> int:
 		return -1
 	var map := game.maps[item.map_index]
 	var home := item.occupied.get_center()
-	if _plot_offsets.is_empty():
-		for z in range(-13, 14):
-			for x in range(-14, 15):
-				_plot_offsets.append(Vector2i(x, z))
-		var preferred := Vector2i(4, -2)
-		_plot_offsets.sort_custom(func(a: Vector2i, b: Vector2i): return a.distance_squared_to(preferred) < b.distance_squared_to(preferred))
 	var sizes := [Vector2i(7, 7), Vector2i(5, 5)]
 	if job == "grain":
 		sizes = [RtsRegion.FIELD_SIZE] if game.config.has("harvest_step_seconds") else [Vector2i(5, 5), Vector2i(4, 4)]
 	for size: Vector2i in sizes:
 		for offset in _plot_offsets:
 			var center := home + offset
+			# All field and pen shapes occupy their center, even the clipped 6x3 field.
+			if not map.is_free_cell(center):
+				continue
 			var cells := Rect2i(center - size / 2, size)
 			if not _plot_fits(item, map, cells):
 				continue
@@ -648,8 +726,12 @@ func _reserve_plot(item: RtsStructure, worker: RtsUnit, job: String) -> int:
 
 
 func _plot_fits(item: RtsStructure, map: RtsRegion, cells: Rect2i) -> bool:
-	for area in map.plot_areas(cells):
-		if area.intersects(item.occupied) or not map.is_free(area) or _overlaps_site(item.map_index, area):
+	var areas := map.plot_areas(cells)
+	for area in areas:
+		if not map.is_free(area):
+			return false
+	for area in areas:
+		if _overlaps_site(item.map_index, area):
 			return false
 	return true
 
@@ -658,7 +740,7 @@ func _overlaps_site(index: int, cells: Rect2i) -> bool:
 	if game.obstructs_passage(index, cells):
 		return true
 	for building in game.structures:
-		if building.map_index == index and not building.destroyed and building.occupied.intersects(cells):
+		if building.map_index == index and not building.destroyed and building.covers(cells):
 			return true
 	for other in game.units:
 		if other.map_index == index and other.alive and cells.has_point(game.maps[index].world_to_cell(other.position)):
@@ -667,15 +749,15 @@ func _overlaps_site(index: int, cells: Rect2i) -> bool:
 
 
 func _approach_facility(unit: RtsUnit, item: RtsStructure, delta: float) -> bool:
-	if unit.approach_area != item.occupied and item.data.asset in ["farm", "workshop_yard"]:
+	var preferred := MISSING
+	if unit.approach_area != item.occupied and unit.work_retry_at <= game.elapsed and item.data.asset in ["farm", "workshop_yard"]:
 		var region := game.maps[item.map_index]
 		var gate := Vector3(-4.7, 0, 2.5) if item.kind == "farm" else Vector3(-0.18, 0, -0.51)
 		var door := item._model.to_global(gate)
 		var cell := region.nearest_open(door, door)
-		if item.occupied.grow(1).has_point(cell) and region.is_open(cell) and not region.route(unit.position, cell).is_empty():
-			unit.approach_area = item.occupied
-			unit.approach_goal = cell
-	return game.approach(unit, item.occupied, delta, item.areas)
+		if item.occupied.grow(1).has_point(cell):
+			preferred = cell
+	return game.approach(unit, item.occupied, delta, item.areas, preferred)
 
 
 func assign_farm_job(item: RtsStructure, unit: RtsUnit, job: String) -> void:
@@ -692,6 +774,8 @@ func assign_job(item: RtsStructure, unit: RtsUnit, job: String) -> void:
 	if item.reserved_jobs[unit] != job:
 		if not game.config.has("harvest_step_seconds"):
 			item.crop_progress(unit.plot_index, 0.0)
+		else:
+			unit.discard_load()
 		if item.kind == "farm" and not unit.indoors:
 			unit.entered_facility = false
 		unit.plot_index = -1
@@ -733,6 +817,8 @@ func build_work(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	if item == null or item.is_complete() != repairing or (repairing and item.health >= item.data.hp):
 		unit.finish_order()
 		return
+	if unit.cargo_material > 0 and game.config.has("harvest_step_seconds"):
+		unit.discard_load()
 	unit.intent = "修理" if repairing else "施工作业"
 	if game.approach(unit, item.occupied, delta, item.areas):
 		unit.face(item.position)
@@ -753,27 +839,21 @@ func build_work(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 
 
 func train(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
-	var item := _valid_structure(order, unit)
-	if item == null or not item.is_complete() or not item.data.has("trains") or item.data.trains != order.option:
+	if not game.barracks.accepts(unit, order):
 		unit.finish_order()
 		return
+	var item := order.target as RtsStructure
+	if unit.cargo_material > 0:
+		if not game.config.has("harvest_step_seconds"):
+			_deliver(unit, delta)
+			return
+		if game.barracks.count(item, false) >= game.barracks.CAPACITY:
+			unit.finish_order()
+			return
+		unit.discard_load()
 	unit.intent = "前往兵营"
-	if not game.approach(unit, item.occupied, delta):
-		return
-	var definition: Dictionary = game.config.units[order.option]
-	var cost: Dictionary = definition.cost
-	if item.queue.size() >= 8:
-		unit.intent = "等待兵营空位"
-		unit.play("idle")
-		return
-	if not game.pay(item.map_index, cost):
-		unit.intent = "等待训练资源"
-		unit.play("idle")
-		return
-	item.queue.append({"unit": unit, "kind": order.option, "remaining": float(definition.seconds), "cost": cost})
-	unit.finish_order()
-	unit.in_training = true
-	unit.show_interior_visual(item, item.queue.size() - 1, unit.side == 0 or game.maps[item.map_index].can_see(item.position))
+	if game.approach(unit, item.occupied, delta, item.areas):
+		game.barracks.enter(item, unit)
 
 
 func transport(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
@@ -782,7 +862,7 @@ func transport(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 		unit.finish_order()
 		return
 	unit.intent = "装粮" if order.kind == RtsOrder.Kind.LOAD_FOOD else "向行营卸粮"
-	if not game.approach(unit, item.occupied, delta):
+	if not game.approach(unit, item.occupied, delta, item.areas):
 		return
 	if order.kind == RtsOrder.Kind.LOAD_FOOD and item.kind == "warehouse":
 		var loaded := mini(SUPPLY_SIZE - unit.cargo_food, game.stocks[item.map_index].count("food"))

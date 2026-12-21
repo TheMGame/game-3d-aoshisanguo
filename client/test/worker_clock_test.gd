@@ -40,18 +40,22 @@ func run() -> void:
 	for loaded in [false, true]:
 		worker.cargo_material = 24 if loaded else 0
 		check(worker.pace() == (2 if loaded else 3), "Laden movement penalty")
-		var progress := 0
-		var n := 0
-		while progress < 32 and n < 64:
-			progress += worker.walk_pixels(false)
-			n += 1
-		check(n == (32 if loaded else 22), "Straight tile integer handoff")
-		n = 0
-		progress = 0
-		while progress < 32 and n < 64:
-			progress += worker.walk_pixels(true)
-			n += 1
-		check(n == (46 if loaded else 31), "Diagonal tile integer handoff")
+		for diagonal in [false, true]:
+			var n := 0
+			var moving := true
+			for tile in 8:
+				var remaining := 32.0
+				while remaining > 0 and n < 512:
+					var step := worker.walk_pixels(diagonal, remaining)
+					moving = moving and step > 0 and step <= remaining
+					remaining -= step
+					n += 1
+				if tile == 0:
+					var first := (46 if loaded else 31) if diagonal else (32 if loaded else 22)
+					check(n == first, "First cell keeps the original travel time")
+			var ticks := (365 if loaded else 244) if diagonal else (256 if loaded else 176)
+			check(n == ticks, "Carry fractional progress between eight consecutive cells")
+			check(moving, "Worker advances every tick, including loaded diagonals")
 	var anim := worker._model.anim
 	for pair in [["walk", 24], ["carry_walk", 32], ["chop_tree_2", 32], ["kneel_hammer", 27]]:
 		worker.play(pair[0])

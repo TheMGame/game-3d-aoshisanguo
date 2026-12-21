@@ -36,11 +36,16 @@ static func picture(parent: Node, id: String, at: Vector2, extent: Vector2) -> T
 
 
 static func button(parent: Node, id: String, at: Vector2, extent: Vector2, action: Callable, tip: String, framed := false) -> Button:
+	return icon_button(parent, id, texture(id), at, extent, action, tip, framed)
+
+
+static func icon_button(parent: Node, id: String, icon: Texture2D, at: Vector2, extent: Vector2,
+		action: Callable, tip: String, framed := false) -> Button:
 	var btn := Button.new()
 	btn.name = id
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.tooltip_text = tip
-	btn.icon = texture(id)
+	btn.icon = icon
 	btn.expand_icon = true
 	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	btn.custom_minimum_size = extent

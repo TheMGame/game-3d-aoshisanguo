@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="144" height="144" viewBox="0 0 144 144">
+  <defs>
+    <radialGradient id="sky" cx=".48" cy=".32" r=".76">
+      <stop stop-color="#f2ca7b"/><stop offset=".57" stop-color="#a9612a"/><stop offset="1" stop-color="#371c16"/>
+    </radialGradient>
+    <linearGradient id="oak" x2=".32" y2="1">
+      <stop stop-color="#ffe496"/><stop offset=".35" stop-color="#d98b3d"/><stop offset="1" stop-color="#7c331e"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".25" y2="1">
+      <stop stop-color="#fff8b6"/><stop offset=".54" stop-color="#ffb638"/><stop offset="1" stop-color="#98401a"/>
+    </linearGradient>
+    <linearGradient id="iron" x2=".36" y2="1">
+      <stop stop-color="#d7edf0"/><stop offset=".4" stop-color="#66808a"/><stop offset="1" stop-color="#211e2a"/>
+    </linearGradient>
+    <g id="wheel" stroke-linecap="round">
+      <circle r="23" fill="#492414" stroke="#271420" stroke-width="5"/>
+      <path d="M0-20V20M-20 0H20M-14-14 14 14M14-14-14 14" stroke="#dc8e47" stroke-width="4"/>
+      <circle r="21" fill="none" stroke="url(#oak)" stroke-width="6"/>
+      <circle r="25" fill="none" stroke="url(#iron)" stroke-width="3"/>
+      <circle r="7" fill="url(#gold)" stroke="#321b14" stroke-width="2"/>
+      <circle r="3" fill="#49424a"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H144V144H0Z"/>
+  <path fill="#763b1c" d="M0 84 46 61 98 77 144 56V144H0Z"/>
+  <path fill="#331617" d="M0 111 104 68 142 89 142 110 65 144H0Z"/>
+  <g stroke="#2d1514" stroke-width="3.1" stroke-linejoin="round">
+    <use xlink:href="#wheel" transform="translate(22 88) rotate(12) scale(.68 .95)"/>
+    <path fill="#843619" d="M8 89 79 45 119 65 43 121 5 99Z"/>
+    <path fill="url(#oak)" d="M5 89 79 45 119 65 42 111Z"/>
+    <path fill="url(#iron)" d="M27 99 111 54 116 72 43 115Z"/>
+    <path fill="#c92216" d="M59 86 90 68 88 102 76 115 64 113Z"/>
+    <path fill="url(#gold)" stroke-width="1.5" d="M66 95 78 80 86 86 75 102Z"/>
+    <use xlink:href="#wheel" transform="translate(101 89) rotate(16) scale(.77 .97)"/>
+    <path fill="#934621" d="M32 96 41 66 80 39 93 64 84 70 74 56 49 101Z"/>
+    <path fill="url(#oak)" d="M42 97 73 46 87 42 55 99Z"/>
+    <path fill="url(#iron)" d="M49 78 56 58 77 50 81 67 68 80Z"/>
+    <use xlink:href="#wheel" transform="translate(45 113) rotate(14) scale(.83 1.02)"/>
+    <path fill="#773318" d="M8 75 102 25 117 40 116 49 29 96 9 85Z"/>
+    <path fill="url(#oak)" d="M8 75 100 25 117 40 29 87Z"/>
+    <path fill="none" stroke="#3f1d17" stroke-width="5" d="M22 78 107 32"/>
+    <path fill="#cd2414" d="M18 68 31 60 51 75 50 84 37 91 36 82Z"/>
+    <path fill="#f9b842" stroke-width="1.7" d="M37 58 43 55 60 68 59 78 53 81 53 71Z"/>
+    <path fill="none" stroke="#371d22" stroke-width="4" d="M12 18 28 76 131 97"/>
+    <path fill="none" stroke="#fff1bb" stroke-width="1.9" d="M12 18 28 76 131 97"/>
+    <path fill="#452116" d="M8 13 16 13 26 18Q84 14 106 38 129 55 133 83L139 94 134 101 124 92Q112 57 89 48 57 26 21 27L9 22Z"/>
+    <path fill="url(#oak)" d="M10 11 24 16Q70 9 102 35 129 52 132 82L138 92 133 96 125 87Q112 55 90 45 59 23 21 23L10 19Z"/>
+    <path fill="none" stroke="#ffe38c" stroke-width="2.4" d="M28 17Q68 14 93 32M110 43Q127 58 130 80"/>
+    <path fill="url(#iron)" d="M18 11 32 14 31 25 20 27ZM123 75 134 72 137 86 127 90Z"/>
+    <path fill="none" stroke="#f6b841" stroke-width="4" d="M44 14 42 24M51 16 49 26M110 57 119 51M114 62 123 57"/>
+    <path fill="url(#iron)" d="M72 32 85 23 108 40 108 53 97 60 70 41Z"/>
+    <circle cx="81" cy="32" r="4.8" fill="url(#gold)" stroke-width="2"/>
+    <circle cx="99" cy="48" r="4.8" fill="url(#gold)" stroke-width="2"/>
+    <path fill="none" stroke="#261a17" stroke-width="8" d="M27 76 122 20"/>
+    <path fill="none" stroke="#fff3ba" stroke-width="4.3" d="M27 76 122 20"/>
+    <path fill="#f8e5a5" stroke-width="1.8" d="M24 74 35 62 52 58 33 73ZM30 78 48 70 36 80 22 82Z"/>
+    <path fill="url(#iron)" d="M102 19 137 6 119 35 116 23Z"/>
+    <path fill="#e9fcff" stroke="none" d="M105 19 135 8 115 21Z"/>
+    <path fill="#ffd059" stroke-width="1.6" d="M97 29 105 24 110 32 102 37Z"/>
+  </g>
+</svg>

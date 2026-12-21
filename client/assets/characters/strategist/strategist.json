@@ -1,9 +1,10 @@
 {
   "model": "strategist_rigged.glb",
+  "mount": "../warhorse/warhorse.glb",
   "actions": [
     {
       "name": "idle",
-      "label": "执剑待机",
+      "label": "佩剑待机",
       "reference": "智力武将 · 第 17 组 · 400074.png",
       "duration": 2.8,
       "frames": 2,
@@ -13,15 +14,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 0,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt18",
-      "label": "垂剑静立",
+      "label": "扶鞘静立",
       "reference": "智力武将 · 第 18 组 · 400076.png",
       "duration": 0.13333333333333333,
       "frames": 1,
@@ -30,15 +32,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 1,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt19",
-      "label": "侧持静立",
+      "label": "背身静立",
       "reference": "智力武将 · 第 19 组 · 400077.png",
       "duration": 0.13333333333333333,
       "frames": 1,
@@ -47,15 +50,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 2,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt20",
-      "label": "持剑静立",
+      "label": "侧身静立",
       "reference": "智力武将 · 第 20 组 · 400078.png",
       "duration": 0.13333333333333333,
       "frames": 1,
@@ -64,15 +68,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 3,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt21",
-      "label": "抬剑待机",
+      "label": "提袖示意",
       "reference": "智力武将 · 第 21 组 · 400079.png",
       "duration": 2.8,
       "frames": 2,
@@ -82,15 +87,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 4,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt22",
-      "label": "拱手起势",
+      "label": "扬袖起势",
       "reference": "智力武将 · 第 22 组 · 400081.png",
       "duration": 2.6,
       "frames": 8,
@@ -106,15 +112,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 5,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt23",
-      "label": "胸前收势",
+      "label": "收袖于胸",
       "reference": "智力武将 · 第 23 组 · 400085.png",
       "duration": 2.6,
       "frames": 8,
@@ -130,15 +137,16 @@
       ],
       "frame_step": 0.03333333333333333,
       "loop": true,
-      "direction": 7,
+      "direction": 6,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "idle_alt24",
-      "label": "侧身收势",
+      "label": "侧身收袖",
       "reference": "智力武将 · 第 24 组 · 400089.png",
       "duration": 2.6,
       "frames": 8,
@@ -157,12 +165,13 @@
       "direction": 7,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
       "name": "walk",
-      "label": "持械步行",
+      "label": "佩剑行步",
       "reference": "智力武将 · 第 0 组 · 400001.png",
       "duration": 0.5333333333333333,
       "frames": 8,
@@ -181,7 +190,8 @@
       "direction": 7,
       "section": "步战",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
@@ -204,6 +214,7 @@
       "direction": 7,
       "section": "步战",
       "props": [
+        "scabbard",
         "sword"
       ]
     },
@@ -223,12 +234,13 @@
       "direction": 7,
       "section": "步战",
       "props": [
+        "scabbard",
         "sword"
       ]
     },
     {
       "name": "mounted_idle",
-      "label": "骑姿持械",
+      "label": "骑姿控缰",
       "reference": "智力武将 · 第 9 组 · 400066.png",
       "duration": 0.9333333333333333,
       "frames": 7,
@@ -246,10 +258,32 @@
       "direction": 7,
       "section": "骑姿",
       "props": [
-        "sword"
+        "scabbard",
+        "sheathed_sword"
+      ]
+    },
+    {
+      "name": "mounted_walk",
+      "label": "策马飞驰",
+      "reference": "智力武将 · 第 9 组 · 400066.png",
+      "duration": 0.9333333333333333,
+      "frames": 7,
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8
       ],
-      "missing_props": [
-        "坐骑"
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 7,
+      "section": "骑姿",
+      "props": [
+        "scabbard",
+        "sheathed_sword"
       ]
     },
     {
@@ -271,10 +305,8 @@
       "direction": 7,
       "section": "骑姿",
       "props": [
+        "scabbard",
         "sword"
-      ],
-      "missing_props": [
-        "坐骑"
       ]
     },
     {
@@ -293,10 +325,8 @@
       "direction": 7,
       "section": "骑姿",
       "props": [
+        "scabbard",
         "sword"
-      ],
-      "missing_props": [
-        "坐骑"
       ]
     },
     {
@@ -313,6 +343,7 @@
       "direction": 7,
       "section": "受击与倒地",
       "props": [
+        "scabbard",
         "sword"
       ]
     },
@@ -369,6 +400,7 @@
       "direction": 7,
       "section": "受击与倒地",
       "props": [
+        "scabbard",
         "sword"
       ]
     }
@@ -377,6 +409,14 @@
     "sword": {
       "file": "sword.glb",
       "anchor": "SwordAnchor"
+    },
+    "scabbard": {
+      "file": "scabbard.glb",
+      "anchor": "ScabbardAnchor"
+    },
+    "sheathed_sword": {
+      "file": "sword.glb",
+      "anchor": "SheathedAnchor"
     }
   },
   "extra_animation_library": "dg_common.res"

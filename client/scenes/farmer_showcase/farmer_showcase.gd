@@ -4,8 +4,8 @@ const INK := Color("#dfebe3")
 const MUTED := Color("#a3b9ae")
 const GOLD := Color("#ebc683")
 const ROSTER := [
-	["民夫", "farmer_work_rig"], ["弓兵", "archer"], ["弩手", "crossbowman"],
-	["枪兵", "spearman"], ["金枪兵", "gold_spearman"], ["刀兵", "swordsman"], ["刀斧手", "axeman"],
+	["民夫", "farmer_work_rig"], ["弓兵", "archer"], ["弩兵", "crossbowman"],
+	["枪兵", "spearman"], ["金枪兵", "gold_spearman"], ["刀兵", "swordsman"], ["斧头兵", "axeman"],
 	["攻击武将", "warrior"], ["防御武将", "defender"], ["智力武将", "strategist"], ["异人武将", "mystic"],
 	["商人", "merchant"], ["商人的挑夫", "merchant_porter"],
 ]
@@ -27,6 +27,7 @@ var character_title: Label
 var player: AnimationPlayer
 var motions: Array
 var active_motion := 0
+var camera_angle := 0
 var speed := 1.0
 var motion_buttons: Array[Button] = []
 var dragging_character := false
@@ -200,6 +201,7 @@ func _build_preview_controls() -> void:
 func select_motion(index: int) -> void:
 	active_motion = index
 	var motion: Dictionary = motions[index]
+	set_camera_angle(camera_angle)
 	# Centre both sets of hooves and the handler on the turntable.
 	character.position = Vector3(-0.46, 0, 0.56) if "PackHorse" in motion["props"] else Vector3.ZERO
 	title_label.text = motion["label"]
@@ -233,9 +235,12 @@ func _rotate_character(event: InputEvent, viewport_container: Control) -> void:
 
 
 func set_camera_angle(index: int) -> void:
+	camera_angle = index
 	var angles := [32.0, 8.0, 47.0]
 	var angle := deg_to_rad(float(angles[index]))
-	var target := Vector3(0.0, 0.62, 0.0)
+	var mounted := not motions.is_empty() and String(motions[active_motion].name).begins_with("mounted_")
+	camera.size = 4.90 if mounted else 3.95
+	var target := Vector3(0.0, 0.97 if mounted else 0.62, 0.0)
 	camera.position = target + Vector3(0.0, sin(angle), cos(angle)) * 8.0
 	camera.look_at(target, Vector3.UP)
 	for i in view_buttons.size():

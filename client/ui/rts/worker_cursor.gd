@@ -3,6 +3,9 @@ extends Control
 const POINT := preload("res://ui/assets/worker/hand.png")
 const REACH := preload("res://ui/assets/worker/take_open.png")
 const GRIP := preload("res://ui/assets/worker/take_closed.png")
+const SWORD := preload("res://ui/assets/worker/attack.png")
+const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
+const SourceMatch := preload("res://scripts/rts/map/multi03_opening.gd")
 # Sprite 800, group 5. The original cursor advances on drawing (4d40d0),
 # independent of how many worker updates were admitted by the gameplay clock.
 const DRAW_STEPS := 4 + 4
@@ -16,6 +19,9 @@ var _click_left := 0.0
 var _click_point := Vector2.INF
 var _arch: RtsStructure
 var _delivering := false
+var _mode := ""
+var _attack_move := false
+var _gate_action := -1
 var _active := false
 var _blank: ImageTexture
 var _point := Vector2.ZERO
@@ -46,6 +52,7 @@ func _release() -> void:
 	target = null
 	phase = 0.0
 	_click_left = 0.0
+	_attack_move = false
 	_arch = null
 	_last_point = Vector2.INF
 	hide()
@@ -68,40 +75,104 @@ func _process(delta: float) -> void:
 	scan(point, delta)
 
 
+func invalidate_target() -> void:
+	_last_point = Vector2.INF
+
+
 func scan(point: Vector2, delta: float) -> void:
-	var game := controller.match_game as RtsMatch
+	var game := controller.source as SourceMatch
 	var camera := game.camera()
 	_scan_time -= delta
-	var gathering: bool = controller._has_workers() and not controller._build_menu and controller.order_mode in ["", "collect"]
+	var commanding: bool = not controller.selected_units.is_empty() and not controller._build_menu \
+			and controller.order_mode in ["", "collect", "repair", "attack_move"]
 	var arch: RtsStructure = controller.selected_building
-	if (not is_instance_valid(arch) or arch.kind != "arch" or arch.side != 0 or arch.destroyed
+	if (not is_instance_valid(arch) or (arch.kind != "arch" and not arch.data.has("trains")) or arch.side != 0 or arch.destroyed
 			or not arch.is_complete() or arch.map_index != game.active_map or controller.order_mode not in ["", "rally"]):
 		arch = null
 	# A stationary pointer can gain or lose a delivery target as cargo changes.
-	var delivering: bool = gathering and controller._has_delivery(game.active_map)
-	if arch != _arch or delivering != _delivering:
+	var delivering: bool = commanding and controller._has_delivery(game.active_map)
+	if arch != _arch or delivering != _delivering or _mode != controller.order_mode:
 		_arch = arch
 		_delivering = delivering
-		_last_point = Vector2.INF
-	if not gathering and arch == null:
+		_mode = controller.order_mode
+		invalidate_target()
+	if not commanding and arch == null:
 		target = null
-		_last_point = Vector2.INF
+		_attack_move = false
+		invalidate_target()
 	elif point != _last_point or camera.global_transform != _last_view or camera.size != _last_size or _scan_time <= 0.0:
 		_last_point = point
 		_last_view = camera.global_transform
 		_last_size = camera.size
 		_scan_time = 0.1
-		var next: Node3D = controller._work_at(point, game.ground_point(point), arch)
+		_attack_move = false
+		var next := _target_at(game, point, game.ground_point(point))
 		if next == arch:
 			next = null
-		if (next is RtsStructure and arch == null and next.kind in ["farm", "workshop"]
-				and next.reserved_jobs.size() >= int(game.config.facility_capacity)):
+		if (next is RtsStructure and arch == null and next.is_complete() and _mode != "repair"
+				and next.kind in ["farm", "workshop"] and next.reserved_jobs.size() >= int(game.config.facility_capacity)):
 			next = null
 		if next != target:
 			phase = 0.0
 		target = next
 	var native_clock: bool = "clock" in game and game.clock.profile != Clock.Profile.RECORDING
 	update_hand(point, CYCLE / DRAW_STEPS if native_clock else delta)
+
+
+func _target_at(game: SourceMatch, screen: Vector2, ground: Vector3) -> Node3D:
+	if _arch != null:
+		if not _arch.data.has("trains"):
+			return controller._work_at(screen, ground, _arch)
+		var school: RtsStructure = controller._structure_at(screen, ground, 0)
+		return school if school != null and school.kind == "elite_barracks" and school.is_complete() else null
+	if _mode == "collect":
+		return controller._work_at(screen, ground)
+	if _mode == "attack_move":
+		_attack_move = controller._can_attack_at(game.active_map)
+		return null
+	var enemy: RtsUnit = controller._unit_at(screen, 1) if _mode.is_empty() else null
+	if enemy != null and controller._can_attack_at(game.active_map, enemy):
+		return enemy
+	if game.active_map == RtsMatch.CityConnections.FIELD:
+		if enemy == null:
+			var link: Dictionary = controller._city_link_at(screen, ground)
+			if not link.is_empty():
+				return game.maps[game.active_map].city_markers.get(link.to)
+		if controller._can_attack_at(game.active_map):
+			var village: RtsStructure = controller._structure_at(screen, ground, 1)
+			if village != null and village.kind == "village" and (RtsCombat.village_requires_attack(village) \
+					or controller.selected_units.any(RtsCombat.can_take_village)):
+				return village
+	else:
+		var gate: CityGate = controller._order_gate_at(screen, ground)
+		if gate != null and gate.side >= 0 and enemy == null:
+			var order: RtsOrder = controller._gate_cursor_order(gate, _mode == "repair")
+			if order == null:
+				return null
+			_gate_action = order.kind
+			return gate
+		if _mode.is_empty() and enemy == null:
+			var wall: Dictionary = controller._wall_at(screen)
+			if not wall.is_empty():
+				return wall.node
+	if _mode == "repair":
+		var site: RtsStructure = controller._structure_at(screen, ground, 0)
+		return site if site != null and (not site.is_complete() or site.health < site.data.hp) else null
+	if controller._has_workers():
+		return controller._work_at(screen, ground)
+	var hall: RtsStructure = controller._structure_at(screen, ground, 0)
+	if hall == null or not hall.is_complete() or not hall.is_barracks():
+		return null
+	var allowed := RtsUnit.REGULARS if hall.kind == "elite_barracks" else RtsUnit.SOLDIERS
+	return hall if controller.selected_units.any(func(u): return u.map_index == game.active_map and u.kind in allowed) else null
+
+
+func confirm_pointer(point: Vector2) -> void:
+	# Movement and attacks have no grasp animation. Re-evaluate immediately,
+	# including clicks made before the next hover scan.
+	_click_left = 0.0
+	invalidate_target()
+	scan(point, 0.0)
 
 
 func confirm(point: Vector2) -> void:
@@ -123,25 +194,54 @@ func update_hand(point: Vector2, delta: float) -> void:
 
 
 func icon() -> Texture2D:
+	if _attack_move:
+		return SWORD
+	if is_instance_valid(target) and target.has_meta("wall_walk"):
+		return POINT
 	if _click_left > 0.0:
 		return GRIP if _click_left > CYCLE * 0.5 else REACH
 	if is_instance_valid(target):
+		if target is RtsUnit:
+			return SWORD if target.visible and target.alive and target.side > 0 else POINT
+		if target is CityGate and target.side > 0 and not target.broken:
+			return SWORD
+		if target is RtsStructure and target.kind == "village":
+			if target.side == 0 or target.destroyed:
+				return POINT
+			if RtsCombat.village_requires_attack(target):
+				return SWORD
 		return REACH if phase < CYCLE * 0.5 else GRIP
 	return POINT
+
+
+func gate_caption() -> String:
+	if not target is CityGate or target.side != 0:
+		return ""
+	if _gate_action == RtsOrder.Kind.GARRISON:
+		return "驻守城门 %d/%d" % [target.garrison.size(), SourceMatch.GatePost.CAPACITY]
+	return "修理城门" if _gate_action == RtsOrder.Kind.REPAIR else ""
 
 
 func _draw() -> void:
 	var factor: float = controller.worker_hud.scale.x
 	var hand := icon()
+	var caption := gate_caption()
+	var anchor := _point
 	if target is WoodSource and _arch == null and _click_left == 0.0:
-		var box := Rect2(_point - Vector2(25, 27) * factor, Vector2(50, 24) * factor)
+		caption = "树木" if target.resource_kind == "wood" else "铁矿"
+	elif target is RtsUnit and hand == SWORD:
+		caption = target.data.label
+		# Keep the name just above the enemy's health bar, clear of the sword tip.
+		anchor = controller.source.camera().unproject_position(target.mine_position() + Vector3.UP * 2.45 * target.display_scale)
+	if not caption.is_empty():
+		var width := maxf(50, caption.length() * 12 + 14)
+		var box := Rect2(anchor - Vector2(width * 0.5, 27) * factor, Vector2(width, 24) * factor)
 		box.position.x = clampf(box.position.x, 0, size.x - box.size.x)
 		if box.position.y < controller.play_rect().position.y:
 			box.position.y = _point.y + 24 * factor
 		draw_rect(box, Color("#71340e"))
 		draw_rect(box.grow(-factor), Color("#c18829"))
 		draw_rect(box.grow(-3 * factor), Color(0.12, 0.06, 0.02, 0.88))
-		var caption := "树木" if target.resource_kind == "wood" else "铁矿"
 		draw_string(get_theme_default_font(), box.position + Vector2.DOWN * 17 * factor, caption,
 				HORIZONTAL_ALIGNMENT_CENTER, box.size.x, roundi(12 * factor), Color.YELLOW)
 	draw_texture_rect(hand, Rect2(_point, hand.get_size() * factor), false)

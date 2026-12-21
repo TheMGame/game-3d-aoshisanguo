@@ -4,6 +4,7 @@ extends Control
 signal notice(message: String)
 signal ended(victory: bool)
 signal structure_completed(building: RtsStructure)
+signal village_captured(village: RtsStructure)
 signal unit_ready(unit: RtsUnit)
 ## Optional lobby animation between map loads. Scene previews initialize synchronously.
 var loading_step: Callable
@@ -14,6 +15,8 @@ const SkirmishRegion := preload("res://scripts/rts/map/skirmish_region.gd")
 const SimCity := preload("res://scripts/sim/sim_city.gd")
 const RecruitSearch := preload("res://scripts/rts/map/opening_workers.gd")
 const AcademyResearch := preload("res://scripts/rts/economy/academy_research.gd")
+const Arsenal := preload("res://scripts/rts/economy/arsenal_production.gd")
+const CrossbowFX := preload("res://scripts/rts/combat/crossbow_fx.gd")
 const RECRUIT_LIMIT := 10
 const MAP_SCENE := preload("res://scenes/maps/skirmish_region.tscn")
 @export_file("*.json") var mission_file := "res://data/mvp/mission.json"
@@ -45,6 +48,7 @@ var finished := false
 var paused := false
 var speed := 1.0
 var economy: RtsEconomy
+var barracks := preload("res://scripts/rts/economy/barracks_training.gd").new(self)
 var research: AcademyResearch
 var combat: RtsCombat
 var _effects: Array[Dictionary] = []
@@ -53,6 +57,7 @@ var _effects: Array[Dictionary] = []
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	economy = RtsEconomy.new(self)
+	structure_completed.connect(barracks.on_completed)
 	combat = RtsCombat.new(self)
 	config = JSON.parse_string(FileAccess.get_file_as_string(mission_file))
 	var layouts := _load_layouts()
@@ -125,15 +130,33 @@ func _physics_process(delta: float) -> void:
 		advance(delta * speed)
 
 
+func _prepare_crowds() -> void:
+	for region in maps:
+		region.crowd.begin_step(region.playable_cells)
+	for unit in units:
+		if unit.on_ground():
+			maps[unit.map_index].crowd.add(unit)
+	for region in maps:
+		region.crowd.settle(region)
+
+
 func advance(delta: float) -> void:
-	if finished:
+	if paused or finished:
 		return
 	elapsed += delta
 	economy.builders.clear()
 	combat.claimants.clear()
 	combat.tick_arrows(delta)
+	_prepare_crowds()
 	for unit in units:
-		if unit.alive and not unit.in_training:
+		if not unit.alive:
+			unit.advance_remains(elapsed)
+			continue
+		if unit.in_training:
+			continue
+		if unit.clearing_site != null:
+			unit.advance_clearance(maps[unit.map_index], delta)
+		else:
 			_tick_unit(unit, delta)
 	_tick_structures(delta)
 	_tick_exploration(delta)
@@ -160,7 +183,7 @@ func _update_exploration() -> void:
 	for map in maps:
 		map.refresh_overview()
 	for unit in units:
-		if unit.side > 0 and unit.alive:
+		if unit.side > 0 and (unit.alive or unit.remains != null) and unit.garrison_gate == null and not unit.in_training:
 			var position_to_check := unit.interior.position if is_instance_valid(unit.interior) else unit.position
 			unit.visible = maps[unit.map_index].can_see(position_to_check)
 	for item in structures:
@@ -168,17 +191,22 @@ func _update_exploration() -> void:
 			item.visible = maps[item.map_index].is_explored(item.position)
 
 
-func _tick_city(delta: float) -> void:
+func _tick_city(delta: float, step := -1) -> void:
+	# 0x471561 and 0x429D7E. The skirmish clock rolls over every 26 x 12
+	# simulation steps. The free-running mission uses the city growth clock.
+	var update_villages := step > 0 and step % (26 * 12) == 0
 	_growth_time += delta
 	if _growth_time >= 7.2:
 		_growth_time -= 7.2
 		var pop_state := {"population": residents, "morale": morale, "floor": 1000, "ceiling": 80000}
 		SimCity.step_state(pop_state, {"type": "POP-R004"})
 		residents = int(pop_state["population"])
+		if step < 0:
+			update_villages = true
+	if update_villages:
 		for item in structures:
-			if item.kind == "village" and item.side >= 0:
-				var fluctuation := randi_range(-1, 1) * 3
-				item.villagers = clampi(item.villagers + 2 * (50 - item.tax_rate - fluctuation), 500, 40000)
+			if item.kind == "village" and not item.destroyed:
+				economy.advance_village_population(item)
 	_tax_time += delta
 	if _tax_time >= 50.0:
 		_tax_time -= 50.0
@@ -253,13 +281,7 @@ func set_zoom(factor: float) -> void:
 func ground_point(screen: Vector2, index := active_map) -> Vector3:
 	var region := maps[index]
 	var cam := region.get_node("CameraRig/Camera3D") as Camera3D
-	var origin := cam.project_ray_origin(screen)
-	var direction := cam.project_ray_normal(screen)
-	var depth := -origin.y / direction.y
-	for i in 5:
-		var sample := region.ground_position(origin + direction * depth)
-		depth = (sample.y - origin.y) / direction.y
-	return region.building_floor_hit(origin, direction, region.ground_position(origin + direction * depth))
+	return region.ground_hit(cam.project_ray_origin(screen), cam.project_ray_normal(screen))
 
 
 func unit_count(side := 0) -> int:
@@ -323,19 +345,32 @@ func population_limit() -> int:
 
 
 func is_idle(unit: RtsUnit) -> bool:
-	return unit.alive and unit.side == 0 and unit.kind == "worker" and not unit.in_training and unit.orders.is_empty()
+	return unit.alive and unit.side == 0 and unit.kind == "worker" and not unit.in_training \
+			and unit.clearing_site == null and unit.orders.is_empty()
+
+
+func can_target_unit(unit: RtsUnit, target: RtsUnit) -> bool:
+	return target.side != unit.side and target.alive and not target.indoors and not target.in_training \
+			and target.garrison_gate == null and not target.inside_mine()
 
 
 func command(unit: RtsUnit, order: RtsOrder, queue_order := false, side := 0) -> bool:
-	if finished or not unit.alive or unit.side != side or unit.in_training:
+	if finished or not unit.alive or unit.side != side or unit.in_training or unit.garrison_gate != null:
 		return false
 	if order.map_index < 0 or order.map_index >= maps.size() or not order.point.is_finite():
 		return false
-	if order.kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR, RtsOrder.Kind.TRAIN,
+	if order.kind == RtsOrder.Kind.TRAIN and not barracks.accepts(unit, order):
+		return false
+	if order.kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR,
 			RtsOrder.Kind.LOAD_FOOD, RtsOrder.Kind.UNLOAD_FOOD, RtsOrder.Kind.RETURN_MATERIAL] and unit.kind != "worker":
 		return false
 	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE] and float(unit.data.damage) <= 0:
 		return false
+	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] and order.target is RtsStructure and order.target.kind == "village":
+		if order.target.side == side or order.target.destroyed or order.target.map_index != order.map_index:
+			return false
+		if not RtsCombat.can_take_village(unit) and not RtsCombat.village_requires_attack(order.target):
+			return false
 	if queue_order:
 		unit.orders.append(order)
 	elif not unit.orders.is_empty() and _same_move(unit.orders[0], order):
@@ -369,33 +404,130 @@ func worker_can_build(kind: String) -> bool:
 
 
 func site_available(kind: String, map_index: int, point: Vector3) -> bool:
-	if not config.buildings.has(kind) or not worker_can_build(kind):
-		return false
-	if map_index != 0 or not point.is_finite():
-		return false
-	var map := maps[map_index]
-	if not map.is_explored(point):
-		return false
-	for area in build_areas(kind, map_index, point):
-		if not map.is_free(area):
-			return false
-		if obstructs_passage(map_index, area):
-			return false
-		for unit in units:
-			if unit.alive and not unit.in_training and unit.map_index == map_index and area.has_point(map.world_to_cell(unit.position)):
-				return false
-	return true
-
-
-func obstructs_passage(map_index: int, area: Rect2i) -> bool:
-	for link: Dictionary in passages.links:
-		if int(link.from) == map_index and area.grow(2).has_point(maps[map_index].world_to_cell(link.entry)):
-			return true
-	return false
+	return placement_info(kind, map_index, point).site_available
 
 
 func can_build(kind: String, map_index: int, point: Vector3) -> bool:
-	return site_available(kind, map_index, point) and can_pay(map_index, config.buildings[kind].cost)
+	return placement_info(kind, map_index, point).reason.is_empty()
+
+
+func placement_info(kind: String, index: int, point: Vector3) -> Dictionary:
+	var areas: Array[Rect2i] = []
+	var blocked: Dictionary[Vector2i, bool] = {}
+	var info := {"areas": areas, "blocked": blocked, "exits": {}, "reason": "", "site_available": false}
+	if not config.buildings.has(kind) or not worker_can_build(kind):
+		info.reason = "该建筑尚未解锁"
+		return info
+	if index < 0 or index >= maps.size() or not point.is_finite():
+		info.reason = "超出地图边界"
+		return info
+	var region := maps[index]
+	info.areas = build_areas(kind, index, point)
+	if index != 0:
+		info.reason = "只能在己方城内建造"
+	elif not region.playable_cells.has_point(region.world_to_cell(point)):
+		info.reason = "超出地图边界"
+	elif not region.is_explored(point):
+		info.reason = "请先探索这片区域"
+	else:
+		info.reason = _site_conflicts(index, info.areas, blocked, info.exits)
+		info.site_available = info.reason.is_empty()
+		if info.site_available and not can_pay(index, config.buildings[kind].cost):
+			info.reason = _missing_materials(index, config.buildings[kind].cost)
+	return info
+
+
+func _missing_materials(index: int, cost: Dictionary) -> String:
+	const LABELS := {"gold": "金钱", "wood": "木材", "iron": "铁", "food": "粮食"}
+	var missing := PackedStringArray()
+	for key: String in cost:
+		var available := treasury if key == "gold" else stocks[index].count(key)
+		var shortage := int(cost[key]) - available
+		if shortage > 0:
+			missing.append("%d %s" % [shortage, LABELS.get(key, key)])
+	return "还缺 " + "、".join(missing)
+
+
+func _site_conflicts(index: int, areas: Array[Rect2i], blocked: Dictionary, exits: Dictionary) -> String:
+	var region := maps[index]
+	var reason := ""
+	var bounds := Rect2i()
+	for area in areas:
+		bounds = bounds.merge(area) if bounds.has_area() else area
+		for z in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				var cell := Vector2i(x, z)
+				if not region.is_free_cell(cell):
+					blocked[cell] = true
+		if obstructs_passage(index, area, blocked):
+			reason = "请留出城门通道"
+	for item in structures:
+		if item.destroyed or item.map_index != index:
+			continue
+		# The landmark's floor can be walked on, but belongs to the building.
+		var reserve := item.entrance != null and not item.areas.is_empty()
+		if (not reserve and blocked.is_empty()) or not bounds.intersects(item.foundation_bounds()):
+			continue
+		for area in areas:
+			if item.covers(area):
+				reason = ("与%s重叠" if item.is_complete() else "与%s工地重叠") % item.data.label
+				if not reserve:
+					break
+				for run in item.areas:
+					_mark_cells(area.intersection(run), blocked)
+	if reason.is_empty() and not blocked.is_empty():
+		reason = region.site_obstacle(blocked)
+	var movers: Array[RtsUnit] = []
+	for unit in units:
+		if not unit.alive or unit.in_training or unit.indoors or unit.map_index != index:
+			continue
+		var cell := unit.clearance_cell(region)
+		if not bounds.has_point(cell):
+			continue
+		for area in areas:
+			if area.has_point(cell):
+				if unit.side == 0 and not unit.inside_mine():
+					movers.append(unit)
+				elif unit.side != 0:
+					blocked[cell] = true
+					if reason.is_empty():
+						reason = "地基上有敌方单位"
+				break
+	if not reason.is_empty() or movers.is_empty():
+		return reason
+	var taken: Dictionary[Vector2i, bool] = {}
+	for area in areas:
+		_mark_cells(area, taken)
+	for unit in units:
+		if unit.alive and not unit.in_training and unit.map_index == index:
+			taken[unit.clearance_cell(region)] = true
+	for unit in movers:
+		var start := unit.clearance_cell(region)
+		var path := region.clearance_path(start, taken)
+		if path.is_empty():
+			blocked[start] = true
+			return "周围没有可供让位的空地"
+		exits[unit] = path
+		taken[path.back()] = true
+	return ""
+
+
+func _mark_cells(area: Rect2i, marked: Dictionary) -> void:
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			marked[Vector2i(x, z)] = true
+
+
+func obstructs_passage(map_index: int, area: Rect2i, blocked: Dictionary = {}) -> bool:
+	var obstructed := false
+	for link: Dictionary in passages.links:
+		if int(link.from) != map_index:
+			continue
+		var gate := Rect2i(maps[map_index].world_to_cell(link.entry), Vector2i.ONE).grow(2)
+		if area.intersects(gate):
+			_mark_cells(area.intersection(gate), blocked)
+			obstructed = true
+	return obstructed
 
 
 func change_site(index: int, areas: Array[Rect2i], change: int) -> void:
@@ -408,19 +540,31 @@ func build(kind: String, map_index: int, point: Vector3, workers: Array[RtsUnit]
 	for unit in workers:
 		if unit.alive and unit.side == 0 and unit.kind == "worker" and not unit.in_training:
 			qualified.append(unit)
-	if finished or paused or qualified.is_empty() or not can_build(kind, map_index, point):
-		notice.emit("无法放置：检查木材、道路、占地和民夫。")
+	if finished or paused:
+		notice.emit("对局已结束。" if finished else "请先恢复游戏。")
+		return null
+	var info := placement_info(kind, map_index, point)
+	if not info.reason.is_empty():
+		notice.emit(info.reason + "。")
+		return null
+	if qualified.is_empty():
+		notice.emit("请选择本城的民夫施工。")
 		return null
 	var map := maps[map_index]
 	var location := map.cell_center(map.world_to_cell(point))
 	var cells := build_bounds(kind, map_index, location)
-	var areas := build_areas(kind, map_index, location)
+	var areas: Array[Rect2i] = info.areas
 	change_site(map_index, areas, 1)
 	var origin := qualified[0].position
+	if info.exits.has(qualified[0]):
+		origin = map.cell_center(info.exits[qualified[0]].back())
+	elif qualified[0].clearing_site != null and qualified[0].map_index == map_index:
+		origin = map.cell_center(qualified[0].clearance_cell(map))
 	if qualified[0].map_index != map_index:
 		var approach_link := _choose_gate(qualified[0], map_index, location)
 		if approach_link.is_empty():
 			change_site(map_index, areas, -1)
+			notice.emit("民夫无法到达本城。")
 			return null
 		origin = approach_link.exit
 		if qualified[0].map_index != CityConnections.FIELD:
@@ -437,6 +581,9 @@ func build(kind: String, map_index: int, point: Vector3, workers: Array[RtsUnit]
 	pay(map_index, config.buildings[kind].cost)
 	for unit in qualified:
 		command(unit, RtsOrder.new(RtsOrder.Kind.BUILD, map_index, item.position, item), queue_order)
+	# No movement, job resets or resource changes during preview or a rejected click.
+	for unit: RtsUnit in info.exits:
+		unit.clear_site(map, item, info.exits[unit])
 	return item
 
 
@@ -472,10 +619,12 @@ func toggle_recruit_loop(item: RtsStructure) -> void:
 func cancel_job(item: RtsStructure) -> void:
 	if paused or finished or item.queue.is_empty() or item.side != 0:
 		return
+	if item.is_barracks():
+		barracks.release(item, item.queue.back().unit)
+		return
 	item.repeat_recruit = false
 	var job: Dictionary = item.queue.pop_back()
 	refund(item.map_index, job.cost)
-	_release_trainee(item, job.unit as RtsUnit)
 
 
 func spawn_structure(kind: String, side: int, index: int, position: Vector3, complete := true) -> RtsStructure:
@@ -494,13 +643,22 @@ func spawn_structure(kind: String, side: int, index: int, position: Vector3, com
 		item.rally = region.cell_center(region.nearest_open(muster, item.position))
 		item.default_rally = item.rally
 	structures.append(item)
+	if kind == "village" and side >= 0:
+		set_village_owner(item, side)
+	if complete:
+		barracks.on_completed(item)
 	return item
 
 
-func spawn_unit(kind: String, side: int, index: int, point: Vector3) -> RtsUnit:
+func spawn_unit(kind: String, side: int, index: int, point: Vector3, person_id := -1) -> RtsUnit:
 	var region := maps[index]
 	var unit := RtsUnit.new()
-	unit.configure(kind, side, index, config.units[kind])
+	var stats: Dictionary = config.units[kind]
+	if kind == "general" and person_id >= 0:
+		stats = config.generals[person_id]
+	if person_id >= 0:
+		unit.set_meta("person_id", person_id)
+	unit.configure(kind, side, index, stats)
 	if side == 0 and research != null:
 		unit.research = research
 	if side > 0 and config.has("skirmish"):
@@ -528,13 +686,26 @@ func city_at_screen(screen: Vector2) -> int:
 func city_color(index: int) -> Color:
 	for item in structures:
 		if item.kind == "office" and item.map_index == index and not item.destroyed and item.side >= 0:
-			if item.side == 0:
-				return team_color
-			if config.has("skirmish"):
-				var palette := preload("res://scripts/rts/map/skirmish_maps.gd").COLORS
-				return Color(palette[(config.skirmish.color + item.side) % palette.size()])
-			return CITY_COLORS[item.side % CITY_COLORS.size()]
+			return faction_color(item.side)
 	return Color("#b7afa1")
+
+
+func faction_color(side: int) -> Color:
+	if side == 0:
+		return team_color
+	if config.has("skirmish"):
+		var palette := preload("res://scripts/rts/map/skirmish_maps.gd").COLORS
+		return Color(palette[(config.skirmish.color + side) % palette.size()])
+	return CITY_COLORS[side % CITY_COLORS.size()]
+
+
+# Ownership is also restored from saves. Only combat awards health and reports success.
+func set_village_owner(item: RtsStructure, owner: int) -> void:
+	item.side = owner
+	item.capture = 0.0
+	item.apply_faction(faction_color(owner) if owner >= 0 else Color.WHITE)
+	if owner == 0:
+		item.show()
 
 
 func city_entry_at(index: int, screen: Vector2, position: Vector3) -> Dictionary:
@@ -549,7 +720,7 @@ func minimap_entry_at(index: int, point: Vector3) -> Dictionary:
 	if not link.is_empty() or index != CityConnections.FIELD:
 		return link
 	for city: Dictionary in passages.cities:
-		if maps[index].is_explored(city.center) and _flat_distance(city.center, point) < CityConnections.CITY_RADIUS:
+		if _flat_distance(city.center, point) < CityConnections.CITY_RADIUS and maps[index].is_world_city_explored(city):
 			return _city_gate(index, city.map, point)
 	return {}
 
@@ -655,7 +826,8 @@ func _tick_unit(unit: RtsUnit, delta: float) -> void:
 				return
 			var map := maps[unit.map_index]
 			unit.intent = "行军"
-			_complete_walk(unit, unit.walk(map, map.nearest_open(order.point, unit.position), delta))
+			var goal := map.crowd.destination(unit, map, map.nearest_open(order.point, unit.position))
+			_complete_walk(unit, unit.walk(map, goal, delta))
 		RtsOrder.Kind.GATHER:
 			economy.gather(unit, order, delta)
 		RtsOrder.Kind.RETURN_MATERIAL:
@@ -685,16 +857,20 @@ func _travel(unit: RtsUnit, order: RtsOrder, delta: float, preview_speed := -1.0
 	if outcome == RtsUnit.Walk.BLOCKED:
 		blocked(unit)
 	elif outcome == RtsUnit.Walk.ARRIVED:
-		var step: int = link.to
-		if unit.map_index == 0 and step == CityConnections.FIELD and unit.side == 0 and unit.kind != "worker" and first_expedition < 0:
-			first_expedition = elapsed
-			notice.emit("首支部队已抵达战区。")
-		unit.map_index = step
-		var next_map := maps[step]
-		unit.reparent(next_map, false)
-		unit.position = _arrival_position(next_map, step, link.exit, unit)
-		order.travel_link = {}
-		unit.reset_path()
+		_cross_gate(unit, order, link.to, link.exit)
+
+
+func _cross_gate(unit: RtsUnit, order: RtsOrder, step: int, arrival: Vector3) -> void:
+	if unit.map_index == 0 and step == CityConnections.FIELD and unit.side == 0 and unit.kind != "worker" and first_expedition < 0:
+		first_expedition = elapsed
+		notice.emit("首支部队已抵达战区。")
+	unit.map_index = step
+	var next_map := maps[step]
+	unit.reparent(next_map, false)
+	unit.position = _arrival_position(next_map, step, arrival, unit)
+	order.travel_link = {}
+	unit.reset_path()
+	next_map.crowd.add(unit)
 
 
 func _choose_gate(unit: RtsUnit, destination: int, goal: Vector3, preferred := "") -> Dictionary:
@@ -734,7 +910,11 @@ func _arrival_position(map: RtsRegion, index: int, center: Vector3, traveler: Rt
 					continue
 				var taken := false
 				for other in units:
-					if other != traveler and other.alive and not other.in_training and other.map_index == index and map.world_to_cell(other.position) == cell:
+					if other == traveler or other.map_index != index or not other.on_ground():
+						continue
+					var gap := traveler.collision_radius() + other.collision_radius()
+					var p := Vector2(other.position.x, other.position.z)
+					if map.world_to_cell(other.position) == cell or p.distance_squared_to(Vector2(cell) + Vector2.ONE * 0.5) < gap * gap:
 						taken = true
 						break
 				if not taken:
@@ -742,9 +922,12 @@ func _arrival_position(map: RtsRegion, index: int, center: Vector3, traveler: Rt
 	return map.cell_center(map.nearest_open(center, center))
 
 
-func approach(unit: RtsUnit, cells: Rect2i, delta: float, areas: Array[Rect2i] = []) -> bool:
+func approach(unit: RtsUnit, cells: Rect2i, delta: float, areas: Array[Rect2i] = [], preferred := Vector2i(-1, -1)) -> bool:
 	var map := maps[unit.map_index]
-	var goal := work_position(unit, cells, areas)
+	var goal := work_position(unit, cells, areas, preferred)
+	if unit.work_retry_at > 0.0:
+		economy.wait_turn(unit, goal, delta)
+		return false
 	if goal == Vector2i(-1, -1):
 		blocked(unit)
 		return false
@@ -754,18 +937,27 @@ func approach(unit: RtsUnit, cells: Rect2i, delta: float, areas: Array[Rect2i] =
 	return result == RtsUnit.Walk.ARRIVED
 
 
-func work_position(unit: RtsUnit, cells: Rect2i, areas: Array[Rect2i] = []) -> Vector2i:
+func work_position(unit: RtsUnit, cells: Rect2i, areas: Array[Rect2i] = [], preferred := Vector2i(-1, -1)) -> Vector2i:
 	var map := maps[unit.map_index]
-	if unit.approach_area == cells and map.is_open(unit.approach_goal):
+	if unit.work_retry_at > elapsed:
+		return unit._goal
+	var taken := economy.contacts(unit.map_index)
+	if unit.approach_area == cells and map.is_open(unit.approach_goal) and taken.get(unit.approach_goal) == unit:
 		return unit.approach_goal
-	var used: Array[Vector2i] = []
-	for other in units:
-		if other != unit and other.alive and not other.in_training and other.map_index == unit.map_index and other.approach_area == cells:
-			used.append(other.approach_goal)
-	var goal := map.reachable_contact(cells, unit.position, used, areas)
-	if goal == Vector2i(-1, -1) and not used.is_empty():
-		goal = map.reachable_contact(cells, unit.position, [], areas)
-	if goal != Vector2i(-1, -1):
+	var goal := preferred
+	if map.is_open(preferred) and not map.route(unit.position, preferred).is_empty():
+		if taken.has(preferred) and taken[preferred] != unit:
+			return economy.standby(unit, preferred, taken)
+	else:
+		goal = map.reachable_contact(cells, unit.position, taken.keys(), areas)
+		if goal == RtsEconomy.MISSING and not taken.is_empty():
+			# Distinguish a temporarily full site from a sealed one.
+			var busy := map.reachable_contact(cells, unit.position, [], areas)
+			if busy != RtsEconomy.MISSING:
+				return economy.standby(unit, busy, taken)
+	unit.work_retry_at = 0.0
+	if goal != RtsEconomy.MISSING:
+		taken[goal] = unit
 		unit.approach_area = cells
 		unit.approach_goal = goal
 	return goal
@@ -812,43 +1004,40 @@ func _tick_structures(delta: float, local_jobs_only := false) -> void:
 			economy.retire_plots(item)
 		if item.farm_water != null:
 			item.farm_water.advance(delta, item.facility_running(), item.reserved_jobs.is_empty())
-		if local_jobs_only and not item.data.has("trains"):
+		if item.is_barracks():
+			barracks.advance(item, delta)
+			continue
+		if item.kind == "arsenal":
+			Arsenal.advance(self, item, delta)
+			continue
+		if local_jobs_only:
 			continue
 		if item.kind == "office":
 			combat.tick_capture(item, delta)
-		elif item.kind == "village":
-			combat.tick_village(item, delta)
-		if not item.queue.is_empty():
-			var head: Dictionary = item.queue[0]
-			if item.kind == "arch":
-				if worker_count() >= population_limit():
-					continue
-				if not head.started:
-					var cost: Dictionary = config.units.worker.cost
-					if not pay(item.map_index, cost):
-						continue
-					head.cost = cost
-					head.started = true
-			item.queue[0].remaining -= delta
-			if float(item.queue[0].remaining) <= 0.0:
-				var job: Dictionary = item.queue.pop_front()
-				var unit := job.unit as RtsUnit
-				if unit == null:
-					var opening := item.entrance
-					var spawn := _spawn_point(item)
-					if item.kind == "arch" and opening != null:
-						spawn = opening.model_to_world * Vector3(0.095, 0.022, 0)
-					unit = spawn_unit(job.kind, item.side, item.map_index, spawn)
-					if item.kind == "arch" and opening != null:
-						var outside := opening.model_to_world * Vector3(-0.661, 0, 0)
-						command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, item.map_index, outside), false, item.side)
-				else:
-					unit.change_role(job.kind, config.units[job.kind])
-					_release_trainee(item, unit)
-				unit_ready.emit(unit)
-				if item.kind == "arch" and item.repeat_recruit:
-					recruit(item)
-				_send_to_rally(item, unit, item.kind == "arch" and item.entrance != null)
+		if item.kind != "arch" or item.queue.is_empty() or worker_count() >= population_limit():
+			continue
+		var head := item.queue[0]
+		if not head.started:
+			var cost: Dictionary = config.units.worker.cost
+			if not pay(item.map_index, cost):
+				continue
+			head.cost = cost
+			head.started = true
+		head.remaining -= delta
+		if head.remaining <= 0.0:
+			item.queue.pop_front()
+			var opening := item.entrance
+			var spawn := _spawn_point(item)
+			if opening != null:
+				spawn = opening.model_to_world * Vector3(0.095, 0.022, 0)
+			var unit := spawn_unit(head.kind, item.side, item.map_index, spawn)
+			if opening != null:
+				var outside := opening.model_to_world * Vector3(-0.661, 0, 0)
+				command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, item.map_index, outside), false, item.side)
+			unit_ready.emit(unit)
+			if item.repeat_recruit:
+				recruit(item)
+			_send_to_rally(item, unit, opening != null)
 
 
 func _send_to_rally(item: RtsStructure, unit: RtsUnit, queued := false) -> void:
@@ -865,7 +1054,11 @@ func _send_to_rally(item: RtsStructure, unit: RtsUnit, queued := false) -> void:
 			command(unit, RtsOrder.new(RtsOrder.Kind.GATHER, index, target.position, target, target.resource_kind), queued, item.side)
 			return
 	elif is_instance_valid(target) and target is RtsStructure:
-		if target.is_complete() and target.side == item.side and target.kind in ["farm", "workshop"]:
+		if target.is_complete() and target.side == item.side and target.data.has("trains"):
+			var train := RtsOrder.new(RtsOrder.Kind.TRAIN, index, target.position, target, target.data.trains)
+			if command(unit, train, queued, item.side):
+				return
+		elif target.is_complete() and target.side == item.side and target.kind in ["farm", "workshop"]:
 			var job := RtsOrder.Kind.FARM if target.kind == "farm" else RtsOrder.Kind.WORKSHOP
 			if command(unit, RtsOrder.new(job, index, target.position, target), queued, item.side):
 				return
@@ -875,27 +1068,53 @@ func _send_to_rally(item: RtsStructure, unit: RtsUnit, queued := false) -> void:
 	if item.kind != "arch":
 		command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, index, item.rally), queued, item.side)
 		return
-	# The stored flag is one point. Reserve a separate reachable tile for each arrival.
+	send_to_rally_point(unit, item.rally, queued, item.side)
+
+
+func send_to_rally_point(unit: RtsUnit, rally: Vector3, queued: bool, side: int, leaving_gate := false) -> void:
+	var slot := rally_slot(unit, rally, 1, leaving_gate)
+	if slot == RecruitSearch.MISSING:
+		notice.emit("集结点附近没有可通行的空地。")
+		return
+	var point := maps[unit.map_index].cell_center(slot) if queued else rally
+	if command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, unit.map_index, point), queued, side) and not queued:
+		unit.approach_goal = slot
+
+
+func rally_slot(unit: RtsUnit, rally: Vector3, first_radius := 1, leaving_gate := false) -> Vector2i:
+	# The shared flag or gate is one point. Reserve a reachable tile per arrival.
+	var index := unit.map_index
 	var region := maps[index]
 	var reserved: Dictionary[Vector2i, bool] = {}
 	for other in units:
 		if other == unit or other.map_index != index or not other.alive or other.indoors or other.in_training:
 			continue
 		reserved[region.world_to_cell(other.position)] = true
-		if not other.orders.is_empty() and other.orders.back().kind == RtsOrder.Kind.MOVE:
-			reserved[other.approach_goal if other.approach_goal != RecruitSearch.MISSING else region.world_to_cell(other.orders.back().point)] = true
+		if other.approach_goal != RecruitSearch.MISSING:
+			reserved[other.approach_goal] = true
+		elif not other.orders.is_empty() and other.orders.back().kind == RtsOrder.Kind.MOVE and other.orders.back().map_index == index:
+			reserved[region.world_to_cell(other.orders.back().point)] = true
 	var origin := region.playable_cells.position
 	var eligible := func(local: Vector2i) -> bool:
 		var cell := origin + local
 		return not reserved.has(cell) and region.is_open(cell) and not region.route(unit.position, cell).is_empty()
-	var slot := RecruitSearch.find_cell(region.playable_cells.size, region.world_to_cell(item.rally) - origin, eligible, 1, 10)
-	if slot == RecruitSearch.MISSING:
-		notice.emit("集结点附近没有可通行的空地。")
-		return
-	slot += origin
-	var point := region.cell_center(slot) if queued else item.rally
-	if command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, index, point), queued, item.side) and not queued:
-		unit.approach_goal = slot
+	# A defender approaching an occupied flag from the gate should join
+	# the near edge, without trying to squeeze through the waiting squad.
+	if leaving_gate:
+		var nearest := RecruitSearch.MISSING
+		var distance := INF
+		var center := region.world_to_cell(rally)
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				var cell := center + Vector2i(x, y)
+				var d := cell.distance_squared_to(region.world_to_cell(unit.position))
+				if d < distance and eligible.call(cell - origin):
+					nearest = cell
+					distance = d
+		if nearest != RecruitSearch.MISSING:
+			return nearest
+	var slot := RecruitSearch.find_cell(region.playable_cells.size, region.world_to_cell(rally) - origin, eligible, first_radius, 10)
+	return slot if slot == RecruitSearch.MISSING else slot + origin
 
 
 func _spawn_point(item: RtsStructure) -> Vector3:
@@ -904,21 +1123,16 @@ func _spawn_point(item: RtsStructure) -> Vector3:
 	return region.cell_center(region.interaction_cell(item.occupied, fallback))
 
 
-func _release_trainee(item: RtsStructure, unit: RtsUnit) -> void:
-	if unit == null or not unit.alive:
-		return
-	unit.in_training = false
-	unit.clear_interior_visual()
-	unit.position = _spawn_point(item)
-	unit.reset_path()
-	unit.show()
-
-
 func destroy_structure(item: RtsStructure) -> void:
 	if item.destroyed:
 		return
-	for job in item.queue:
-		_release_trainee(item, job.get("unit") as RtsUnit)
+	if item.is_barracks():
+		barracks.evacuate(item)
+	if item.kind == "elite_barracks":
+		for source in structures:
+			if source.rally_target == item:
+				source.rally_target = null
+				source.rally = source.default_rally
 	item.queue.clear()
 	item.repeat_recruit = false
 	item.rally_target = null
@@ -952,13 +1166,44 @@ func flash(index: int, position: Vector3, color: Color, duration: float) -> void
 	_effect(index, position, position + Vector3.UP * 0.9, color, duration, mesh)
 
 
-func arrow(index: int, origin: Vector3, target: Vector3, duration: float) -> void:
+func arrow(index: int, origin: Vector3, target: Vector3, duration: float,
+		bolt := false, heavy := false, rise := 0.0) -> void:
+	if index != active_map:
+		return
+	if bolt:
+		var shaft := CrossbowFX.bolt()
+		if heavy:
+			shaft.scale = Vector3(1.65, 1.65, 3.0)
+		_animate_effect(index, shaft, origin, target, duration, rise)
+		return
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(0.045, 0.045, 0.62)
-	_effect(index, origin, target, Color("#f4d9a3"), duration, mesh)
+	_effect(index, origin, target, Color("#f4d9a3"), duration, mesh, rise)
 
 
-func _effect(index: int, start: Vector3, target: Vector3, color: Color, duration: float, mesh: Mesh) -> void:
+func stone(index: int, origin: Vector3, target: Vector3, duration: float, rise: float) -> void:
+	if index != active_map:
+		return
+	var mesh := SphereMesh.new()
+	mesh.radial_segments = 7
+	mesh.rings = 3
+	mesh.radius = 0.154
+	mesh.height = 0.265
+	var rock := MeshInstance3D.new()
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("#91806b")
+	material.roughness = 1.0
+	rock.mesh = mesh
+	rock.material_override = material
+	_animate_effect(index, rock, origin, target, duration, rise)
+
+
+func bolt_impact(index: int, point: Vector3) -> void:
+	if index == active_map:
+		_animate_effect(index, CrossbowFX.impact(), point, point, 0.48)
+
+
+func _effect(index: int, start: Vector3, target: Vector3, color: Color, duration: float, mesh: Mesh, rise := 0.0) -> void:
 	if index != active_map:
 		return
 	var node := MeshInstance3D.new()
@@ -967,11 +1212,15 @@ func _effect(index: int, start: Vector3, target: Vector3, color: Color, duration
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	node.mesh = mesh
 	node.material_override = material
+	_animate_effect(index, node, start, target, duration, rise)
+
+
+func _animate_effect(index: int, node: Node3D, start: Vector3, target: Vector3, duration: float, rise := 0.0) -> void:
 	node.position = start
 	maps[index].add_child(node)
-	if absf((target - start).normalized().dot(Vector3.UP)) < 0.97:
+	if start != target and absf((target - start).normalized().dot(Vector3.UP)) < 0.97:
 		node.look_at(target)
-	_effects.append({"node": node, "start": start, "end": target, "left": duration, "duration": duration})
+	_effects.append({"node": node, "start": start, "end": target, "left": duration, "duration": duration, "rise": rise})
 
 
 func _tick_effects(delta: float) -> void:
@@ -982,7 +1231,16 @@ func _tick_effects(delta: float) -> void:
 			effect.node.queue_free()
 			_effects.remove_at(i)
 		else:
-			effect.node.position = effect.start.lerp(effect.end, 1.0 - effect.left / effect.duration)
+			var progress := 1.0 - float(effect.left) / float(effect.duration)
+			effect.node.position = effect.start.lerp(effect.end, progress)
+			if effect.rise > 0.0:
+				effect.node.position.y += 4.0 * effect.rise * progress * (1.0 - progress)
+				var tangent: Vector3 = effect.end - effect.start
+				tangent.y += 4.0 * effect.rise * (1.0 - 2.0 * progress)
+				if tangent.x * tangent.x + tangent.z * tangent.z > 0.001:
+					effect.node.look_at(effect.node.global_position + tangent)
+			if effect.node is CrossbowFX:
+				effect.node.advance(progress)
 
 
 func _point(pair: Array) -> Vector3:

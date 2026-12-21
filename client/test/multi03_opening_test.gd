@@ -108,15 +108,14 @@ func _run() -> void:
 		var actor := controller.study.get_child(-1) as RtsUnit
 		_check(actor != null and actor._model.skeleton != null and actor._model.anim.has_animation("idle"),
 				"Rigged general catalog preview " + id)
-	for pair: Array in [[game.home, 61.0], [arch_node, 62.0]]:
-		var item: RtsStructure = pair[0]
+	for item: RtsStructure in [game.home, arch_node]:
 		controller._prepare_study(item.data.model_id, -1)
 		controller.show_study_at(city.world_to_cell(item.position))
 		await process_frame
 		var replica := controller.study.get_child(-1) as RtsStructure
-		_check(is_equal_approx(item._model.rotation_degrees.y, pair[1]) and
+		_check(is_equal_approx(item._model.rotation_degrees.y, 45.0) and
 				replica._model.global_transform.is_equal_approx(item._model.global_transform),
-				"First MVP orientation, same mesh transform in both views: " + item.kind)
+				"Calibrated city orientation, same mesh transform in both views: " + item.kind)
 	controller.study.free()
 	controller.order_mode = ""
 	_check(game.treasury == 150 and game.residents == 6000 and game.morale == 85 and game.tax_rate == 10, "Low tier, synthetic CRT seed 1 -> draw 41")
@@ -256,43 +255,54 @@ func _run() -> void:
 	var gate := game.city_gate(0)
 	var body := gate.get_node("Gatehouse/gate") as MeshInstance3D
 	var body_mesh := body.mesh
-	var open_left := gate.left_door.transform
-	var open_right := gate.right_door.transform
-	_check(is_equal_approx(gate.left_door.rotation.y, PI / 2.0)
-		and is_equal_approx(gate.right_door.rotation.y, -PI / 2.0), "Both doors open inward")
+	var closed_left := gate.left_door.transform
+	var closed_right := gate.right_door.transform
+	_check(not gate.is_open and not gate.locked and closed_left.basis.is_equal_approx(Basis.IDENTITY)
+		and closed_right.basis.is_equal_approx(Basis.IDENTITY), "Both leaves start shut and unlocked")
 	game.center_camera(gate.global_position)
 	var gate_screen := game.camera().unproject_position(gate.global_position + Vector3.UP * 6.4)
 	controller._click_select(gate_screen, false)
 	controller._refresh_text()
-	var close_buttons: Array = controller._command_row.get_children().filter(
-		func(button): return button.tooltip_text == "关闭城门")
-	_check(close_buttons.size() == 1, "Clicking the gate exposes the close command")
-	if not close_buttons.is_empty():
-		close_buttons[0].pressed.emit()
-	_check(not gate.is_open and body.mesh == body_mesh
-		and gate.left_door.basis.is_equal_approx(Basis.IDENTITY)
-		and gate.right_door.basis.is_equal_approx(Basis.IDENTITY)
-		and gate.left_door.position == open_left.origin and gate.right_door.position == open_right.origin,
-		"Closing rotates only the two leaves around their original hinges")
-	_check(not game.command(general, RtsOrder.new(RtsOrder.Kind.MOVE, 1, Vector3(50, 0, 50))),
-		"Closed gate rejects a new departure")
-	controller._refresh_text()
-	var open_buttons: Array = controller._command_row.get_children().filter(
-		func(button): return button.tooltip_text == "打开城门")
-	_check(open_buttons.size() == 1, "Closed gate exposes the open command")
-	if not open_buttons.is_empty():
-		open_buttons[0].pressed.emit()
-	_check(gate.is_open and body.mesh == body_mesh
-		and gate.left_door.transform.is_equal_approx(open_left)
-		and gate.right_door.transform.is_equal_approx(open_right), "Reopening restores both leaves")
+	var buttons: Array = controller._command_row.get_children()
+	_check(controller.prop_id == "MODEL-051" and buttons.map(func(b): return b.tooltip_text)
+		== ["集结点", "城门上锁", "离营", "全体离营"], "Picking the gate shows the four gate commands")
+	if buttons.size() == 4:
+		_check(buttons[2].disabled and buttons[3].disabled, "No troops can leave an empty gate")
+		buttons[1].pressed.emit()
+	_check(gate.locked and not gate.is_open, "Locking secures the closed gate")
 	var party: Array[RtsUnit] = [general]
 	controller._choose(party, false)
 	controller._depart_city()
-	game.toggle_city_gate(0)
-	_step(game, 5)
-	_check(general.map_index == 0 and general.intent == "等待开门", "March waits if the gate closes")
-	game.toggle_city_gate(0)
+	for i in 600:
+		game.advance(0.1)
+		if general.intent == "等待开门":
+			break
+	_check(general.map_index == 0 and general.intent == "等待开门" and not general.orders.is_empty(),
+		"March orders issued while locked wait at the gate")
+	var key := InputEventKey.new()
+	key.keycode = KEY_G
+	key.physical_keycode = KEY_G
+	key.pressed = true
+	controller._key(key)
+	controller._refresh_text()
+	buttons = controller._command_row.get_children()
+	_check(controller.prop_id == "MODEL-051" and buttons.size() == 4 and buttons[1].tooltip_text == "城门开锁",
+		"G reselects the gate and the same button now unlocks it")
+	if buttons.size() == 4:
+		buttons[1].pressed.emit()
+	for i in 600:
+		game.advance(0.1)
+		if gate.is_open:
+			break
+	game.advance(gate.SWING_SECONDS + game.STEP_SECONDS)
+	_check(gate.is_open and not gate.locked and body.mesh == body_mesh
+		and is_equal_approx(gate.left_door.rotation.y, PI / 2.0)
+		and is_equal_approx(gate.right_door.rotation.y, -PI / 2.0)
+		and gate.left_door.position == closed_left.origin and gate.right_door.position == closed_right.origin,
+		"Passing troops open both leaves inward without moving the hinges or gatehouse")
 	_step(game, 200)
+	_check(not gate.is_open and gate.left_door.transform.is_equal_approx(closed_left)
+		and gate.right_door.transform.is_equal_approx(closed_right), "Both leaves close again after passage")
 	controller._refresh_text()
 	_check(general.map_index == 1 and game.active_map == 1, "March through Langzhong gate and follow unit outside")
 	var landmark: Dictionary = world.world_cities.filter(func(c): return c.map == 0)[0]

@@ -2,6 +2,7 @@
 
 import argparse
 import heapq
+import itertools
 import json
 import struct
 import sys
@@ -17,8 +18,9 @@ from mathutils import Matrix, Quaternion, Vector
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(ROOT / "tools/character")]
-import itertools
-
+import strategist_motion as strategist
+import troop_steps
+import riding
 from archer_native import (
     FPS,
     TO_BLENDER,
@@ -30,26 +32,21 @@ from archer_native import (
     stash,
 )
 from charpipe import rig_humanoid
-from general_poses import IDLES, SEQUENCES, SPECIALS
-from infantry_poses import ATTACK, IDLE_LABELS, MOUNT_ATTACK, UNITS, armed_pose
+from blade_arc import blade_arc
+from general_poses import IDLES, SPECIALS
+from infantry_poses import IDLE_LABELS, UNITS, source_ticks
 
 ASSETS = ROOT / "client/assets/characters"
 SPRITES = ROOT / ".asset/素材参考/原版图片导出"
 GROUND = SPRITES / "其他对象与特效/战斗特效与其他对象/地面尸体"
 IDENTITY = Quaternion()
-# Measured distances along each supplied mesh's shaft in its local +Z (Blender).
-GRIP_HEIGHT = {
-    "spear": 0.00,
-    "halberd": 0.00,
-    "crossbow": 0.165,
-}
 FALL_ROLL = {
     "staff": 16,
     "guandao": -18,
     "sword": 14,
     "spear": -12,
     "halberd": -5,
-    "saber": 11,
+    "saber": -9,
     "crossbow": 8,
     "axe_1": 22,
 }
@@ -93,6 +90,9 @@ def wrap_fingers(body, bone, name, side):
         if not any(g.group == group and g.weight > 0.25 for g in vertex.groups):
             continue
         p = inverse @ vertex.co
+        if name == "sword":
+            shape.data[vertex.index].co = bone.matrix_local @ strategist.curl(p, centre, shaft, distal)
+            continue
         travel = (p - centre).dot(distal)
         shape.data[vertex.index].co = vertex.co
         if travel <= 0:
@@ -170,6 +170,10 @@ def fit_weights(body, arm, smooth_robe=False):
             )
             smooth += (average - smooth) * amount
         weights = smooth
+    if arm.name == "StrategistRig":
+        strategist.fit_robe(verts, bones, weights)
+    elif arm.name in riding.CAPES:
+        riding.cape_weights(verts, bones, weights)
     groups = [body.vertex_groups.new(name=b.name) for b in bones]
     for v, w in enumerate(weights.T):
         top = w.argsort()[-4:]
@@ -217,6 +221,16 @@ def rig_unit(folder):
     bm = bmesh.new()
     bm.from_mesh(body.data)
     bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.00001)
+    if folder.name == "strategist":
+        strategist.subdivide_front(bm)
+    elif folder.name in ("warrior", "defender", "mystic"):
+        for _ in range(3):
+            edges = [e for e in bm.edges if e.calc_length() > 0.115
+                     and all(0.11 < v.co.z < 1.22 and v.co.y > 0.05 for v in e.verts)]
+            if not edges:
+                break
+            bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
     bm.to_mesh(body.data)
     bm.free()
     if folder.name == "spearman":
@@ -257,11 +271,16 @@ def rig_unit(folder):
         raise ValueError(f"{folder.name} has unweighted vertices")
     add_hand_shapes(arm)
     unit = UNITS[folder.name]
+    if unit.primary == "halberd":
+        troop_steps.melee_module(unit.primary).fit_grips(arm, body)
     for side, name in ((unit.primary_side, unit.primary), (unit.support_side, unit.secondary)):
         if unit.source in IDLES and (side == unit.primary_side or unit.primary not in ("sword", "staff")):
             wrap_fingers(body, arm.data.bones[side + "Hand"], unit.primary, side)
         elif name in HANDLE and (name != "shield" or unit.primary == "saber"):
             wrap_fingers(body, arm.data.bones[side + "Hand"], name, side)
+    motion = unit.motion()
+    if motion is not None and hasattr(motion, "fit_grips"):
+        motion.fit_grips(arm, body, unit)
     return arm, body
 
 
@@ -272,7 +291,7 @@ def weapon_axes(yaw, pitch):
     return Matrix((x, z.cross(x), z)).transposed().to_quaternion()
 
 
-def solve_hand(arm, world, side, contact, wrist_rotation=None, palm=None, *, tucked=False):
+def solve_hand(arm, world, side, contact, wrist_rotation=None, palm=None, *, tucked=False, pole=None):
     """Solve to the palm centre, preserving relaxed forearm/wrist alignment."""
     bones = arm.data.bones
     upper, lower, hand = [bones[side + s] for s in ("UpperArm", "LowerArm", "Hand")]
@@ -285,6 +304,8 @@ def solve_hand(arm, world, side, contact, wrist_rotation=None, palm=None, *, tuc
     ray = target - origin
     axis = ray.normalized()
     elbow_pole = Vector((0.28 * sign, 0.75, -0.80)) if tucked else Vector((sign, -0.36, -0.65))
+    if pole is not None:
+        elbow_pole = pole
     outward = (elbow_pole - axis * axis.dot(elbow_pole)).normalized()
     # Preserve the hand's bind bend relative to the forearm, solving the two
     # links to a point inside the fingers rather than stopping at the wrist.
@@ -333,12 +354,6 @@ def solve_hand(arm, world, side, contact, wrist_rotation=None, palm=None, *, tuc
     return wrist @ palm
 
 
-def prop_at(key, grip_height, centre=None):
-    rotation = weapon_axes(*key[3:])
-    point = TO_BLENDER @ Vector(key[:3]) if centre is None else centre
-    return frame(rotation, point - rotation @ Vector((0, 0, grip_height)))
-
-
 def prop_rotation(name, axes):
     if name == "sword":
         # This mesh has the pommel at +Y in glTF, with the blade extending toward -Y.
@@ -353,17 +368,7 @@ def prop_rotation(name, axes):
 def wrist_for_weapon(side, name, axes):
     palm, shaft, distal, _ = palm_frame(name, side)
     mount = Matrix((Vector((-1, 0, 0)), -distal, shaft)).transposed().to_quaternion()
-    if name == "shield":
-        mount = Matrix((-distal, Vector((1, 0, 0)), shaft)).transposed().to_quaternion()
     return palm, axes @ mount.inverted()
-
-
-def grasp_weapon(arm, world, side, name, key, handle=None, *, tucked=False):
-    axes = weapon_axes(*key[3:])
-    palm, wrist = wrist_for_weapon(side, name, axes)
-    centre = solve_hand(arm, world, side, TO_BLENDER @ Vector(key[:3]), wrist, palm, tucked=tucked)
-    rotation = prop_rotation(name, axes)
-    return frame(rotation, centre - rotation @ (HANDLE[name] if handle is None else handle))
 
 
 def resting_prop(name, ground, side):
@@ -375,7 +380,7 @@ def resting_prop(name, ground, side):
         "sword": -32,
         "halberd": -38,
         "spear": 36,
-        "crossbow": 65,
+        "crossbow": -42,
         "saber": 48,
         "shield": -14,
         "axe_1": -39,
@@ -392,124 +397,42 @@ def resting_prop(name, ground, side):
     return frame(rotation, p)
 
 
-def uses_support(unit, action):
-    if unit.primary in ("sword", "staff"):
-        return False
-    if action.startswith("idle"):
-        group = 17 if action == "idle" else int(action.removeprefix("idle_alt"))
-        return IDLES[unit.source][group - 17][1] in ("guard", "carry", "level", "tilt")
-    return action in ("walk", "attack", "mounted_attack", "mounted_idle") or "lift" in action
-
-
-def free_hand_contact(arm, world, side, body, action):
-    """Place the empty palm just short of full reach beside the moving shoulder."""
-    bones = arm.data.bones
-    upper, lower, hand = [bones[side + part] for part in ("UpperArm", "LowerArm", "Hand")]
-    shoulder = upper.parent
-    origin = world[shoulder.name] @ (shoulder.matrix_local.inverted() @ upper.head_local)
-    opposite_foot = body.right_foot if side == "Left" else body.left_foot
-    swing = 0.78 * opposite_foot[2] if action == "walk" else 0.0
-    sign = 1 if side == "Left" else -1
-    direction = Vector((0.18 * sign, -0.09 - swing, -1)).normalized()
-    reach = upper.length + lower.length + hand.length * 0.60
-    return origin + direction * (reach * 0.976)
-
-
 def motion_state(arm, unit, body, primary, secondary, relaxation, action):
-    world = set_pose(arm, body, IDENTITY)
     main = unit.primary
-    carrying = action.startswith("idle") or action == "walk"
-    if action in ("attack", "mounted_attack") and main in ("crossbow", "spear", "halberd"):
-        for name, fraction in (("Neck", 0.36), ("Head", 0.84)):
-            turn = Quaternion(UP, radians(primary[3] * fraction))
-            world[name] = frame(turn @ world[name].to_quaternion(), world[name].translation)
-    two_handed = main == "crossbow" or (
-        main == "halberd" and action in ("attack", "mounted_attack", "mounted_idle")
-    )
-    grip = TO_BLENDER @ Vector(primary[:3])
-    general = unit.source in IDLES
-    if general:
-        two_handed = uses_support(unit, action)
-        if two_handed:
-            # Keep the support-side elbow ahead of the breastplate even with a vertical shaft.
-            x, y, z, yaw, pitch = primary
-            upright = max(0, sin(radians(pitch)))
-            primary = (x + 0.15 * upright, y - 0.075 * upright, max(z, 0.30) + 0.045 * upright, yaw, pitch)
-            if main == "guandao" and action in ("attack", "mounted_attack"):
-                # The overhand cut crosses a deep shoulder guard at its apex.
-                x, y, z, yaw, pitch = primary
-                primary = (x + 0.03, y - 0.035, z + 0.11, yaw, min(pitch, 88))
-            grip = TO_BLENDER @ Vector(primary[:3])
-    if two_handed:
-        shaft = weapon_axes(*primary[3:]) @ UP
-        spacing = 0.235 if main == "crossbow" else 0.29
-        # Keep both palms in reach as the body lunges. In grip space each
-        # shoulder defines a sphere, offset by its contact on the shaft.
-        for _ in range(10 if general else 3):
-            for side, gap in (("Left", spacing), ("Right", 0)):
-                bones = arm.data.bones
-                base = bones[side + "Shoulder"]
-                upper = bones[side + "UpperArm"]
-                centre = world[base.name] @ (base.matrix_local.inverted() @ upper.head_local) - shaft * gap
-                radius = upper.length + bones[side + "LowerArm"].length + bones[side + "Hand"].length * 0.48
-                if general:
-                    palm, wrist = wrist_for_weapon(side, main, weapon_axes(*primary[3:]))
-                    centre += wrist @ palm
-                    radius = upper.length + bones[side + "LowerArm"].length - 0.001
-                ray = grip - centre
-                if ray.length > radius:
-                    grip = centre + ray.normalized() * radius
-    if general:
-        primary = (*(TO_BLENDER.inverted() @ grip), *primary[3:])
-        handle = GENERAL_HANDLES[main]
-        primary_prop = grasp_weapon(arm, world, unit.primary_side, main, primary, handle)
-        right = primary_prop @ handle
-    elif main in HANDLE:
-        primary_prop = grasp_weapon(arm, world, "Right", main, primary)
-    else:
-        right = solve_hand(arm, world, "Right", grip, tucked=main == "halberd" and carrying)
-        primary_prop = prop_at(primary, GRIP_HEIGHT[main], right)
-    props = {main: primary_prop}
-    if two_handed:
-        distance = spacing
-        bones = arm.data.bones
-        shoulder = world["LeftShoulder"] @ (
-            bones["LeftShoulder"].matrix_local.inverted() @ bones["LeftUpperArm"].head_local
+    motion = unit.motion()
+    if motion is not None:
+        if not action.startswith("mounted"):
+            body = troop_steps.ground_pose(arm, body)
+        world = set_pose(arm, body, IDENTITY)
+        return motion.solve(
+            arm, world, unit, body, primary, secondary, relaxation, action, sys.modules[__name__]
         )
-        reach = bones["LeftUpperArm"].length + bones["LeftLowerArm"].length + bones["LeftHand"].length * 0.56
-        if general:
-            palm, wrist = wrist_for_weapon("Left", main, weapon_axes(*primary[3:]))
-            shoulder += wrist @ palm
-            reach = bones["LeftUpperArm"].length + bones["LeftLowerArm"].length - 0.001
-        shaft = primary_prop.to_3x3().col[2].normalized()
-        along = (shoulder - right).dot(shaft)
-        gap = (right + along * shaft - shoulder).length
-        span = sqrt(max(0, reach**2 - gap**2))
-        distance = min(max(distance, along - span), along + span)
-        support = right + distance * shaft
-        if general:
-            # Align the support palm with the shaft already positioned by the main hand.
-            support_key = (*(TO_BLENDER.inverted() @ support), *primary[3:])
-            grasp_weapon(arm, world, "Left", main, support_key, GENERAL_HANDLES[main])
+    if main in ("saber", "halberd"):
+        if not action.startswith("mounted"):
+            body = troop_steps.ground_pose(arm, body)
+        world = set_pose(arm, body, IDENTITY)
+        return troop_steps.melee_module(main).solve(
+            arm, world, body, primary, secondary, relaxation, action, sys.modules[__name__]
+        )
+    world = set_pose(arm, body, IDENTITY)
+    if main == "sword":
+        left = TO_BLENDER @ Vector(secondary) if secondary else strategist.scabbard_contact(arm, world)
+        pole = Vector((.85, .35, -.70)) if action.startswith("mounted") else None
+        solve_hand(arm, world, "Left", left, tucked=True, pole=pole)
+        # Target the wrist rather than forcing the forearm to match the blade roll.
+        pole = strategist.elbow_pole(action, primary)
+        solve_hand(arm, world, "Right", TO_BLENDER @ Vector(primary[:3]), palm=Vector(), tucked=True, pole=pole)
+        palm, mount = wrist_for_weapon("Right", main, IDENTITY)
+        handle = GENERAL_HANDLES[main]
+        if strategist.sheathed(action):
+            rotation = prop_rotation(main, mount.inverted())
+            local = frame(rotation, palm - rotation @ (strategist.SCALE * handle))
+            prop = world["RightHand"] @ local
         else:
-            solve_hand(arm, world, "Left", support)
-    elif unit.secondary:
-        if main == "saber":
-            pitch = secondary[4] if action == "mounted_attack" else 83
-            props["shield"] = grasp_weapon(arm, world, "Left", "shield", (*secondary[:4], pitch), tucked=carrying)
-        elif unit.secondary == "shield":
-            left = solve_hand(arm, world, "Left", TO_BLENDER @ Vector(secondary[:3]), tucked=carrying)
-            rotation = weapon_axes(76, secondary[4] if action == "mounted_attack" else 83)
-            props["shield"] = frame(rotation, left - rotation @ Vector((0, 0.068, 0.50)))
-        else:
-            props["axe_2"] = grasp_weapon(arm, world, "Left", unit.secondary, secondary)
-    else:
-        side = unit.support_side
-        contact = TO_BLENDER @ Vector(secondary[:3])
-        if relaxation:
-            contact = contact.lerp(free_hand_contact(arm, world, side, body, action), relaxation)
-        solve_hand(arm, world, side, contact, tucked=True)
-    return world, props
+            prop = strategist.align_grip(world, weapon_axes(*primary[3:]), palm, mount, handle)
+        strategist.drape_sleeves(world, action)
+        return world, {main: prop}
+    raise ValueError(unit.source)
 
 
 def clip_list(unit):
@@ -519,11 +442,14 @@ def clip_list(unit):
         label = IDLES[unit.source][group - 17][0] if general else IDLE_LABELS[unit.primary][group]
         ids.append((f"idle_alt{group}", label, group, True))
     clips = ids + [
-        ("walk", "持械步行", 0, True),
+        ("walk", "佩剑行步" if unit.primary == "sword" else "持械步行", 0, True),
         ("attack", unit.attack, 25, False),
-        ("mounted_idle", "骑姿持械", 9, True),
+        ("mounted_idle", "骑姿控缰" if unit.primary == "sword" else "骑姿持械", 9, True),
+        ("mounted_walk", "策马飞驰", 9, True),
         ("mounted_attack", "骑姿" + unit.attack, 33, False),
     ]
+    if unit.primary != "sword":
+        clips.insert(len(ids) + 1, ("run", "持械跑步", 0, True))
     for i, (name, label) in enumerate(SPECIALS.get(unit.source, ())):
         clips.append((name, label, 49 + 8 * i, False))
     clips.sort(key=lambda clip: clip[0].startswith("mounted"))
@@ -543,54 +469,39 @@ def read_source(folder, unit):
     return groups
 
 
-def tracks_for_source(unit, action, frames, loop):
-    ticks = 0
-    keys = []
-    times = []
-    ids = list(dict.fromkeys(f["file"] for f in frames))
-    for f in frames:
-        i = ids.index(f["file"])
-        state = armed_pose(unit, action, i, len(ids))
-        keys.append((ticks, state))
-        times.append(ticks / FPS)
-        hold = f["raw_fields"][1]
-        if hold > 10:
-            keys.append((ticks + hold - 4, state))
-        ticks += hold
-    keys.append((ticks, keys[0][1] if loop else keys[-1][1]))
-    return keys, times
-
-
-def tracks_for_native_timing(unit, action, loop):
-    sequence = SEQUENCES.get(unit.source, {}).get(action)
-    if sequence:
-        count = len(sequence.split())
-    elif action in ("attack", "mounted_attack"):
-        count = len((MOUNT_ATTACK if action.startswith("mounted") else ATTACK)[unit.primary])
+def motion_tracks(unit, action, frames):
+    if frames:
+        ticks = [0, *itertools.accumulate(f["raw_fields"][1] for f in frames)]
+    elif unit.primary == "sword":
+        ticks = strategist.native_ticks(action)
+    elif unit.primary in ("saber", "halberd"):
+        ticks = troop_steps.native_ticks(unit.primary, action)
     else:
-        count = {"walk": 8, "hit": 1}.get(action, 6)
-    step = 3 if action == "walk" else 12 if loop else 5
-    keys = [(i * step, armed_pose(unit, action, i, count)) for i in range(count)]
-    times = [tick / FPS for tick, _ in keys]
-    keys.append((count * step, keys[0][1] if loop else keys[-1][1]))
-    return keys, times
-
-
-def blend_state(a, b, t):
-    body = a[0]
-    values = {}
-    for field in ("hips", "left_foot", "right_foot"):
-        values[field] = tuple(Vector(getattr(body, field)).lerp(Vector(getattr(b[0], field)), t))
-    for field in ("turn", "lean"):
-        values[field] = getattr(body, field) * (1 - t) + getattr(b[0], field) * t
-    lerp = lambda p, q: tuple(x * (1 - t) + y * t for x, y in zip(p, q))
-    relaxation = a[3] * (1 - t) + b[3] * t
-    return replace(body, **values), lerp(a[1], b[1]), lerp(a[2], b[2]), relaxation
+        ticks = source_ticks(unit, action)
+    if unit.primary == "sword":
+        return strategist.tracks(action, ticks)
+    motion = unit.motion()
+    if motion is not None:
+        keys = [(t, motion.sample(unit, action, t, ticks)) for t in range(ticks[-1] + 1)]
+    else:
+        motion = troop_steps.melee_module(unit.primary)
+        keys = [(t, motion.sample(action, t, ticks)) for t in range(ticks[-1] + 1)]
+    return keys, [t / FPS for t in ticks[:-1]]
 
 
 def fall_motion(arm, unit, landings):
-    start = motion_state(arm, unit, *armed_pose(unit, "idle", 0, 4), "idle")
-    hit = motion_state(arm, unit, *armed_pose(unit, "hit", 0, 1), "hit")
+    if unit.primary == "sword":
+        start = motion_state(arm, unit, *strategist.sample("hit", 0, [0, 4]), "hit")
+        hit = motion_state(arm, unit, *strategist.sample("hit", 4, [0, 4]), "hit")
+    elif unit.primary in ("saber", "halberd"):
+        motion = troop_steps.melee_module(unit.primary)
+        ticks = troop_steps.native_ticks(unit.primary, "idle")
+        start = motion_state(arm, unit, *motion.sample("idle", 0, ticks), "idle")
+        hit = motion_state(arm, unit, *motion.sample("hit", 4, [0, 4]), "hit")
+    else:
+        motion = unit.motion()
+        start = motion_state(arm, unit, *motion.sample(unit, "idle", 0, source_ticks(unit, "idle")), "idle")
+        hit = motion_state(arm, unit, *motion.sample(unit, "hit", 4, [0, 4]), "hit")
     release = {}
     result = [(0, *start), (4, *hit)]
     for tick, pose in falling_keys()[2:]:
@@ -603,15 +514,17 @@ def fall_motion(arm, unit, landings):
             "guandao": (12, 0.040, 0.036),
             "sword": (18, 0.063, 0.028),
             "crossbow": (-1, 0.006, 0.012),
-            "halberd": (11, 0.034, 0.009),
+            "halberd": (11, 0.052, 0.009),
             "spear": (10, 0.035, 0.029),
-            "saber": (11, 0.034, 0.008),
+            "saber": (11, 0.026, 0.008),
             "axe_1": (13, 0.036, 0.026),
         }[unit.primary]
 
         if unit.source == "攻击武将":
             extra_pitch, hip_drop, ankle_lift = 6, -0.010, 0.014
         boot_offset = Vector((0, ankle_lift * settle, 0))
+        if unit.primary != "sword" and tick in (12, 15):
+            boot_offset.y += 0.025
 
         pose = replace(
             pose,
@@ -645,6 +558,9 @@ def fall_motion(arm, unit, landings):
                 free_hand=(pose.free_hand[0] + elbows, pose.free_hand[1], pose.free_hand[2] + 0.20),
             )
         world = set_pose(arm, pose, IDENTITY)
+        if unit.primary != "sword":
+            for side in ("Left", "Right"):
+                troop_steps.relax_hand(arm, world, side, solve_hand, tick)
         if unit.source in IDLES and tick >= 8:
             for side, sign in (("Left", 1), ("Right", -1)):
                 hand = arm.data.bones[side + "Hand"]
@@ -660,6 +576,8 @@ def fall_motion(arm, unit, landings):
         for name, original in hit[1].items():
             hand = unit.weapon_side(name) + "Hand"
             held = world[hand] @ hit[0][hand].inverted() @ original
+            if name == "halberd" and tick in (8, 12):
+                held = motion.fall_grip(arm, world, tick, sys.modules[__name__])
             if tick == 12:
                 release[name] = held
             if tick > 12:
@@ -765,31 +683,37 @@ def build(unit_id, native_timing=False):
         anchor.parent_type = "BONE"
         anchor.parent_bone = unit.weapon_side(name) + "Hand"
         props[name] = {"file": name + ".glb", "anchor": anchor.name}
-        if name == "shield" and unit.primary == "saber" and not native_timing:
+        if name == "shield":
             props[name]["file"] = "shield_with_grip.tscn"
         anchors[name] = anchor
-        landings[name] = resting_prop(
-            name, geometry(folder / (name + ".glb")), -1 if unit.weapon_side(name) == "Right" else 1
-        )
+        if name == "sword":
+            anchor.scale = (strategist.SCALE,) * 3
+        points = geometry(folder / (name + ".glb")) * anchor.scale.x
+        landings[name] = resting_prop(name, points, -1 if unit.weapon_side(name) == "Right" else 1)
+    if unit.primary == "sword":
+        belt = strategist.add_scabbard(arm, props)
     bolt = None
     if unit.primary == "crossbow":
-        quiver = json.loads((ASSETS / "archer/archer.json").read_text(encoding="utf8"))["props"]["Quiver"]
-        props["Quiver"] = {**quiver, "file": "../archer/quiver.glb"}
+        # The crossbowman's white-fletched quiver is part of the body mesh.
         bolt = add_arrow()
         bolt.name = "Bolt"
         bolt.parent = anchors["crossbow"]
-        bolt.location = (0, -0.042, 0.22)
-        bolt.rotation_euler.y = pi / 2
+        unit.motion().setup_bolt(bolt)
         props["Bolt"] = {}
     fall = fall_motion(arm, unit, landings)
     ground_shapes = floor_shapes(arm, body, fall) if unit.source in IDLES else {}
+    seated = body.shape_key_add(name="Riding", from_mix=False)
     actions = []
-    for name, label, group, loop in clip_list(unit):
+    sweep = []
+    for clip, label, group, loop in clip_list(unit):
+        name = "mounted_idle" if clip == "mounted_walk" else clip
         owners = [arm, *anchors.values(), body.data.shape_keys]
+        if unit.primary == "sword":
+            owners.append(belt)
         if bolt:
             owners.append(bolt)
         for owner in owners:
-            owner.animation_data_create().action = bpy.data.actions.new(name + "_" + owner.name)
+            owner.animation_data_create().action = bpy.data.actions.new(clip + "_" + owner.name)
         previous = {}
         reference = f"{unit.source} · 骨骼动画"
         if not native_timing:
@@ -801,18 +725,23 @@ def build(unit_id, native_timing=False):
             if not native_timing:
                 reference += f" · 地面尸体第 {unit.corpse} 组 {corpse}"
         else:
-            if native_timing:
-                keys, times = tracks_for_native_timing(unit, name, loop)
-            else:
-                keys, times = tracks_for_source(unit, name, frames, loop)
-            samples = []
-            for (t0, a), (t1, b) in itertools.pairwise(keys):
-                # Static source holds only need their endpoints keyed.
-                for t in [t0] if a == b else range(t0, t1):
-                    state = blend_state(a, b, (t - t0) / (t1 - t0))
-                    samples.append((t, *motion_state(arm, unit, *state, name)))
-            samples.append((keys[-1][0], *motion_state(arm, unit, *keys[-1][1], name)))
+            keys, times = motion_tracks(unit, name, None if native_timing else frames)
+            # The gallop supplies its own motion, without the idle's second bounce.
+            if clip == "mounted_walk":
+                keys = [(t, keys[0][1]) for t, _ in keys]
+            samples = [(t, *motion_state(arm, unit, *state, name)) for t, state in keys]
         for tick, world, matrices in samples:
+            if clip == "attack" and unit.primary == "guandao":
+                sweep.append(matrices["guandao"])
+            if name.startswith("mounted"):
+                riding.seat(world, clip, tick, matrices)
+                if clip == "mounted_idle" and tick == 0:
+                    riding.fit_seated_cloth(arm, body, world, seated)
+            if tick == 0:
+                seated.value = float(name.startswith("mounted"))
+                seated.keyframe_insert(data_path="value", frame=tick)
+            if name in ("walk", "run") and unit.primary != "sword":
+                troop_steps.roll_feet(world, tick / samples[-1][0], name == "run")
             for bn, mat in local_matrices(arm, world).items():
                 keys_transform(arm.pose.bones[bn], mat, tick, previous, bn == "Hips")
             for prop, mat in matrices.items():
@@ -821,6 +750,8 @@ def build(unit_id, native_timing=False):
                 tail = Matrix.Translation((0, -hand.length, 0))
                 local = tail @ world[hand.name].inverted() @ mat
                 keys_transform(anchor, local, tick, previous)
+            if unit.primary == "sword":
+                keys_transform(belt, strategist.belt_mount(arm, tick if name == "death" else 0), tick, previous)
             if name == "death" or tick == 0:
                 for shape_tick, shape in ground_shapes.items():
                     shape.value = float(name == "death" and shape_tick == min(27, tick))
@@ -833,17 +764,26 @@ def build(unit_id, native_timing=False):
                     or unit.primary == "crossbow"
                     or name in ("mounted_idle", "mounted_attack", "attack")
                 )
-                if unit.source in IDLES:
-                    gripping = side == unit.primary_side or uses_support(unit, name)
+                if unit.source in IDLES and unit.primary != "sword":
+                    gripping = side == unit.primary_side or unit.motion().uses_support(unit, name)
+                if unit.primary == "sword":
+                    gripping = name == "mounted_idle" if strategist.sheathed(name) else side == "Right"
+                if unit.primary == "halberd":
+                    gripping = side == "Right" or name == "attack"
                 grip.value = (1 if gripping else 0.20) * (
                     max(0.12, 1 - (tick - 12) / 8) if name == "death" and tick > 12 else 1
                 )
+                if bolt and side == "Left":
+                    grip.value = unit.motion().left_grip(name, tick, times)
+                if name.startswith("mounted") and not gripping:
+                    grip.value = 0.67
                 grip.keyframe_insert(data_path="value", frame=tick)
             if bolt:
-                fired = name in ("attack", "mounted_attack") and tick >= round(times[3] * FPS)
-                bolt.scale = (0.001,) * 3 if fired or name == "death" else (0.70,) * 3
-                bolt.keyframe_insert(data_path="scale", frame=tick)
+                release = round(times[3] * FPS) if name in ("attack", "mounted_attack") else 0
+                unit.motion().key_bolt(bolt, name, tick, release)
         if name == "death":
+            if unit.primary != "sword":
+                troop_steps.ground_fall(arm, body.name, samples[-2][0], samples[-1][0])
             # Once released, keep props on their own trajectory even between
             # the sparse body poses. The mount itself stays parented to the hand.
             released = next(matrices for t, _, matrices in samples if t == 12)
@@ -857,23 +797,25 @@ def build(unit_id, native_timing=False):
                     local = Matrix.Translation((0, -hand.length, 0)) @ hand.matrix.inverted() @ dropped
                     keys_transform(anchor, local, tick, previous)
         for owner in owners:
-            stash(owner, name)
+            stash(owner, clip)
         actions.append(
             dict(
-                name=name,
+                name=clip,
                 label=label,
-                reference=reference,
+                reference=reference + (" · 跑步变体" if name == "run" else ""),
+                **troop_steps.gait_properties(unit_id, name),
                 duration=samples[-1][0] / FPS,
                 frames=len(times),
                 frame_times=times,
                 frame_step=1 / FPS,
                 loop=loop,
-                direction=7,
+                direction=group - 17 if unit.primary == "sword" and 17 <= group <= 24 else 7,
                 section="骑姿" if name.startswith("mounted") else "受击与倒地" if group == 41 else "步战",
-                props=list(props),
-                **({"missing_props": ["坐骑"]} if name.startswith("mounted") else {}),
+                props=strategist.equipment(name) if unit.primary == "sword" else list(props),
             )
         )
+    if sweep:
+        blade_arc(sweep, actions)
     model = unit_id + "_rigged.glb"
     export_properties = bpy.ops.export_scene.gltf.get_rna_type().properties
     merge_tracks = "export_merge_animation" in export_properties
@@ -888,7 +830,7 @@ def build(unit_id, native_timing=False):
     )
     (folder / (unit_id + ".json")).write_text(
         json.dumps(
-            {"model": model, "actions": actions, "props": props, "extra_animation_library": "dg_common.res"},
+            {"model": model, "mount": riding.MOUNT, "actions": actions, "props": props, "extra_animation_library": "dg_common.res"},
             ensure_ascii=False,
             indent=2,
         )

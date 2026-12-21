@@ -3,11 +3,14 @@ extends Control
 const Art := preload("res://ui/rts/skirmish_art.gd")
 const Lobby := preload("res://ui/rts/skirmish_lobby.gd")
 const Opening := preload("res://scripts/rts/map/multi03_opening.gd")
+const SaveDialog := preload("res://ui/rts/save_dialog.gd")
 const MATCH := "res://scenes/mvp/multi03_opening.tscn"
 const SPEEDS := [0.5, 1.0, 1.5, 2.0]
 enum Page { MAIN, SINGLE, OPTIONS, LOBBY, LOADING }
 
 var preferences := "user://local_match.cfg"
+var saves := preload("res://scripts/rts/save/save_store.gd").new()
+var save_dialog: SaveDialog
 var saved := ConfigFile.new()
 var sounds := preload("res://ui/rts/match_audio.gd").new()
 var canvas := Control.new()
@@ -96,7 +99,8 @@ func _show_page(next: Page) -> void:
 				_link("游戏设置", 438, _show_page.bind(Page.OPTIONS))
 				_link("退出游戏", 518, get_tree().quit)
 			else:
-				_link("模拟联机游戏", 438, _show_page.bind(Page.LOBBY))
+				_link("模拟联机游戏", 358, _show_page.bind(Page.LOBBY))
+				_link("载入游戏进度", 438, _open_saves.bind(false))
 				_link("返回", 518, _show_page.bind(Page.MAIN))
 		Page.OPTIONS:
 			_options()
@@ -112,6 +116,14 @@ func _link(title: String, y: int, action: Callable) -> void:
 		if active >= 0 and active < menu_links.size() and menu_links[active] == link:
 			active = -1)
 	menu_links.append(link)
+
+
+func _open_saves(saving := false) -> void:
+	if saving or is_instance_valid(save_dialog) or page != Page.SINGLE:
+		return
+	save_dialog = SaveDialog.new()
+	save_dialog.dismissed.connect(func(_name: String): save_dialog = null)
+	add_child(save_dialog)
 
 
 func _focus_link(index: int) -> void:
@@ -190,6 +202,8 @@ func _save() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if is_instance_valid(save_dialog):
+		return
 	if not event is InputEventKey or not event.pressed or event.echo or page == Page.LOADING:
 		return
 	match event.keycode:
@@ -216,8 +230,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func configured_match() -> Control:
 	var game := (load(MATCH) as PackedScene).instantiate() as Control
+	game.saves.directory = saves.directory
 	var simulation := game.get_node("Match") as Opening
 	simulation.skirmish = lobby.options.duplicate()
+	simulation.skirmish.terrain_3d = lobby.uses_terrain_3d()
 	# Reproduce the recorded Langzhong draw (5,000 residents and Huangfu Song)
 	# through the same ordinary skirmish RNG as the other city levels.
 	if lobby.options.map == 2:

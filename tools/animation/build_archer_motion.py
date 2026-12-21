@@ -302,6 +302,8 @@ def main():
         bake_equipment(output, equipment)
         catalog = ASSETS / "archer.json"
         metadata = json.loads(catalog.read_text(encoding="utf-8"))
+        from riding import MOUNT
+        metadata["mount"] = MOUNT
         metadata["actions"] = actions
         metadata["props"]["NativeBow"] = {}
     catalog.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

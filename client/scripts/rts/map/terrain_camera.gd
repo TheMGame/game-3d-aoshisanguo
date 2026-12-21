@@ -18,6 +18,8 @@ const ELEVATION_RESPONSE := 7.0
 
 @onready var camera: Camera3D = $Camera3D
 
+# Keep the original orthographic framing when crossing a lake or ridge.
+var follow_terrain := true
 var _pan_velocity := Vector3.ZERO
 var _wheel_remaining := Vector3.ZERO
 var _pan_height := 0.0
@@ -34,7 +36,8 @@ func _ready() -> void:
 
 func focus(point: Vector3) -> void:
 	stop_pan()
-	position = map.ground_position(_within_bounds(point))
+	var target := _within_bounds(point)
+	position = map.ground_position(target) if follow_terrain else Vector3(target.x, 0.0, target.z)
 	_pan_height = position.y
 
 
@@ -62,7 +65,7 @@ func pan_screen(direction: Vector2, delta: float) -> void:
 
 	var movement := _pan_velocity * step + wheel_step
 	var target := _within_bounds(position + movement)
-	if target.x != position.x or target.z != position.z:
+	if follow_terrain and (target.x != position.x or target.z != position.z):
 		_pan_height = map.ground_position(target).y
 	var height := lerpf(position.y, _pan_height, 1.0 - exp(-ELEVATION_RESPONSE * step))
 	target.y = _pan_height if absf(height - _pan_height) < 0.002 else height

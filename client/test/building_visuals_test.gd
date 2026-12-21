@@ -82,6 +82,13 @@ func _run() -> void:
 		definition.staged_construction = kind in Opening.BUILD_KINDS
 		var site := RtsStructure.new()
 		site.configure(kind, 0, 0, definition, true, false)
+		var tilt := Transform3D(Basis(Vector3.RIGHT, PI / 6.0), Vector3.ZERO)
+		var bounds := site._vertex_bounds(site._model, tilt)
+		var height: float = data.profiles[definition.model_id].sprite_reference_size[1]
+		check(absf(bounds.size.y * 32 - height) < 1.0, kind + " matches the reference height at city pitch")
+		var axes := tilt.basis * site._model.basis
+		check(is_equal_approx(axes.x.y / axes.x.x, 0.5) and is_equal_approx(axes.z.y / axes.z.x, -0.5),
+				kind + " has the two diagonal wall directions of the original city")
 		if kind == "farm":
 			root.add_child(site)
 			check_wheel(site)

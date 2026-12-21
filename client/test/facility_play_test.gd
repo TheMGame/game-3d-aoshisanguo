@@ -96,6 +96,7 @@ func _run() -> void:
 	setup.preferences = "user://facility-play-tests.cfg"
 	root.add_child(setup)
 	setup.lobby.select_map(2)
+	setup.lobby._select_terrain("--terrain-3d" in OS.get_cmdline_user_args())
 	setup.lobby.options.merge({"ai": 0, "cities": 4, "color": 0}, true)
 	ui = setup.configured_match()
 	setup.queue_free()
@@ -165,7 +166,7 @@ func _run() -> void:
 			var gate := game.maps[0].world_to_cell(link.entry)
 			check(game.economy._overlaps_site(0, Rect2i(gate + Vector2i(2, 0), Vector2i.ONE)), "Keep the gate approach clear")
 	# Let anyone already carrying a second harvest finish delivery before
-	# setting up the empty-granary case. Changing orders preserves cargo.
+	# setting up the empty-granary case. Rest lets the current delivery finish.
 	ui._rest_farm(farm, true)
 	check(wait_for(func(): return workers.all(func(u): return u.indoors and u.cargo_material == 0)), "Rest after all deliveries")
 	# Finish the last portion of one field and one pen. Keep another

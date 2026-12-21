@@ -1,11 +1,91 @@
 extends RefCounted
 ## Fit whole tiles between the two shared joint planes to keep crenellations intact.
 
+# Local dimensions of wall_kit_v3. The coping stays the same thickness.
+# At 1.08 scale this gives a 6.6-wide crown and a 7.9-wide battered base.
+const DECK := 5.34
+const EXTRA_DECK := 0.86
+const BATTER := 0.52
+const HALF_CROWN := 2.18 + EXTRA_DECK
+const HALF_BASE := 2.27 + EXTRA_DECK + BATTER
+
 var vertices := PackedVector3Array()
 var normals := PackedVector3Array()
 var texcoords := PackedVector2Array()
 var tangents := PackedFloat32Array()
 var indices := PackedInt32Array()
+
+
+static func widen(source: Mesh, gatehouse := false) -> ArrayMesh:
+	# Shape one tile before fitting it to the mitres. Scaling individual
+	# finished sections would separate their joints on bends.
+	var arrays := source.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var shading: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var basis := PackedFloat32Array()
+	if arrays[Mesh.ARRAY_TANGENT] != null:
+		basis = arrays[Mesh.ARRAY_TANGENT]
+	for i in points.size():
+		var p := points[i]
+		# The gate model includes a short run of wall on its right.
+		# Blend the profile in past the pier, leaving the gate untouched.
+		if gatehouse and p.x <= 6.6:
+			continue
+		var weight := smoothstep(6.6, 7.45, p.x) if gatehouse else 1.0
+		var side := clampf(p.z / 1.4, -1.0, 1.0)
+		var shift := weight * (EXTRA_DECK + BATTER * clampf(1.0 - p.y / DECK, 0.0, 1.0))
+		var slope := -weight * side * BATTER / DECK if p.y < DECK else 0.0
+		var stretch := 1.0 + shift / 1.4 if absf(p.z) < 1.4 else 1.0
+		p.z += side * shift
+		points[i] = p
+		var n := shading[i]
+		n.z /= stretch
+		n.y -= slope * n.z
+		shading[i] = n.normalized()
+		if basis.is_empty():
+			continue
+		var t := Vector3(basis[i * 4], basis[i * 4 + 1], basis[i * 4 + 2])
+		t.z = t.z * stretch + t.y * slope
+		t = t.normalized()
+		for axis in 3:
+			basis[i * 4 + axis] = t[axis]
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = shading
+	if not basis.is_empty():
+		arrays[Mesh.ARRAY_TANGENT] = basis
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, source.surface_get_material(0))
+	return mesh
+
+
+static func open_landing(wall: MeshInstance3D, center: Vector3, normal: Vector3, radius: float) -> void:
+	# Lower just the inner coping at the top of the horse ramp. Use the
+	# shared world-space landing so adjacent, mitred tiles agree on the cut.
+	var across := Vector3.UP.cross(normal)
+	var frame := wall.global_transform
+	var length: float = wall.get_meta("deck_length")
+	var local := wall.to_local(center)
+	if local.x < -5.0 or local.x > length + 5.0:
+		return
+	var arrays := wall.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var changed := false
+	for i in points.size():
+		var p := points[i]
+		if p.z < 1.26 + EXTRA_DECK or p.y < 5.28:
+			continue
+		var edge := absf(across.dot(frame * p - center))
+		if edge <= radius:
+			p.y = lerpf(minf(p.y, 5.31), p.y, smoothstep(radius - 0.24, radius, edge))
+			points[i] = p
+			changed = true
+	if changed:
+		arrays[Mesh.ARRAY_VERTEX] = points
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, wall.mesh.surface_get_material(0))
+		wall.mesh = mesh
 
 
 static func fit_tiles(source: Mesh, cap: Mesh, length: float, left_normal: Vector3,

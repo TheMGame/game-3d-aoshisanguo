@@ -3,11 +3,11 @@
 Targets are measured in metres, +X to the archer's left, +Z forward. The
 separate directional drawings describe one 3D performance per family.
 """
-from dataclasses import dataclass, replace
-from math import cos, pi, sin, sqrt
 import json
 import struct
 from array import array
+from dataclasses import dataclass, replace
+from math import cos, pi, sin, sqrt
 
 import bmesh
 import bpy
@@ -19,6 +19,8 @@ LEFT_GRIP = Vector((.021, .076, 0))
 RIGHT_NOCK = Vector((-.027, .090, -.005))
 GRIP = Vector((-.080, 0, .650))
 STRING_X = .113
+STRING_Y = .026
+NOCK_Z = .709
 DRAW_LENGTH = .37
 FPS = 30
 
@@ -41,18 +43,7 @@ class Pose:
     fall_angles: tuple | None = None
     free_hand: tuple | None = None
     grounded_hands: bool = False
-
-
-def at_walk(i):
-    # Contact, down, passing and up, repeated on the opposite leg.
-    phase = (i - 2) * pi / 4
-    stride = cos(phase)
-    swing = sin(phase)
-    def ankle(side):
-        return (.125 * side, .092 + max(0, side * swing) * .115, side * stride * .235)
-    return Pose(hips=(.022 * swing, .854 - .034 * cos(phase * 2), -.02),
-                turn=-4 + 6 * stride, lean=6, carry_phase=(1-stride)/2,
-                left_foot=ankle(1), right_foot=ankle(-1), arrow=False)
+    riding: bool = False
 
 
 # Opposite contacts sampled from dg-navigation-walk-calm-f-01 on this archer.
@@ -67,49 +58,192 @@ CARRY_ARMS = {
 }
 
 
-def shooting(mounted):
-    base = mounted_pose() if mounted else Pose(left_foot=(.24,.09,.13), right_foot=(-.21,.09,-.13))
-    # Grip height/extension, bow bank, draw fraction and release-hand recoil.
+def _mix(rows, tick, times):
+    # Interpolate the hand targets before solving the arms. The archer
+    # holds at full draw until the release tick.
+    i = next((j for j, end in enumerate(times[1:]) if tick <= end), len(times) - 2)
+    t = (tick - times[i]) / (times[i + 1] - times[i])
+    return [a + (b - a) * t for a, b in zip(rows[i], rows[i + 1])]
+
+
+def shooting(mounted, tick, times):
+    from troop_steps import stance
+
+    base = mounted_pose() if mounted else stance("archer", "shoot")
+    # Left grip, torso yaw, bow bank, elevation and string draw. The bow
+    # finishes beside the left shoulder and the nock comes back to the jaw.
     rows = [
-        ((.12,1.07,.31), 27, .00, .00), ((.16,1.12,.31), 20, .12, .00),
-        ((.23,1.22,.32), 14, .35, .00), ((.32,1.34,.31), 9, .70, .00),
-        ((.42,1.43,.30), 6, .96, .00), ((.42,1.43,.30), 5, 1., .00),
-        ((.42,1.43,.30), 5, 1., .00), ((.37,1.36,.28), 22, .00, .28),
+        (0.085, 1.012, 0.414, -18, 30, -10, 0.00),
+        (0.089, 1.117, 0.446, -27, 22, -5, 0.09),
+        (0.056, 1.204, 0.515, -39, 13, -1, 0.29),
+        (-0.012, 1.267, 0.579, -52, 8, 1, 0.61),
+        (-0.092, 1.302, 0.630, -63, 5, 1, 0.88),
+        (-0.124, 1.318, 0.640, -68, 4, 1, 0.99),
+        (-0.124, 1.320, 0.642, -68, 4, 1, 1.0),
     ]
     if mounted:
-        rows = [(rows[i][0], bank, draw, recoil) for i, bank, draw, recoil in
-                [(0,28,0,0), (1,24,.18,0), (3,17,.55,0), (5,10,1,0), (7,18,0,.27)]]
-    result = []
-    for i, (grip, bank, draw, recoil) in enumerate(rows):
-        lift = .12 if mounted else 0
-        result.append(replace(base, grip=(grip[0],grip[1]+lift,grip[2]), bank=bank,
-                              heading=67, pitch=2, turn=-20 - 36*max(draw, .85 if recoil else 0),
-                              lean=4 - 6*draw, draw=draw, recoil=recoil, arrow=i != len(rows)-1))
-    return result
+        # Keep the lower limb to the archer's right of the mane. Raise the
+        # arrow before it passes the ears, then draw on the same sight line.
+        rows = [
+            (-0.095, 1.147, 0.387, -24, -22, 3, 0.00),
+            (-0.100, 1.233, 0.487, -42, -24, 2, 0.29),
+            (-0.118, 1.302, 0.630, -63, -22, 1, 0.88),
+            (-0.124, 1.320, 0.642, -68, -22, 1, 1.00),
+        ]
+    release = times[-2]
+    x, y, z, turn, bank, pitch, draw = _mix(rows + [rows[-1]], min(tick, release), times[:-1])
+    follow = max(0, (tick - release) / (times[-1] - release))
+    return replace(
+        base,
+        grip=(x + 0.015 * follow, y - 0.078 * follow + (0.146 if mounted else 0), z - 0.042 * follow),
+        heading=0,
+        bank=bank + (-6 if mounted else 11) * follow,
+        pitch=pitch - 7 * follow,
+        turn=turn + 6 * follow,
+        lean=4 - 5 * draw + 2 * follow,
+        draw=draw if tick < release else 0,
+        arrow=tick < release,
+        recoil=0.4 + 0.6 * follow if tick >= release else 0,
+    )
+
+
+def walk_phase(tick, duration):
+    # In frames 302420 and 302424 the archer leads with the opposite foot
+    # to the two melee rigs. Keep the ankle roll and the arm swing in phase.
+    return (tick / duration + 0.5) % 1.0
+
+
+def archer_pose(name, tick, times):
+    from troop_steps import stance, walk_pose
+
+    phase = tick / times[-1]
+    if name in ("shoot", "mounted_shoot"):
+        return shooting(name == "mounted_shoot", tick, times)
+    if name in ("walk", "run"):
+        phase = walk_phase(tick, times[-1])
+        step = sin(2 * pi * phase)
+        body = walk_pose("archer", phase, name == "run")
+        # In the side view the bow travels low beside the left hip. Its
+        # tips follow the stride; the right hand swings in opposition.
+        return replace(
+            body,
+            grip=(0.320, 0.849 + 0.032 * step**2, 0.050 - 0.194 * step),
+            turn=-6 - 7 * step,
+            heading=-95,
+            pitch=-12,
+            bank=92 - 11 * step,
+            arrow=False,
+            free_hand=(-0.268, 0.768 + 0.054 * step**2, 0.083 + 0.213 * step),
+            carry_phase=None,
+        )
+    if name == "hit":
+        t = sin(min(1, tick / 3) * pi / 2)
+        return replace(
+            stance("archer", "hit"),
+            arrow=False,
+            turn=-8 - 10 * t,
+            lean=-9 - 24 * t,
+            grip=(0.374, 0.932 - 0.066 * t, 0.086 - 0.097 * t),
+            heading=-82,
+            pitch=-62,
+            bank=90,
+            free_hand=(-0.36 - 0.20 * t, 1.07 + 0.18 * t, 0.073),
+        )
+    if name == "mounted_idle":
+        bounce = sin(4 * pi * phase)
+        return replace(
+            mounted_pose(),
+            hips=(0.009 * sin(2 * pi * phase), 0.99 + 0.014 * bounce, -0.025),
+            grip=(0.171, 1.183 + 0.016 * bounce, 0.421),
+            turn=-12 + 2 * bounce,
+            heading=8,
+            bank=28 + 3 * bounce,
+            pitch=-13,
+            arrow=False,
+            free_hand=(-0.16, 1.091, 0.285),
+        )
+
+    # Group 17 repeats the readiness check. Groups 18–24 do it once.
+    def pulse(a, b):
+        return sin(pi * min(1, max(0, (tick - a) / (b - a)))) ** 2
+
+    lift = pulse(times[1] - 4, times[4])
+    if name == "idle":
+        lift += pulse(times[5] - 4, times[-1])
+    breath = sin(2 * pi * phase)
+    return replace(
+        stance("archer", "idle"),
+        turn=-15 - 4 * lift,
+        lean=3 + 0.9 * breath,
+        grip=(0.116 - 0.027 * lift, 1.009 + 0.012 * breath + 0.055 * lift, 0.414 + 0.018 * lift),
+        heading=22 + 5 * lift,
+        bank=62 - 15 * lift,
+        pitch=-17 + 8 * lift,
+        arrow=True,
+    )
+
+
+def _bow_rotation(pose):
+    heading, pitch = pose.heading * pi / 180, pose.pitch * pi / 180
+    fwd = Vector((sin(heading) * cos(pitch), -cos(heading) * cos(pitch), sin(pitch)))
+    top = Quaternion(fwd, pose.bank * pi / 180) @ (UP - fwd * UP.dot(fwd)).normalized()
+    return Matrix((-fwd, top.cross(-fwd), top)).transposed().to_quaternion()
+
+
+def archer_world(arm, pose, grip_bind):
+    """Solve both contacts against one bow. Right hand follows the actual string."""
+    from build_infantry_motion import solve_hand
+
+    # Use shared torso and leg IK, keeping the gaze forward as the shoulders
+    # turn side-on. The low carry and release have separate arm poles.
+    world = set_pose(arm, replace(pose, heading=0, bank=0, carry_phase=0), grip_bind)
+    bones = arm.data.bones
+    bind = grip_bind.inverted() @ bones["LeftHand"].matrix_local.to_quaternion()
+    bow = _bow_rotation(pose)
+    rotation = bow @ bind
+    grip = TO_BLENDER @ Vector(pose.grip)
+    pole = Vector((0.45, 0.38, -0.67))
+    if pose.free_hand:
+        pole = Vector((0.22, 0.72, -0.74))
+    contact = solve_hand(arm, world, "Left", grip, rotation, LEFT_GRIP, pole=pole)
+    wrist = world["LeftHand"]
+    forearm = (wrist.translation - world["LeftLowerArm"].translation).normalized()
+    delta = (rotation @ Vector((0, 1, 0))).rotation_difference(forearm)
+    if delta.angle > 0.58:
+        rotation = Quaternion(delta.axis, delta.angle - 0.58) @ rotation
+        world["LeftHand"] = Matrix.LocRotScale(wrist.translation, rotation, None)
+        bow = rotation @ bind.inverted()
+        contact = world["LeftHand"] @ LEFT_GRIP
+    if pose.free_hand:
+        solve_hand(arm, world, "Right", TO_BLENDER @ Vector(pose.free_hand), tucked=True)
+    else:
+        string = contact + bow @ (Vector((STRING_X + DRAW_LENGTH * pose.draw, STRING_Y, NOCK_Z)) - GRIP)
+        if pose.recoil:
+            # Do not drag the drawing hand forward as the string snaps home.
+            string = Vector(
+                (
+                    -0.161,
+                    -0.060 + 0.120 * pose.recoil,
+                    1.393 + 0.006 * pose.recoil + (0.146 if pose.hips[1] > 0.94 else 0),
+                )
+            )
+        extension = 1 if pose.recoil else pose.draw
+        pole = Vector((-1 + 0.47 * extension, 0.48 + 0.55 * extension, -0.85 + 1.31 * extension))
+        solve_hand(arm, world, "Right", string, palm=RIGHT_NOCK, pole=pole)
+        tip = world["RightHand"].to_3x3().col[1]
+        side = tip.cross(UP).normalized()
+        twist = Matrix((side, tip, side.cross(tip))).transposed().to_quaternion()
+        solve_hand(arm, world, "Right", string, twist, RIGHT_NOCK, pole=pole)
+    return world
 
 
 def mounted_pose():
     return Pose(hips=(0,.99,-.025), grip=(.105,1.20,.31), turn=-14, bank=68,
-                left_foot=(.28,.39,-.015), right_foot=(-.28,.39,-.015))
+                left_foot=(.344,.39,.016), right_foot=(-.344,.39,.016), riding=True)
 
 
 def leaning_back():
     return replace(Pose(), hips=(0,.79,-.08), lean=-33, grip=(.26,1.09,.23), bank=33, arrow=False)
-
-
-def poses_by_clip():
-    idle = Pose()
-    shift = [idle, replace(idle, grip=(.13,1.09,.31), bank=68, turn=-13),
-             replace(idle, grip=(.145,1.085,.32), bank=65, turn=-15),
-             replace(idle, grip=(.115,1.07,.30), bank=77, turn=-11)]
-    return [
-        ("idle", "持弓待机", 17, shift * 2, True),
-        ("walk", "持弓步行", 0, [at_walk(i) for i in range(8)], True),
-        ("shoot", "步射", 25, shooting(False), False),
-        ("mounted_idle", "骑姿持弓", 9, [mounted_pose()] * 7, True),
-        ("mounted_shoot", "骑射", 33, shooting(True), False),
-        ("hit", "后仰姿势", 41, [leaning_back()], False),
-    ]
 
 
 def falling_keys():
@@ -240,7 +374,7 @@ def set_pose(arm, pose, grip_bind):
             origin = world[parent.name] @ (parent.matrix_local.inverted() @ upper.head_local)
             if leg:
                 target = TO_BLENDER @ Vector(pose.left_foot if sign == 1 else pose.right_foot)
-                pole = Vector((sign*.25,-1,.03))
+                pole = Vector((sign * (0.52 if pose.riding else 0.25), -1, .03))
                 end_rotation = tip.matrix_local.to_quaternion()
             else:
                 if sign == 1:
@@ -330,7 +464,7 @@ def add_hand_shapes(arm):
     body.shape_key_add(name="Basis")
     for side, sign in (("Left", 1), ("Right", -1)):
         name = side + "Hand"
-        shape = body.shape_key_add(name=side + "Grip")
+        shape = body.shape_key_add(name=side + "Grip", from_mix=False)
         group = body.vertex_groups[name].index
         bone_to_mesh = body.matrix_world.inverted() @ arm.matrix_world @ arm.data.bones[name].matrix_local
         mesh_to_bone = bone_to_mesh.inverted()
@@ -353,24 +487,35 @@ def add_hand_shapes(arm):
 def native_bow(arm, path, grip_bind):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(path))
-    bow = next(o for o in set(bpy.data.objects)-before if o.type == "MESH")
+    bow = next(o for o in set(bpy.data.objects) - before if o.type == "MESH")
     bow.name = "NativeBow"
     # Split the existing string at its nock and retain UVs on both halves.
     bm = bmesh.new()
     bm.from_mesh(bow.data)
-    bmesh.ops.bisect_plane(bm, geom=list(bm.verts)+list(bm.edges)+list(bm.faces),
-                           plane_co=(0,0,.65), plane_no=(0,0,1), dist=.00001)
+    bmesh.ops.bisect_plane(
+        bm,
+        geom=list(bm.verts) + list(bm.edges) + list(bm.faces),
+        plane_co=(0, 0, NOCK_Z),
+        plane_no=(0, 0, 1),
+        dist=0.00001,
+    )
     bm.to_mesh(bow.data)
     bm.free()
     bow.shape_key_add(name="Basis")
     drawn = bow.shape_key_add(name="Draw")
-    for v in drawn.data:
+    # The arrow rests just above the fist, to one side of the riser.
+    # Keep each string segment straight all the way to the moving limb tip.
+    for i, v in enumerate(drawn.data):
         x, _, z = v.co
-        h = min(1., abs(z-.65)/.65)
-        string = max(0, min(1, (x-.073)/.035))
-        # Bend the limbs toward the archer and pull the midpoint of the string.
-        v.co.x += .11*h*h + string*(1-h)*DRAW_LENGTH
-        v.co.z -= (z-.65)*.095*h
+        h = min(1.0, abs(z - 0.65) / 0.557)
+        end = 1.207 if z > NOCK_Z else 0.093
+        f = min(1.0, abs(z - NOCK_Z) / abs(end - NOCK_Z))
+        string = max(0.0, min(1.0, (x - 0.070) / 0.037))
+        v.co.y += string * (1 - f) * STRING_Y
+        bow.data.vertices[i].co.y = v.co.y
+        bow.data.shape_keys.key_blocks["Basis"].data[i].co.y = v.co.y
+        v.co.x += 0.11 * h * h * (1 - string) + string * (0.11 * f + (1 - f) * DRAW_LENGTH)
+        v.co.z -= 0.096 * ((z - 0.65) * h * (1 - string) + (end - 0.65) * f * string)
     bone = arm.data.bones["LeftHand"]
     rest = grip_bind.to_matrix().to_4x4()
     rest.translation = bone.matrix_local @ LEFT_GRIP - grip_bind @ GRIP
@@ -381,7 +526,7 @@ def native_bow(arm, path, grip_bind):
     bow.matrix_world = rest
     arrow = add_arrow()
     arrow.parent = bow
-    arrow.location = (STRING_X,.013,.65)
+    arrow.location = (STRING_X,STRING_Y,NOCK_Z)
 
 
 def stash(owner, name):
@@ -397,69 +542,133 @@ def stash(owner, name):
     track.mute = True
 
 
+def _fall_world(arm, pose, grip_bind, tick):
+    # Keep the bow beside the left hip as the knees buckle. Release at tick 12.
+    if tick <= 4:
+        from troop_steps import ground_pose
+
+        reaction = archer_pose("hit", tick, [0, 4])
+        return archer_world(arm, ground_pose(arm, reaction), grip_bind)
+    pitch, roll = pose.fall_angles
+    settle = min(1.0, max(0.0, (tick - 12) / 6))
+    pose = replace(pose, fall_angles=(pitch + 14.5 * settle, roll))
+    if tick in (8, 12):
+        grip = (0.41, 0.73, 0.02) if tick == 8 else (0.48, 0.50, -0.19)
+        hand = (-0.51, 1.04, -0.12) if tick == 8 else (-0.44, 0.83, -0.40)
+        return archer_world(
+            arm, replace(pose, grip=grip, free_hand=hand, heading=-83, pitch=-72, bank=86), grip_bind
+        )
+    from build_infantry_motion import solve_hand
+
+    world = set_pose(arm, pose, grip_bind)
+    for side, target in (("Left", pose.grip), ("Right", pose.free_hand)):
+        solve_hand(
+            arm,
+            world,
+            side,
+            TO_BLENDER @ Vector(target),
+            pole=Vector((1 if side == "Left" else -1, -0.4, 0.2)),
+        )
+    return world
+
+
+def _drop_bow(arm, grip_bind, count):
+    bone = arm.data.bones["LeftHand"]
+    bind = grip_bind.to_matrix().to_4x4()
+    bind.translation = bone.matrix_local @ LEFT_GRIP - grip_bind @ GRIP
+    long_axis = Vector((-0.20, 0.98, 0)).normalized()
+    side_axis = long_axis.cross(UP)
+    flat = Matrix((side_axis, -side_axis.cross(long_axis), long_axis)).transposed()
+    rest = flat.to_4x4()
+    rest.translation = Vector((0.72, 0.48, 0.031)) - flat @ GRIP
+    # During release the wrist is rotating. Sample its actual interpolated
+    # transform each tick so the bow follows an independent arc to the ground.
+    transforms = []
+    for tick in range(count + 1):
+        bpy.context.scene.frame_set(tick)
+        hand = arm.pose.bones[bone.name].matrix
+        if tick <= 12:
+            release = hand @ bone.matrix_local.inverted() @ bind
+        fraction = min(1.0, max(0.0, (tick - 12) / 9))
+        held = release.lerp(rest, fraction)
+        held.translation.z += 0.11 * sin(pi * fraction)
+        held.translation.x += 0.105 * sin(pi * fraction) + 0.085 * sin(pi * fraction) ** 0.45
+        relative = hand.inverted() @ held @ TO_BLENDER.to_4x4()
+        transforms.append((tuple(relative.translation), relative.to_quaternion()))
+    return transforms
+
+
 def bake_native(arm, assets, folder):
-    groups = json.loads((folder/"帧组索引.json").read_text(encoding="utf-8"))["groups"]
+    import riding
+    groups = json.loads((folder / "帧组索引.json").read_text(encoding="utf-8"))["groups"]
     body_name = add_hand_shapes(arm)
+    body = bpy.data.objects[body_name]
+    seated = body.shape_key_add(name="Riding", from_mix=False)
     grip_bind = bow_bind(assets)
-    native_bow(arm, assets/"bow.glb", grip_bind)
+    native_bow(arm, assets / "bow.glb", grip_bind)
     bpy.context.scene.render.fps = FPS
     # Linear interpolation preserves the two-frame release and the indexed holds.
     bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
     actions, equipment, dropped_bow = [], {}, []
-    clips = poses_by_clip()
-    for name, label, group, poses, loop in clips + [("death","倒地",41,[],False)]:
+    from troop_steps import gait_properties, ground_fall, ground_pose, roll_feet
+
+    clips = [
+        ("idle", "持弓待机", 17, 8, True),
+        ("idle_alt18", "持弓待机 · 单次提弓", 18, 4, True),
+        ("walk", "持弓步行", 0, 8, True),
+        ("run", "持弓跑步", 0, 8, True),
+        ("shoot", "步射", 25, 8, False),
+        ("mounted_idle", "骑姿持弓", 9, 7, True),
+        ("mounted_walk", "策马飞驰", 9, 7, True),
+        ("mounted_shoot", "骑射", 33, 5, False),
+        ("hit", "后仰姿势", 41, 1, False),
+        ("death", "倒地", 41, 0, False),
+    ]
+    for name, label, group, count, loop in clips:
         arm.animation_data_create().action = bpy.data.actions.new(name)
-        reference = f"弓兵 · 第 {group}–{group+7} 组"
+        reference = f"弓兵 · 第 {group}–{group + 7} 组"
+        if name == "idle":
+            reference = "弓兵 · 第 17 组"
+        elif name == "idle_alt18":
+            reference = "弓兵 · 第 18–24 组"
+        elif name == "run":
+            reference += " · 跑步变体"
         if name == "death":
             corpse = folder.parents[1] / "其他对象与特效/战斗特效与其他对象/地面尸体"
-            first_ground = json.loads((corpse/"帧组索引.json").read_text(encoding="utf-8"))["groups"][32]["frames"][0]["file"]
-            if first_ground != "025612.png" or not (corpse/first_ground).is_file():
+            first_ground = json.loads((corpse / "帧组索引.json").read_text(encoding="utf-8"))["groups"][32][
+                "frames"
+            ][0]["file"]
+            if first_ground != "025612.png" or not (corpse / first_ground).is_file():
                 raise ValueError("Expected the first archer ground pose in group 32")
             key_poses = falling_keys()
             ticks = key_poses[-1][0]
-            frame_times = [i/FPS for i in range(ticks+1)]
+            frame_times = [i / FPS for i in range(ticks + 1)]
             reference = "弓兵 302595 · 地面尸体第 32 组 025612"
         else:
             frames = groups[group]["frames"]
-            if len(frames) != len(poses) or any(not (folder/f["file"]).is_file() for f in frames):
+            if len(frames) != count or any(not (folder / f["file"]).is_file() for f in frames):
                 raise ValueError(f"Unexpected sprite sequence in group {group}")
-            ticks = 0
-            key_poses = []
-            frame_times = []
-            for frame, pose in zip(frames, poses):
-                frame_times.append(ticks / FPS)
-                if key_poses and not pose.arrow and key_poses[-1][1].arrow:
-                    key_poses.append((ticks - 1, key_poses[-1][1]))
-                key_poses.append((ticks, pose))
-                hold = frame["raw_fields"][1]
-                if hold > 7:
-                    key_poses.append((ticks + hold - 4, pose))
-                ticks += hold
-            key_poses.append((ticks, poses[0] if loop else poses[-1]))
+            times = [0]
+            for frame in frames:
+                times.append(times[-1] + frame["raw_fields"][1])
+            ticks = times[-1]
+            frame_times = [t / FPS for t in times[:-1]]
+            posture = "mounted_idle" if name == "mounted_walk" else name
+            key_poses = [(t, archer_pose(posture, 0 if name == "mounted_walk" else t, times)) for t in range(ticks + 1)]
         previous = {}
         for time, pose in key_poses:
-            world = set_pose(arm, pose, grip_bind)
             if name == "death":
-                bone = arm.data.bones["LeftHand"]
-                bind = grip_bind.to_matrix().to_4x4()
-                bind.translation = bone.matrix_local @ LEFT_GRIP - grip_bind @ GRIP
-                hand = world["LeftHand"]
-                held = hand @ bone.matrix_local.inverted() @ bind
-                if time <= 12:
-                    release = held.copy()
-                if time >= 12:
-                    # Land flat beside the left arm. Once released, the prop follows
-                    # its own path instead of the wrist's continued rotation.
-                    long_axis = Vector((-.20,.98,0)).normalized()
-                    side_axis = long_axis.cross(UP)
-                    flat = Matrix((side_axis, -side_axis.cross(long_axis), long_axis)).transposed()
-                    rest = flat.to_4x4()
-                    rest.translation = Vector((.52,.48,.031)) - flat @ GRIP
-                    fraction = min((time-12)/9, 1.)
-                    held = release.lerp(rest, fraction)
-                    held.translation.z += .11 * sin(pi*fraction)
-                relative = hand.inverted() @ held @ TO_BLENDER.to_4x4()
-                dropped_bow.append((tuple(relative.translation), relative.to_quaternion()))
+                world = _fall_world(arm, pose, grip_bind, time)
+            else:
+                if not name.startswith("mounted"):
+                    pose = ground_pose(arm, pose)
+                world = archer_world(arm, pose, grip_bind)
+                if name.startswith("mounted"):
+                    riding.seat(world, name, time)
+                    if name == "mounted_idle" and time == 0:
+                        riding.fit_seated_cloth(arm, body, world, seated)
+                if name in ("walk", "run"):
+                    roll_feet(world, walk_phase(time, ticks), name == "run")
             for bone in arm.pose.bones:
                 rest = bone.bone.matrix_local
                 matrix = world[bone.name]
@@ -476,9 +685,15 @@ def bake_native(arm, assets, folder):
                 previous[bone.name] = q.copy()
                 bone.rotation_quaternion = q
                 bone.keyframe_insert(data_path="rotation_quaternion", frame=time, group=bone.name)
+        if name == "death":
+            ground_fall(arm, body_name, key_poses[-2][0], ticks)
+            dropped_bow = _drop_bow(arm, grip_bind, ticks)
+            key_poses = [(t, key_poses[0][1]) for t in range(ticks + 1)]
+            bpy.context.scene.frame_set(0)
         stash(arm, name)
         equipment[name] = key_poses
         actions.append(dict(name=name, label=label, reference=reference,
+                            **gait_properties("archer", name),
                             duration=ticks/FPS, frames=len(frame_times), frame_times=frame_times, frame_step=1/FPS,
                             section="骑姿" if name.startswith("mounted") else "受击与倒地" if name in {"hit", "death"} else "步战",
                             loop=loop, direction=7, props=["NativeBow","Quiver"]))
@@ -515,13 +730,14 @@ def bake_equipment(path, baked):
         fingers = []
         for tick, pose in keys:
             grip = max(.08, .98-(tick-12)*.14) if clip["name"] == "death" and tick>12 else .98
-            fingers.extend([(grip,), (.92 if pose.arrow else .18,)])
+            right = .67 if clip["name"] in ("mounted_idle", "mounted_walk") else .92 if pose.arrow else .18
+            fingers.extend([(grip,), (right,), (float(clip["name"].startswith("mounted")),)])
         weights = accessor(fingers, "SCALAR")
         clip["channels"].append(dict(sampler=len(clip["samplers"]), target=dict(node=ids[body_name], path="weights")))
         clip["samplers"].append(dict(input=time, output=weights, interpolation="LINEAR"))
         channels = [
             ("NativeBow", "weights", "SCALAR", [(p.draw,) for _,p in keys], "LINEAR"),
-            ("NockedArrow", "translation", "VEC3", [(STRING_X+DRAW_LENGTH*p.draw,.65,-.013) for _,p in keys], "LINEAR"),
+            ("NockedArrow", "translation", "VEC3", [(STRING_X+DRAW_LENGTH*p.draw,NOCK_Z,-STRING_Y) for _,p in keys], "LINEAR"),
             ("NockedArrow", "scale", "VEC3", [(1.,)*3 if p.arrow else (.0001,)*3 for _,p in keys], "STEP"),
         ]
         bow = doc["nodes"][ids["NativeBow"]]

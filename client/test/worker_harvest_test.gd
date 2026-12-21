@@ -53,6 +53,7 @@ func _run() -> void:
 	setup.preferences = "user://harvest-play-tests.cfg"
 	root.add_child(setup)
 	setup.lobby.select_map(2)
+	setup.lobby._select_terrain("--terrain-3d" in OS.get_cmdline_user_args())
 	setup.lobby.options.merge({"cities": 4, "ai": 0}, true)
 	ui = setup.configured_match()
 	setup.queue_free()
@@ -103,10 +104,22 @@ func _run() -> void:
 	check(worker.cargo_material == 24 and stock.count("wood") == wood and worker.labor_xp == 24, "No early or duplicate credit")
 	check(worker._model.current_action == "carry_walk" and worker._load_visual != null and worker._load_visual.visible
 			and not worker._model.props.CarryBasket.visible, "Timber bundle replaces the basket")
-	check(until(func():
-		var at := arch.entrance.world_to_model * worker.position
-		return at.x > -0.62 and at.x < -0.47 and absf(at.z) < 0.09) and stock.count("wood") == wood,
-			"Walk between the front pillars still carrying wood")
+	var access := arch.entrance
+	var direct := city.route(worker.position, worker.approach_goal)
+	check(not direct.is_empty() and worker._goal == worker.approach_goal,
+			"Timber from the side heads for the hall without a detour outside the pillars")
+	var entered := false
+	var clear := true
+	for tick in 1800:
+		var at := access.world_to_model * worker.position
+		if at.x >= -0.18 and at.x < -0.061 and absf(at.z) <= 0.077:
+			entered = true
+			break
+		var previous := worker.position
+		game.advance(game.STEP_SECONDS)
+		clear = clear and not access.blocks_segment(previous, worker.position)
+	check(entered and clear and worker.cargo_material == 24 and stock.count("wood") == wood,
+			"Enter the steps with timber, never through the arch walls")
 	for i in 450:
 		game.advance(game.STEP_SECONDS)
 		if worker.unload_time > 0:
@@ -121,7 +134,8 @@ func _run() -> void:
 			and worker.labor_xp == 24 and not worker._load_visual.visible, "Unload once without extra XP")
 	check(until(func(): return worker.cargo_material == 2), "Return for another load without a new order")
 	await gather(worker, mine)
-	check(until(func(): return stock.count("wood") == wood + 26) and worker.labor_xp == 26, "Changing materials delivers partial timber first")
+	check(worker.cargo_material == 0 and worker.delivery_target == null and stock.count("wood") == wood + 24
+			and worker.labor_xp == 26 and not worker._load_visual.visible, "Changing to mining drops partial timber without credit")
 	check(until(func(): return worker._model.current_action == "shovel_swing"), "Reach the mine")
 	check(mine.mine.platform_cells.has(city.world_to_cell(worker.position) - mine.work_area(city).position)
 			and worker.inside_mine() and mine.mine.to_local(worker.mine_position()).z < -1.0,
@@ -139,7 +153,7 @@ func _run() -> void:
 	check(until(func(): return tree.remaining == 0) and worker.cargo_material == 3, "Depleted source makes a partial load")
 	check(tree.get_node("Stump").visible and not tree.get_node("FelledTree").visible and city.is_open(city.world_to_cell(tree.position)),
 			"Only stump remains and navigation cell reopens")
-	check(until(func(): return stock.count("wood") == wood + 29) and worker.labor_xp == 52, "Last three logs deposited")
+	check(until(func(): return stock.count("wood") == wood + 27) and worker.labor_xp == 52, "Last three logs deposited")
 	game.advance(0.1)
 	check(not worker.orders.is_empty() and worker.orders[0].target != tree and worker.orders[0].option == "wood", "Find another tree")
 	worker.clear_orders()
@@ -188,6 +202,12 @@ func _click_delivery(worker: RtsUnit, depot: RtsStructure, material: String, col
 	check(empty.orders.is_empty() and not worker.orders.is_empty() and worker.orders[0].kind == RtsOrder.Kind.RETURN_MATERIAL
 			and worker.orders[0].target == depot, "Only the loaded worker returns to the clicked " + depot.kind)
 	hand.scan(screen, hand.CYCLE)
+	if depot.kind == "arch":
+		check(until(func():
+			var at := depot.entrance.world_to_model * worker.position
+			return at.x > -0.62 and at.x < -0.47 and absf(at.z) < 0.09, 5)
+				and worker.cargo_material == 3 and game.stocks[0].count(material) == before,
+				"From the front, walk between the pillars still carrying wood")
 	check(until(func(): return worker.orders.is_empty()) and game.stocks[0].count(material) == before + 3,
 			"Deposit " + material + " once")
 	hand.scan(screen, 0.0)
@@ -212,6 +232,8 @@ func _check_depots(worker: RtsUnit, arch: RtsStructure) -> void:
 	if warehouse == null:
 		return
 	await _click_delivery(worker, warehouse, "iron")
+	var front := arch.entrance.model_to_world * Vector3(-0.85, 0, 0)
+	worker.position = city.cell_center(city.nearest_open(front, front))
 	await _click_delivery(worker, arch, "wood")
 	await _click_delivery(worker, warehouse, "grain", true)
 	var b := city.world_to_cell(warehouse.position)
@@ -251,14 +273,17 @@ func _field_round_trip(worker: RtsUnit) -> void:
 	if forest == null:
 		return
 	game.command(worker, RtsOrder.new(RtsOrder.Kind.GATHER, 1, forest.position, forest, "wood"))
+	check(until(func(): return worker.cargo_material > 0), "Worker reaches the exterior forest before locking")
 	game.toggle_city_gate(0)
 	check(until(func(): return worker.intent == "等待开门") and worker.cargo_material == 24
-			and home.count("wood") == stock and not gate.is_open, "Retain timber at a closed gate")
+			and home.count("wood") == stock and gate.locked and not gate.is_open, "Retain timber at a locked gate")
 	game.toggle_city_gate(0)
+	check(not gate.locked, "Unlocking allows the loaded worker to resume the original order")
 	check(until(func(): return home.count("wood") == stock + 24) and worker.map_index == 0
 			and game.stocks[1].count("wood") == 0, "Field timber belongs to the home city")
 	check(until(func(): return worker.map_index == 1 and worker.cargo_material == 1)
 			and worker.get_parent() == field and worker.orders.front().target == forest, "Resume at exterior source")
 	var manual := game.economy.return_order(worker)
-	check(manual != null and game.command(worker, manual) and until(func(): return worker.orders.is_empty())
+	# The loaded worker now walks from the border to the gate before reaching the arch.
+	check(manual != null and game.command(worker, manual) and until(func(): return worker.orders.is_empty(), 120)
 			and worker.map_index == 0 and home.count("wood") == stock + 25, "Manual return from exterior stops after deposit")

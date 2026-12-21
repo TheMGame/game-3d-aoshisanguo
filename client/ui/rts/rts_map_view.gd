@@ -15,6 +15,9 @@ const IDLE := preload("res://ui/assets/hud/help.png")
 const ALERT := preload("res://ui/assets/hud/alert.png")
 const WOOD := preload("res://ui/assets/hud/wood.png")
 const IRON := preload("res://ui/assets/hud/iron.png")
+const FREE_GROUND := Color("#9aebaa")
+const BLOCKED_GROUND := Color("#ff7564")
+const SHORTAGE := Color("#ffce63")
 const GATHER_STAGES := [
 	preload("res://ui/assets/hud/gather_1.png"), preload("res://ui/assets/hud/gather_2.png"),
 	preload("res://ui/assets/hud/gather_3.png"), preload("res://ui/assets/hud/gather_4.png"),
@@ -33,6 +36,7 @@ var _ghost_kind := ""
 var _ghost_map := -1
 var _ghost_materials: Array[StandardMaterial3D] = []
 var _ghost_tint := Color.TRANSPARENT
+var _placement := {}
 var worker_style := false
 
 
@@ -42,6 +46,7 @@ func _process(_delta: float) -> void:
 
 
 func _hide_ghost() -> void:
+	_placement.clear()
 	if is_instance_valid(_ghost_node):
 		_ghost_node.visible = false
 
@@ -72,16 +77,9 @@ func _sync_ghost() -> void:
 		_ghost_tint = Color.TRANSPARENT
 		for mesh: MeshInstance3D in _ghost_node.find_children("*", "MeshInstance3D", true, false):
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			# Keep the authored surface texture. Only the preview owns these materials.
 			for surface in mesh.mesh.get_surface_count():
 				var original := mesh.get_active_material(surface) as BaseMaterial3D
-				var ghost := StandardMaterial3D.new()
-				if original != null:
-					ghost.albedo_texture = original.albedo_texture
-					ghost.cull_mode = original.cull_mode
-				ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				ghost.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
-				ghost.roughness = 0.9
+				var ghost := RtsStructure.preview_material(original)
 				mesh.set_surface_override_material(surface, ghost)
 				_ghost_materials.append(ghost)
 			mesh.material_override = null
@@ -92,15 +90,13 @@ func _sync_ghost() -> void:
 	# Keep the fitted mesh pivot intact and use the same snapped height as the placed site.
 	var anchor := region.cell_center(region.world_to_cell(target))
 	_ghost_node.position = Vector3(center.x, region.ground_position(anchor).y, center.y)
-	var available := match_game.site_available(preview, index, target)
-	var funded := match_game.can_pay(index, match_game.config.buildings[preview].cost)
+	# The model, ground overlay and message share one check, including moving units.
+	_placement = match_game.placement_info(preview, index, target)
 	var tint := Color(1.0, 0.97, 0.87, 0.63)
-	if not available:
-		tint = Color(1.0, 0.26, 0.23, 0.62)
-	elif not funded:
-		tint = Color(1.0, 0.70, 0.2, 0.58)
-	if match_game.config.has("skirmish") and (not available or not funded):
-		tint = Color(0.34, 0.34, 0.34, 0.92)
+	if not _placement.site_available:
+		tint = Color(1.0, 0.70, 0.63, 0.47)
+	elif not _placement.reason.is_empty():
+		tint = Color(1.0, 0.77, 0.39, 0.54)
 	if _ghost_tint != tint:
 		_ghost_tint = tint
 		for ghost in _ghost_materials:
@@ -114,6 +110,13 @@ func _draw() -> void:
 	var cam := match_game.camera()
 	var index := match_game.active_map
 	var map := match_game.maps[index]
+	var placing := not _placement.is_empty() and preview == _ghost_kind and index == _ghost_map
+	var footprint := Rect2()
+	if placing:
+		var ink := FREE_GROUND
+		if not _placement.reason.is_empty() and _placement.blocked.is_empty():
+			ink = SHORTAGE if _placement.site_available else BLOCKED_GROUND
+		footprint = _draw_areas(cam, _placement.areas, ink, 0.08, true, _placement.blocked)
 	for item in match_game.structures:
 		if item.destroyed or item.map_index != index or not item.visible:
 			continue
@@ -171,8 +174,12 @@ func _draw() -> void:
 	if is_instance_valid(source):
 		var at := cam.unproject_position(source.position)
 		_draw_brackets(Rect2(at - Vector2(20, 10), Vector2(40, 20)), Color("#efc682"))
-	if index == 1 and controller.selected_city >= 0:
-		_draw_city_selection(cam, controller.selected_city)
+	if index == RtsMatch.CityConnections.FIELD:
+		_draw_cities(cam, map)
+	if worker_style and index != RtsMatch.CityConnections.FIELD:
+		if controller.prop_id == controller.GATE_ID:
+			_draw_gate(cam, index)
+		_draw_siege(cam, index)
 	for edge: Dictionary in match_game.passages.edges[index]:
 		if worker_style:
 			continue
@@ -220,8 +227,6 @@ func _draw() -> void:
 				_draw_brackets(Rect2(at - Vector2(width * 0.5, width * 0.25), Vector2(width, width * 0.5)), Color("#3454f0"))
 			else:
 				_draw_rally_flag(cam, selected.rally)
-	if not worker_style and preview != "" and controller.play_rect().has_point(cursor):
-		_draw_placement(cam)
 	if drag_from.is_finite():
 		var marquee := Rect2(drag_from, cursor - drag_from).abs()
 		draw_rect(marquee, Color(1, 0.9, 0.7, 0.11))
@@ -231,6 +236,8 @@ func _draw() -> void:
 		var point := cam.unproject_position(clicked_world)
 		var opacity := 1.0 - age / 0.6
 		draw_arc(point, 5 + age * 20.0, 0, TAU, 24, Color(0.98, 0.81, 0.54, opacity), 2.0, true)
+	if placing and not _placement.reason.is_empty():
+		_draw_placement_warning(footprint)
 
 
 func _draw_worker(unit: RtsUnit, cam: Camera3D, head: Vector2, ratio: float) -> void:
@@ -303,17 +310,70 @@ func _draw_unit_status(unit: RtsUnit, at: Vector2) -> void:
 	draw_texture_rect(icon, Rect2(at - Vector2.ONE * 8, Vector2.ONE * 16), false)
 
 
-func _draw_city_selection(cam: Camera3D, index: int) -> void:
-	for city: Dictionary in match_game.passages.cities:
-		if city.map != index:
-			continue
-		var box := match_game.maps[1].world_city_bounds(city)
-		var screen := Rect2(cam.unproject_position(box.position), Vector2.ZERO)
-		for endpoint in 8:
-			screen = screen.expand(cam.unproject_position(box.get_endpoint(endpoint)))
-		if get_rect().intersects(screen):
-			_draw_brackets(screen, match_game.city_color(index))
+func _screen_box(cam: Camera3D, bounds: AABB, frame := Transform3D.IDENTITY) -> Rect2:
+	var box := Rect2(cam.unproject_position(frame * bounds.position), Vector2.ZERO)
+	for i in 8:
+		box = box.expand(cam.unproject_position(frame * bounds.get_endpoint(i)))
+	return box
+
+
+func _draw_gate(cam: Camera3D, index: int) -> void:
+	var gate = match_game.city_gate(index)
+	if gate == null:
 		return
+	# Project the aperture from the hinges to the grille. It stays put while the leaves swing.
+	var hinge := Vector3(gate.left_door.position.x, 0, gate.left_door.position.z)
+	var corner := Vector3(gate.right_door.position.x, gate.left_door.get_aabb().end.y, gate.portcullis.position.z)
+	var box := _screen_box(cam, AABB(hinge, corner - hinge), gate.global_transform)
+	box = box.grow(5).intersection(controller.play_rect().grow(-9))
+	if box.size.x >= 18 and box.size.y >= 18:
+		_draw_brackets(box, Color("#d8b946"))
+		if gate.side == 0 and gate.health < gate.MAX_HEALTH:
+			_bar(Vector2(box.get_center().x, box.position.y - 7), gate.health / float(gate.MAX_HEALTH),
+					minf(box.size.x * 0.7, 112), Color("#31a337"))
+	if gate.side == 0 and gate.rally.is_finite():
+		_draw_rally_flag(cam, gate.rally)
+
+
+func _draw_siege(cam: Camera3D, index: int) -> void:
+	var gate = match_game.city_gate(index)
+	if gate == null or gate.side <= 0 or not match_game.maps[index].can_see(gate.global_position):
+		return
+	var at := cam.unproject_position(gate.to_global(Vector3(-0.08, 5.3, 2.2)))
+	if not controller.play_rect().has_point(at):
+		return
+	var factor := minf(size.x / 800.0, size.y / 600.0)
+	var width := 108.0 * factor
+	var label := "城门已攻破" if gate.broken else "城门 %d/%d" % [gate.health, gate.MAX_HEALTH]
+	var start := at - Vector2(width * 0.5, 4 * factor)
+	var font := get_theme_default_font()
+	var pixels := roundi(12 * factor)
+	draw_string_outline(font, start, label, HORIZONTAL_ALIGNMENT_CENTER, width, pixels, 3, Color.BLACK)
+	draw_string(font, start, label, HORIZONTAL_ALIGNMENT_CENTER, width, pixels, Color("#ffe6ad"))
+	if not gate.broken:
+		_bar(at, gate.health / float(gate.MAX_HEALTH), width, Color("#d27761"))
+
+
+func _draw_cities(cam: Camera3D, field: Node3D) -> void:
+	var factor := minf(size.x / 800.0, size.y / 600.0)
+	var font := get_theme_default_font()
+	var pixels := roundi(13 * factor)
+	for city: Dictionary in match_game.passages.cities:
+		var marker: Node3D = field.city_markers.get(city.map)
+		if marker == null:
+			continue
+		if controller.selected_city == city.map:
+			var box := _screen_box(cam, field.world_city_bounds(city))
+			if get_rect().intersects(box):
+				_draw_brackets(box, match_game.city_color(city.map))
+		if not worker_style:
+			continue
+		var at := cam.unproject_position(marker.position + Vector3.UP * 6.8)
+		if not controller.play_rect().has_point(at) or not field.is_world_city_explored(city):
+			continue
+		var start := at - Vector2(48 * factor, 0)
+		draw_string_outline(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, 4, Color.BLACK)
+		draw_string(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, Color("#ffe6ad"))
 
 
 func _draw_brackets(rect: Rect2, color: Color) -> void:
@@ -365,24 +425,30 @@ func _draw_rally_flag(cam: Camera3D, position_3d: Vector3) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
+func _draw_placement_warning(footprint: Rect2) -> void:
+	var reason: String = _placement.reason
+	var warning := SHORTAGE if _placement.site_available else BLOCKED_GROUND
+	# Prefer a clear side of the footprint, away from the cursor and the HUD.
+	var factor := clampf(minf(size.x / 800.0, size.y / 600.0), 1.0, 2.5)
+	var font := get_theme_default_font()
+	var px := maxi(14, roundi(12 * factor))
+	var pad := Vector2(8, 4) * factor
+	var play: Rect2 = controller.play_rect().grow(-pad.x)
+	var extent := font.get_string_size(reason, HORIZONTAL_ALIGNMENT_LEFT, -1, px) + pad * 2
+	var pos := Vector2(maxf(footprint.end.x, cursor.x + 30 * factor) + pad.x, footprint.end.y - extent.y / 2)
+	if pos.x + extent.x > play.end.x:
+		pos.x = footprint.position.x - extent.x - pad.x
+	if pos.x < play.position.x:
+		pos = Vector2(footprint.get_center().x - extent.x / 2, footprint.end.y + pad.x)
+	pos = pos.clamp(play.position, play.end - extent).round()
+	draw_rect(Rect2(pos, extent), Color("#241911ed"))
+	draw_rect(Rect2(pos, extent), warning.darkened(0.2), false, 1.0)
+	draw_string(font, pos + pad + Vector2.DOWN * font.get_ascent(px), reason,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, px, warning.lightened(0.42))
 
-func _draw_placement(cam: Camera3D) -> void:
-	var target := match_game.ground_point(cursor)
-	var index := match_game.active_map
-	var available := match_game.site_available(preview, index, target)
-	var funded := match_game.can_pay(index, match_game.config.buildings[preview].cost)
-	var color := Color("#88eda9") if available else Color("#ff7967")
-	if available and not funded:
-		color = Color("#ffce63")
-	_draw_areas(cam, match_game.build_areas(preview, index, target), color, 0.22 if not available else 0.08)
-	if not available or not funded:
-		var message := "占地受阻" if not available else "资源不足"
-		var at := cursor + Vector2(17, -18)
-		draw_string_outline(get_theme_default_font(), at, message, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 5, Color("#211914"))
-		draw_string(get_theme_default_font(), at, message, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
 
-
-func _draw_areas(cam: Camera3D, areas: Array[Rect2i], ink: Color, opacity: float) -> void:
+func _draw_areas(cam: Camera3D, areas: Array[Rect2i], ink: Color, opacity: float,
+		grid := false, blocked: Dictionary = {}) -> Rect2:
 	var region := match_game.maps[match_game.active_map]
 	var marked := {}
 	for area in areas:
@@ -390,6 +456,7 @@ func _draw_areas(cam: Camera3D, areas: Array[Rect2i], ink: Color, opacity: float
 			for x in range(area.position.x, area.end.x):
 				marked[Vector2i(x, y)] = true
 	var points := {}
+	var bounds := Rect2(cursor, Vector2.ZERO)
 	var offsets := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 	var neighbors := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 	for cell: Vector2i in marked:
@@ -398,11 +465,20 @@ func _draw_areas(cam: Camera3D, areas: Array[Rect2i], ink: Color, opacity: float
 			var at := cell + offset
 			if not points.has(at):
 				points[at] = cam.unproject_position(region.ground_position(Vector3(at.x, 0, at.y)))
+				bounds = bounds.expand(points[at])
 			quad.append(points[at])
-		draw_colored_polygon(quad, Color(ink, opacity))
+		var conflict := blocked.has(cell)
+		var color := BLOCKED_GROUND if conflict else ink
+		draw_primitive(quad, PackedColorArray([Color(color, 0.38 if conflict else opacity)]), PackedVector2Array())
+		if conflict:
+			draw_line(quad[3].lerp(quad[1], 0.2), quad[1].lerp(quad[3], 0.2), color, 1.5, true)
 		for i in 4:
-			if not marked.has(cell + neighbors[i]):
-				draw_line(quad[i], quad[(i + 1) % 4], ink, 2.0, true)
+			var next: Vector2i = cell + neighbors[i]
+			if not marked.has(next) or (conflict and not blocked.has(next)):
+				draw_line(quad[i], quad[(i + 1) % 4], color, 2.0, true)
+			elif grid and i < 2 and conflict == blocked.has(next):
+				draw_line(quad[i], quad[i + 1], Color(color, 0.50 if conflict else 0.24), 1.0, true)
+	return bounds
 
 
 func _bar(at: Vector2, ratio: float, width: float, color: Color) -> void:

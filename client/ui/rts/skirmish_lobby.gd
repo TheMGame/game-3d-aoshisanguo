@@ -24,6 +24,7 @@ var highlight := ColorRect.new()
 var swatch := TextureRect.new()
 var values := {}
 var buttons := {}
+var _terrain_choices: Dictionary[int, bool] = {}
 
 
 func restore(saved: ConfigFile) -> void:
@@ -37,6 +38,12 @@ func restore(saved: ConfigFile) -> void:
 	options.color = clampi(options.color, 0, Maps.COLORS.size() - 1)
 	for key in ["difficulty", "tech", "stock", "city"]:
 		options[key] = clampi(options[key], 0, 2)
+	_terrain_choices.clear()
+	for index in missions.size():
+		if Maps.supports_terrain_3d(index):
+			var choice: Variant = saved.get_value("terrain_3d", missions[index].field, index == 0)
+			if choice is bool:
+				_terrain_choices[index] = choice
 	_clamp_counts()
 
 
@@ -44,6 +51,8 @@ func save(settings: ConfigFile) -> void:
 	settings.set_value("match", "name", player.text.strip_edges())
 	for key in options:
 		settings.set_value("match", key, options[key])
+	for index in _terrain_choices:
+		settings.set_value("terrain_3d", missions[index].field, _terrain_choices[index])
 
 
 func _ready() -> void:
@@ -58,6 +67,8 @@ func _ready() -> void:
 		var row := Art.hit(self, Rect2(34, 84 + 21 * i, 368, 21), select_map.bind(i))
 		row.name = missions[i].title
 		Art.caption(row, missions[i].title, Rect2(1, 0, 220, 21), Art.IVORY, false, 12)
+		if Maps.supports_terrain_3d(i):
+			Art.caption(row, "可选 3D", Rect2(78, 0, 68, 21), Art.GOLD, false, 12)
 		Art.caption(row, str(missions[i].cities.size()), Rect2(285, 0, 40, 21), Art.IVORY, true, 12)
 		row.mouse_entered.connect(_hover_row.bind(row, true))
 		row.mouse_exited.connect(_hover_row.bind(row, false))
@@ -75,6 +86,7 @@ func _ready() -> void:
 	player.text_changed.connect(func(_v): _validate())
 	player.text_submitted.connect(func(_v): start_requested.emit())
 	Art.place(self, player, Rect2(453, 155, 190, 23))
+	_terrain_selector()
 	face = Art.portrait(self, options.portrait, Rect2(666, 69, 90, 150))
 	Art.hit(self, Rect2(647, 63, 19, 160), cycle.bind("portrait", -1)).name = "上一位"
 	Art.hit(self, Rect2(756, 63, 19, 160), cycle.bind("portrait", 1)).name = "下一位"
@@ -100,6 +112,39 @@ func _ready() -> void:
 	Art.link(self, "返回", 702, 518, back_requested.emit)
 	status = Art.caption(self, "", Rect2(30, 539, 735, 24), Art.GOLD, false, 12)
 	refresh()
+
+
+func _terrain_selector() -> void:
+	Art.caption(self, "地形", Rect2(452, 196, 40, 24))
+	var group := ButtonGroup.new()
+	var active := _border(true)
+	active.bg_color = Color("#804314")
+	active.border_color = Art.GOLD
+	for i in 2:
+		var button := Art.hit(self, Rect2(493 + 78 * i, 196, 72, 24), _select_terrain.bind(i == 1))
+		button.text = "原版" if i == 0 else "新版 3D"
+		button.name = button.text
+		button.toggle_mode = true
+		button.button_group = group
+		button.add_theme_font_size_override("font_size", 12)
+		button.add_theme_color_override("font_color", Art.IVORY)
+		button.add_theme_color_override("font_pressed_color", Art.GOLD)
+		button.add_theme_color_override("font_hover_pressed_color", Art.GOLD)
+		button.add_theme_stylebox_override("normal", _border(false))
+		button.add_theme_stylebox_override("disabled", _border(false))
+		button.add_theme_stylebox_override("hover", _border(true))
+		button.add_theme_stylebox_override("pressed", active)
+		button.add_theme_stylebox_override("hover_pressed", active)
+		buttons["terrain_3d" if i == 1 else "classic"] = button
+
+
+func uses_terrain_3d() -> bool:
+	return Maps.supports_terrain_3d(options.map) and _terrain_choices.get(options.map, options.map == 0)
+
+
+func _select_terrain(enabled: bool) -> void:
+	if Maps.supports_terrain_3d(options.map):
+		_terrain_choices[options.map] = enabled
 
 
 func _border(hover: bool) -> StyleBoxFlat:
@@ -159,6 +204,9 @@ func _validate() -> bool:
 
 func refresh() -> void:
 	highlight.position.y = 86 + 21 * options.map
+	buttons.terrain_3d.disabled = not Maps.supports_terrain_3d(options.map)
+	buttons.terrain_3d.tooltip_text = "此地图仅支持原版地形" if buttons.terrain_3d.disabled else "使用立体地形和动态水面"
+	buttons["terrain_3d" if uses_terrain_3d() else "classic"].button_pressed = true
 	face.texture = Art.texture("face%d" % options.portrait)
 	var color := Color(Maps.COLORS[options.color])
 	var stripe := GradientTexture1D.new()

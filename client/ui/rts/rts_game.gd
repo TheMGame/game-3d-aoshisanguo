@@ -1,6 +1,7 @@
 extends Control
 
 signal work_order_accepted(screen: Vector2)
+signal attack_order_accepted(screen: Vector2)
 
 const INK := Color("#f1e5cd")
 const MUTED := Color("#b9b39f")
@@ -306,7 +307,16 @@ func _is_delivery_target(site: RtsStructure) -> bool:
 func _work_at(screen: Vector2, point: Vector3, arch: RtsStructure = null) -> Node3D:
 	var site := _structure_at(screen, point, 0)
 	if site != null:
-		if site == arch or (site.kind in ["farm", "workshop"] and site.is_complete()):
+		if not site.is_complete() and site.entrance == null:
+			if arch == null and order_mode.is_empty() and selected_units.any(
+					func(u): return u.kind == "worker" and u.map_index == site.map_index):
+				return site
+			return null
+		if site == arch or (site.is_complete() and (site.kind in ["farm", "workshop"] or site.data.has("trains"))):
+			return site
+		# A mixed selection uses the worker cursor, but its regulars can still promote.
+		if arch == null and order_mode.is_empty() and site.kind == "elite_barracks" and site.is_complete() \
+				and selected_units.any(func(u): return u.kind in RtsUnit.REGULARS and u.map_index == site.map_index):
 			return site
 		if arch == null and _is_delivery_target(site):
 			return site
@@ -324,7 +334,22 @@ func _set_rally(item: RtsStructure, point: Vector3, screen := Vector2.INF) -> vo
 		return
 	var target: Node3D
 	var message := "已设置集结点。"
-	if item.kind == "arch" and screen.is_finite():
+	if item.is_barracks():
+		var destination := region.world_to_cell(point)
+		var school := _structure_at(screen, point, 0) if item.data.has("trains") and screen.is_finite() else null
+		var exit := match_game._spawn_point(item)
+		if school != null and school.kind == "elite_barracks" and school.is_complete() and school.map_index == item.map_index:
+			if region.reachable_contact(school.occupied, exit, [], school.areas) == Vector2i(-1, -1):
+				_announce("出营后无法到达这座精锐兵营。")
+				return
+			target = school
+			message = "新兵结训后将自动前往精锐兵营。"
+		else:
+			if not region.is_open(destination) or region.route(exit, destination).is_empty():
+				_announce("请在本城选择出营后能到达的空地。")
+				return
+			point = region.cell_center(destination)
+	elif item.kind == "arch" and screen.is_finite():
 		target = _work_at(screen, point, item)
 		if target == item:
 			target = null
@@ -358,6 +383,7 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 			return
 		link = match_game.city_entry_at(index, screen, point)
 	var accepted_work := false
+	var accepted_attack := false
 	for i in selected_units.size():
 		var unit := selected_units[i]
 		var destination := index
@@ -370,6 +396,10 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 		elif enemy_structure != null and unit.kind != "worker":
 			kind = RtsOrder.Kind.CAPTURE if enemy_structure.kind == "village" else RtsOrder.Kind.ATTACK
 			target = enemy_structure
+		elif friendly != null and friendly.is_complete() and friendly.is_barracks():
+			kind = RtsOrder.Kind.TRAIN
+			target = friendly
+			option = match_game.barracks.course(friendly, unit)
 		elif friendly != null and friendly.entrance == null and unit.kind == "worker":
 			target = friendly
 			if not friendly.is_complete():
@@ -378,9 +408,6 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 				kind = RtsOrder.Kind.FARM
 			elif friendly.kind == "workshop":
 				kind = RtsOrder.Kind.WORKSHOP
-			elif friendly.data.has("trains"):
-				kind = RtsOrder.Kind.TRAIN
-				option = friendly.data.trains
 			elif friendly.kind == "camp" and unit.cargo_food > 0:
 				kind = RtsOrder.Kind.UNLOAD_FOOD
 		elif tree != null and unit.kind == "worker":
@@ -397,11 +424,23 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 		var order := RtsOrder.new(kind, destination, goal, target, option)
 		if destination != index:
 			order.gate_key = link.key
-		if match_game.command(unit, order, queued) and kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP]:
-			accepted_work = true
-	if accepted_work:
+		if not match_game.command(unit, order, queued):
+			continue
+		match kind:
+			RtsOrder.Kind.ATTACK:
+				accepted_attack = true
+			RtsOrder.Kind.CAPTURE:
+				if RtsCombat.village_requires_attack(enemy_structure):
+					accepted_attack = true
+				else:
+					accepted_work = true
+			RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.TRAIN, RtsOrder.Kind.BUILD:
+				accepted_work = true
+	if accepted_attack:
+		attack_order_accepted.emit(screen)
+	elif accepted_work:
 		work_order_accepted.emit(screen)
-	if not accepted_work or not _overlay.worker_style:
+	if accepted_attack or not accepted_work or not _overlay.worker_style:
 		_mark_order(point)
 
 
@@ -416,10 +455,14 @@ func _use_mode(screen: Vector2, queued: bool) -> void:
 	elif order_mode == "rally" and selected_building != null:
 		_set_rally(selected_building, point, screen)
 	elif order_mode == "attack_move":
+		var attacked := false
 		for i in selected_units.size():
 			var unit := selected_units[i]
 			var kind := RtsOrder.Kind.ATTACK_MOVE if unit.kind != "worker" else RtsOrder.Kind.MOVE
-			match_game.command(unit, RtsOrder.new(kind, index, point + _formation(i, selected_units.size())), queued)
+			if match_game.command(unit, RtsOrder.new(kind, index, point + _formation(i, selected_units.size())), queued):
+				attacked = attacked or kind == RtsOrder.Kind.ATTACK_MOVE
+		if attacked:
+			attack_order_accepted.emit(screen)
 	elif order_mode == "supply":
 		var item := _structure_at(screen, point, 0)
 		if item == null or not item.kind in ["warehouse", "camp"]:
@@ -465,6 +508,8 @@ func _structure_at(screen: Vector2, point: Vector3, side: int) -> RtsStructure:
 	var best := INF
 	var visual: RtsStructure
 	var footprint_target: RtsStructure
+	var work_target: RtsStructure
+	var work_distance := INF
 	for item in match_game.structures:
 		if (item.side == 0) != (side == 0) or item.map_index != index or item.destroyed or not item.visible:
 			continue
@@ -474,7 +519,15 @@ func _structure_at(screen: Vector2, point: Vector3, side: int) -> RtsStructure:
 			visual = item
 		if item.covers(Rect2i(cell, Vector2i.ONE)):
 			footprint_target = item
-	return visual if visual != null else footprint_target
+		# A neighbour's actual geometry or foundation wins over a gap in a work area.
+		if side == 0 and visual == null and footprint_target == null:
+			var distance := item.work_hit_distance(origin, direction, point)
+			if distance < work_distance:
+				work_distance = distance
+				work_target = item
+	if visual != null:
+		return visual
+	return footprint_target if footprint_target != null else work_target
 
 
 func _tree_at(screen: Vector2) -> WoodSource:
@@ -1045,7 +1098,8 @@ func _create_minimap(index: int) -> RtsMinimap:
 	minimap.move_requested.connect(func(region: int, point: Vector3, queued: bool):
 		if match_game.paused:
 			return
-		if selected_building != null and selected_building.kind == "arch" and selected_building.map_index == region:
+		if selected_building != null and selected_building.map_index == region and (
+				selected_building.kind == "arch" or selected_building.is_barracks()):
 			_set_rally(selected_building, point)
 			return
 		var link := match_game.minimap_entry_at(region, point)
@@ -1154,7 +1208,7 @@ func _refresh_text() -> void:
 	elif selected_units.size() == 1:
 		var main := selected_units[0]
 		title = main.data.label
-		icon = "portraits/" + main.kind
+		icon = ("opening/" if main.kind in RtsUnit.ELITES else "portraits/") + main.kind
 		ratio = main.health / float(main.data.hp)
 		_selection.text = "体力 %d/%d · %s" % [int(main.health), int(main.data.hp), main.intent if not main.intent.is_empty() else "待命"]
 		if main.kind == "worker":
@@ -1244,7 +1298,12 @@ func _refresh_portraits() -> void:
 	for unit in selected_units:
 		var card := _hud_button(_portrait_grid, "", unit.data.label, _choose.bind([unit] as Array[RtsUnit], false), "", Vector2(51, 51))
 		var portrait := _image(card, Vector2(42, 42))
-		portrait.texture = _asset("portraits/" + ("commander" if unit.kind == "general" else unit.kind))
+		var path := "portraits/" + ("commander" if unit.kind == "general" else unit.kind)
+		if unit.kind in RtsUnit.ELITES:
+			path = "opening/%s_card" % unit.kind
+		elif unit.kind == "ballista":
+			path = "worker/ballista"
+		portrait.texture = _asset(path)
 		portrait.position = Vector2(4, 2)
 		var meter := _meter(card)
 		meter.position = Vector2(4, 44)
@@ -1274,6 +1333,10 @@ func _assign_troops(general: RtsUnit, release: bool) -> void:
 	_announce("部曲已解除编组。" if release else "部曲已编入校尉麾下。")
 
 
+func _worker_exit_command(worker: RtsUnit) -> void:
+	_command("撤出", "hud/cancel", worker.clear_orders)
+
+
 func _farm_actions(b: RtsStructure) -> void:
 	var worker := _farm_panel.selected
 	if not is_instance_valid(worker):
@@ -1286,7 +1349,7 @@ func _farm_actions(b: RtsStructure) -> void:
 			_command("种田" if kind == "grain" else "养猪", "hud/" + kind, match_game.economy.assign_farm_job.bind(b, worker, kind), "新田或猪圈需 40 木材")
 	if not job.is_empty():
 		_command("复工" if worker.resting else "休工", "hud/hourglass", match_game.economy.toggle_rest.bind(b, worker))
-	_command("撤出", "hud/cancel", worker.clear_orders)
+	_worker_exit_command(worker)
 	if b.reserved_jobs.values().any(func(value): return value != ""):
 		_command("全部休工", "", _rest_farm.bind(b, true))
 		_command("全部复工", "", _rest_farm.bind(b, false))
@@ -1311,7 +1374,7 @@ func _arch_actions(item: RtsStructure) -> void:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 			match_game.toggle_recruit_loop(item)
 			recruit.accept_event())
-	var rally := _command("集结", "orders/muster", _set_mode.bind("rally"), "也可右键地面、树矿、农场或作坊。右键本按钮恢复默认集结点。")
+	var rally := _command("集结", "orders/muster", _set_mode.bind("rally"), "也可右键地面、树矿、农场、作坊或兵营。右键本按钮恢复默认集结点。")
 	rally.gui_input.connect(func(event: InputEvent):
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 			_set_mode("")
@@ -1342,7 +1405,7 @@ func _refresh_actions() -> void:
 					if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
 						match_game.economy.switch_job(item, worker))
 				_command("复工" if worker.resting else "休工", "", match_game.economy.toggle_rest.bind(item, worker))
-				_command("撤出", "hud/cancel", worker.clear_orders)
+				_worker_exit_command(worker)
 		if not item.queue.is_empty():
 			_command("撤销末项", "hud/cancel", match_game.cancel_job.bind(item))
 		if item.kind != "arch":
@@ -1491,7 +1554,7 @@ func _texture_panel(texture: Texture2D, region: Rect2, edge: Vector2, padding: V
 
 
 func _asset(path: String) -> Texture2D:
-	var extension := ".svg" if path.begins_with("orders/") else ".png"
+	var extension := ".svg" if path.begins_with("orders/") or path == "worker/ballista" else ".png"
 	var asset: Texture2D = load("res://ui/assets/" + path + extension)
 	return asset
 

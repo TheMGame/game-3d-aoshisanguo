@@ -5,6 +5,7 @@ temp
 *.blend1
 __pycache__/
 /.asset/
+/build/
 /sanguo-three-kingdoms-research/
 /client/data/original/
 *~RF*.TMP

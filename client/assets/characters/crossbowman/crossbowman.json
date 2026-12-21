@@ -1,5 +1,6 @@
 {
   "model": "crossbowman_rigged.glb",
+  "mount": "../warhorse/warhorse.glb",
   "actions": [
     {
       "name": "idle",
@@ -21,7 +22,6 @@
       "section": "步战",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
       ]
     },
@@ -44,7 +44,6 @@
       "section": "步战",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
       ]
     },
@@ -52,6 +51,7 @@
       "name": "walk",
       "label": "持械步行",
       "reference": "弩兵 · 第 0 组 · 302951.png",
+      "stride": 0.808,
       "duration": 0.5333333333333333,
       "frames": 8,
       "frame_times": [
@@ -70,7 +70,32 @@
       "section": "步战",
       "props": [
         "crossbow",
-        "Quiver",
+        "Bolt"
+      ]
+    },
+    {
+      "name": "run",
+      "label": "持械跑步",
+      "reference": "弩兵 · 第 0 组 · 302951.png · 跑步变体",
+      "stride": 2.16,
+      "duration": 0.5333333333333333,
+      "frames": 8,
+      "frame_times": [
+        0.0,
+        0.06666666666666667,
+        0.13333333333333333,
+        0.2,
+        0.26666666666666666,
+        0.3333333333333333,
+        0.4,
+        0.4666666666666667
+      ],
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 7,
+      "section": "步战",
+      "props": [
+        "crossbow",
         "Bolt"
       ]
     },
@@ -93,7 +118,6 @@
       "section": "步战",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
       ]
     },
@@ -118,11 +142,31 @@
       "section": "骑姿",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
+      ]
+    },
+    {
+      "name": "mounted_walk",
+      "label": "策马飞驰",
+      "reference": "弩兵 · 第 9 组 · 303109.png",
+      "duration": 0.9333333333333333,
+      "frames": 7,
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8
       ],
-      "missing_props": [
-        "坐骑"
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 7,
+      "section": "骑姿",
+      "props": [
+        "crossbow",
+        "Bolt"
       ]
     },
     {
@@ -144,11 +188,7 @@
       "section": "骑姿",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
-      ],
-      "missing_props": [
-        "坐骑"
       ]
     },
     {
@@ -166,7 +206,6 @@
       "section": "受击与倒地",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
       ]
     },
@@ -224,7 +263,6 @@
       "section": "受击与倒地",
       "props": [
         "crossbow",
-        "Quiver",
         "Bolt"
       ]
     }
@@ -233,34 +271,6 @@
     "crossbow": {
       "file": "crossbow.glb",
       "anchor": "CrossbowAnchor"
-    },
-    "Quiver": {
-      "file": "../archer/quiver.glb",
-      "bone": "Chest",
-      "rest": {
-        "basis": [
-          [
-            0.9553365111351013,
-            0.295520156621933,
-            0.0
-          ],
-          [
-            -0.295520156621933,
-            0.9553365111351013,
-            0.0
-          ],
-          [
-            0.0,
-            0.0,
-            1.0
-          ]
-        ],
-        "origin": [
-          -0.0949999988079071,
-          0.8429999947547913,
-          -0.16099999845027924
-        ]
-      }
     },
     "Bolt": {}
   },

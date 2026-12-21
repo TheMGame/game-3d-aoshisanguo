@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
 
 uniform sampler2D units_image : source_color, filter_nearest, repeat_disable;
+uniform vec4 capture_uv = vec4(1.0, 1.0, 0.0, 0.0);
 uniform sampler2D scene_image : hint_screen_texture, filter_nearest, repeat_disable;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float unit_visibility = 0.5;
@@ -22,7 +23,11 @@ void fragment() {
 	if (abs(depth - FRAGCOORD.z) > max(0.000001, 0.55 * fwidth(FRAGCOORD.z))) {
 		discard;
 	}
-	vec4 unit = texture(units_image, SCREEN_UV);
+	vec2 uv = SCREEN_UV * capture_uv.xy + capture_uv.zw;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+		discard;
+	}
+	vec4 unit = texture(units_image, uv);
 	if (unit.a < 0.01) {
 		discard;
 	}

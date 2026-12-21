@@ -228,6 +228,8 @@ func _run() -> void:
 	# The concrete delivery routine consumes an ordinary head on an empty search (gameplay.md).
 	for i in arch.queue.size():
 		game.cancel_job(arch)
+	# This housing fixture used to rely on a few explored cells under the gatehouse.
+	city.reveal(city.cell_center(Vector2i(100, 72)), 8)
 	check(site("house", Vector2i(100, 72)) != null and game.recruit(arch), "Start a final ordinary request")
 	var spawn_area := Rect2i(city.world_to_cell(arch.position) + Vector2i(-2, -1), Vector2i.ONE).grow(15)
 	city.occupy(spawn_area, 1)

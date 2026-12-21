@@ -46,10 +46,12 @@ func _run() -> void:
 	click(setup.content.get_node("Reveal"))
 	click(setup.content.get_node("返回"))
 	click(setup.menu_links[0])
-	check(setup.page == Setup.Page.SINGLE and setup.menu_links.size() == 2, "Simulated match is the only mode")
+	check(setup.page == Setup.Page.SINGLE and setup.menu_links.map(func(link): return String(link.name))
+		== ["模拟联机游戏", "载入游戏进度", "返回"], "Single-player menu includes saved games")
 	click(setup.menu_links[0])
 	var lobby := setup.lobby
 	check(lobby.visible and lobby.options == Lobby.DEFAULTS and lobby.missions.size() == 15, "Fresh lobby")
+	_check_terrain(lobby)
 	click(lobby.get_node("返回"))
 	check(setup.page == Setup.Page.SINGLE, "Back to single player")
 	click(setup.menu_links[0])
@@ -90,24 +92,85 @@ func _run() -> void:
 	var game := current_scene.get_node("Match") as Opening
 	game.set_physics_process(false)
 	check(game.maps.size() == 5 and game.config.maps[0].label == "潼关", "Home city for map 1")
+	check(game.skirmish.terrain_3d, "3D terrain choice reaches the match")
 	check(game.player_name == "ABC" and game.team_color == Color(Maps.COLORS[1]), "Identity transferred")
 	check(game.worker_count() == 5 and game.treasury == 150 and game.population_limit() == 8, "Opening resources")
 	check(game.speed == 1.5 and not game.occlusion_reveal_enabled, "Game options applied")
 	check(game.clock.profile == game.Clock.Profile.SLOW, "Clock choice applied to the match")
 	check(game.maps[0].scouting and game.passages.links.size() == 8, "Fog and gates")
 	check(current_scene.worker_hud.commander.visible and current_scene.selected_units.is_empty(), "Commander selected")
+	_check_opening_assets(game)
+	click(current_scene.worker_hud.top.get_node("stock"))
+	await process_frame
+	check(current_scene.worker_hud.opening._stock.visible, "Top bar opens the stock drawer")
+	click(current_scene.worker_hud.lord_commands.get_child(5))
+	await process_frame
+	check(not current_scene.worker_hud.opening._stock.visible, "Commander button closes the same drawer")
 	for side in range(1, 4):
 		check(game.units.filter(func(u): return u.side == side and u.kind == "worker" and not u.orders.is_empty()).size() == 5, "Active AI %d" % side)
 	click(current_scene.worker_hud.lord_commands.get_child(6))
 	check(current_scene.selected_units.size() == 5, "Commander panel selects workers")
 	var saved := ConfigFile.new()
 	check(saved.load(path) == OK and saved.get_value("match", "name") == "ABC" and saved.get_value("match", "portrait") == 2, "Remember lobby")
+	check(saved.get_value("terrain_3d", Maps.missions()[0].field, false), "Remember 3D terrain on disk")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	current_scene.queue_free()
 	await process_frame
 	_check_maps()
 	print("Skirmish setup: %d/%d checks passed" % [checks - failures, checks])
 	quit(0 if failures == 0 else 1)
+
+
+func _check_opening_assets(game: Opening) -> void:
+	var panel: Control = current_scene.worker_hud.opening
+	for key: String in game.STORES:
+		check(panel._art.get(panel.MATERIAL.get(key, key)) is Texture2D, "Stock icon ready before first draw " + key)
+	for id in ["farm", "labor", "resting", "grain", "meat"]:
+		check(panel._art.get(id) is Texture2D, "Farm card ready before first assignment " + id)
+	var wheat := preload("res://scripts/rts/buildings/wheat_rows.gd")._rows
+	check(wheat != null and wheat.has_meta(RtsStructure.Occlusion.PICK_SURFACE), "Wheat geometry and picking prepared")
+	check(preload("res://scripts/rts/buildings/pig_yard.gd")._thatch != null, "Pig shelter prepared")
+	var clips := RtsUnit.FacilityMotion._library
+	check(clips != null and clips.has_animation("feed5") and clips.has_animation("feed7")
+			and game.units[0]._tools == null, "Feeding clips prepared without equipping an idle worker")
+	check(game.first_building("farm", 0, 0) == null and game.stocks[0].count("wood") == 100,
+			"Preparing farm visuals leaves the city and wood supply unchanged")
+	for kind: String in ["barracks", "warehouse", "house", "farm"]:
+		var definition: Dictionary = game.config.buildings[kind]
+		for stage in range(-1, RtsStructure.STAGE_COUNT):
+			var path := RtsStructure.scene_path(definition, stage)
+			check(ResourceLoader.has_cached(path), "Opening model ready before first preview " + path)
+	check(not ResourceLoader.has_cached(RtsStructure.scene_path(game.config.buildings.academy)),
+			"Locked buildings still load on demand")
+
+
+func _check_terrain(lobby: Lobby) -> void:
+	var modern: Button = lobby.buttons.terrain_3d
+	var classic: Button = lobby.buttons.classic
+	check(modern.button_pressed and lobby.uses_terrain_3d(), "First map defaults to 3D")
+	click(classic)
+	check(classic.button_pressed and not lobby.uses_terrain_3d(), "Original first map still available")
+	click(lobby.get_node("争雄岁月"))
+	check(classic.button_pressed and not modern.disabled and not lobby.uses_terrain_3d(), "Langzhong offers both versions")
+	click(modern)
+	check(modern.button_pressed and lobby.uses_terrain_3d(), "Choose 3D Langzhong")
+	click(lobby.get_node("千秋一战"))
+	click(modern)
+	check(modern.disabled and classic.button_pressed and not lobby.uses_terrain_3d(), "Other maps stay classic")
+	var saved := ConfigFile.new()
+	lobby.save(saved)
+	click(lobby.get_node("谁与争锋"))
+	click(modern)
+	click(lobby.get_node("争雄岁月"))
+	click(classic)
+	lobby.restore(saved)
+	lobby.refresh()
+	check(lobby.options.map == 1 and modern.disabled and classic.button_pressed, "Restore classic-only map")
+	click(lobby.get_node("争雄岁月"))
+	check(modern.button_pressed and lobby.uses_terrain_3d(), "Restore Langzhong terrain")
+	click(lobby.get_node("谁与争锋"))
+	check(classic.button_pressed and not lobby.uses_terrain_3d(), "Terrain preference is per map")
+	click(modern)
 
 
 func _check_maps() -> void:
@@ -128,3 +191,5 @@ func _check_maps() -> void:
 			if j != 1:
 				check(region.gates.size() == 1 and region.has("arch") and region.has("office"), "City anchors")
 				check(regions[1].cities.any(func(city): return city[2] == j), "Connected field marker")
+				var naval := i == 3 or (i == 4 and j in [0, 2])
+				check(region.allows_shipyard == naval, "Field shipyard flag in mission %d city %d" % [i, j])

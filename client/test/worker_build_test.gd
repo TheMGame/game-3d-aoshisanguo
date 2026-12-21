@@ -25,6 +25,11 @@ func place(kind: String) -> RtsStructure:
 			var point := region.cell_center(Vector2i(x, y))
 			if not game.can_build(kind, 0, point):
 				continue
+			# This scenario builds all 15 plans in sequence. Keep a lane around
+			# the test sites so the first rows don't box the two workers in.
+			var runs := game.build_areas(kind, 0, point)
+			if not runs.all(func(run: Rect2i): return region.is_free(run.grow(1))):
+				continue
 			var site := game.build(kind, 0, point, workers)
 			if site != null:
 				check(site.occupied == game.build_bounds(kind, 0, point), kind + " preview")
@@ -149,7 +154,8 @@ func _run() -> void:
 	setup.preferences = "user://worker-build-test-defaults.cfg"
 	root.add_child(setup)
 	setup.lobby.options = setup.lobby.DEFAULTS.duplicate()
-	setup.lobby.select_map(2)
+	# Four Seas allows construction of all fifteen buildings, including the shipyard.
+	setup.lobby.select_map(3)
 	setup.lobby.player.text = "测试"
 	setup.lobby.cycle("color", 2)
 	setup.lobby.cycle("stock", 2)
@@ -349,10 +355,18 @@ func _run() -> void:
 		check(site.is_complete() and site._model.visible and not site._foundation.visible, "Complete " + kind)
 		check(site._model.scene_file_path.ends_with("/%s.glb" % site.data.asset), "Finished GLB " + kind)
 		check(is_equal_approx(site._model.rotation_degrees.y, float(site.data.yaw_degrees)), "Calibrated yaw " + kind)
-		var cells := 0
+		var mesh := site._vertex_bounds(site._model, site.transform)
+		var ground := Rect2(mesh.position.x, mesh.position.z, mesh.size.x, mesh.size.z)
+		var cells := {}
 		for area in site.areas:
-			cells += area.get_area()
-		check(cells == profile.geometry.marked_cells, "Mask " + kind)
+			for x in range(area.position.x, area.end.x):
+				var cell := Vector2i(x, area.position.y)
+				cells[cell] = true
+				check(ground.has_point(Vector2(cell) + Vector2.ONE * 0.5) and not game.maps[0].is_open(cell),
+						"Reserved cell inside fitted mesh %s %s" % [kind, cell])
+		check(cells.has(site.occupied.get_center()) and RtsStructure.footprint_count(site.areas) == cells.size()
+				and site.areas == game.build_areas(kind, 0, site.position), "Unique ground cells match preview " + kind)
+		check(panel.buttons[kind].tooltip_text.contains("占地 %d 格" % cells.size()), "Build menu footprint " + kind)
 		step(2)
 		print(kind, " ", site.occupied, " ", site.progress)
 		if kind in ["house", "house_alt"]:
@@ -371,8 +385,14 @@ func _run() -> void:
 			var before := stock.count(key)
 			game.command(workers[0], RtsOrder.new(job, 0, site.position, site))
 			if kind == "workshop":
+				# Wait for arrival, then check that the workshop stays idle.
+				for tick in 600:
+					if workers[0].entered_facility:
+						break
+					game.advance(0.2)
 				step(18)
-				check(workers[0].indoors and workers[0].resting and site.reserved_jobs[workers[0]] == "" and stock.count(key) == before, "Workshop awaits job selection")
+				check(workers[0].entered_facility and workers[0].indoors and workers[0].resting
+						and site.reserved_jobs[workers[0]] == "" and stock.count(key) == before, "Workshop awaits job selection")
 				game.economy.assign_job(site, workers[0], "food")
 			if kind == "farm":
 				var water := site.farm_water
@@ -442,12 +462,10 @@ func _run() -> void:
 		var tree := game.economy._nearest_source(worker, material)
 		var before := stock.count(material)
 		ui._choose([worker] as Array[RtsUnit], false)
+		var changing := worker.cargo_material > 0 and worker.material_kind != material
 		game.command(worker, RtsOrder.new(RtsOrder.Kind.GATHER, 0, tree.position, tree, material))
-		if worker.cargo_material > 0 and worker.material_kind != material:
-			for tick in 300:
-				game.advance(0.2)
-				if worker.cargo_material == 0: break
-			check(worker.cargo_material == 0 and worker.delivery_target == null, "Return prior material before changing jobs")
+		if changing:
+			check(worker.cargo_material == 0 and worker.delivery_target == null, "Drop prior material immediately when changing jobs")
 		ui._refresh_text()
 		check(hud._icons[0].texture == hud._textures["logger" if material == "wood" else "miner"], "Working portrait " + material)
 		ui.hand.target = tree
@@ -457,6 +475,12 @@ func _run() -> void:
 		ui.hand.update_hand(Vector2.ZERO, 0.0)
 		check(ui.hand.phase == 0.0, "Pointing phase")
 		step(120)
+		# A full load must already be en route. Allow for a return across
+		# town when the warehouse and the selected mine are on opposite sides.
+		for second in 60:
+			if stock.count(material) > before or worker.delivery_target == null:
+				break
+			step(1)
 		check(stock.count(material) > before, "Automatic delivery " + material)
 		worker.clear_orders()
 	print("Worker construction: %d/%d checks passed" % [checks - failures, checks])

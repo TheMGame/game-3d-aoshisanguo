@@ -5,18 +5,27 @@ const FarmWater := preload("res://scripts/rts/buildings/farm_water.gd")
 const Kiln := preload("res://scripts/rts/buildings/workshop_kiln.gd")
 const Occlusion := preload("res://scripts/rts/map/structure_occlusion.gd")
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
+const InnLanterns := preload("res://scripts/rts/buildings/inn_lanterns.gd")
+const AcademyLights := preload("res://scripts/rts/buildings/academy_lights.gd")
+const Drills := preload("res://scripts/rts/buildings/barracks_drills.gd")
+const EliteDrills := preload("res://scripts/rts/buildings/elite_drills.gd")
+const STAGE_COUNT := 3
 
 var kind: String
 var side: int
 var map_index: int
 var data: Dictionary
+# The fit box preserves asset scale and pivot. Non-rectangular foundations use areas.
 var occupied: Rect2i
+var model_bounds: AABB
 var areas: Array[Rect2i] = []
 var progress := 0.0
 var health := 1.0
 var destroyed := false
 var queue: Array[Dictionary] = []
 var repeat_recruit := false
+var inn_guests: Array[int] = []
+var inn_hired := false
 var rally := Vector3.INF
 var default_rally := Vector3.INF
 var rally_target: Node3D
@@ -25,19 +34,74 @@ var reserved_jobs: Dictionary = {}
 var facility_started := false
 var capture := 0.0
 var villagers := 500
+var village_hits := 0
 var tax_rate := 30
 var plots: Array[Dictionary] = []
 var entrance: RtsBuildingAccess
 var preview_access_bounds := Rect2i()
 var _attack_edges: Array[Rect2] = []
-var _village_flag: MeshInstance3D
+var _village_aims: Dictionary[Vector2i, Vector3] = {}
+var _inn_lights: Node3D
+var _academy_lights: Node3D
 var farm_water: FarmWater
 var chimney: Kiln
+var drills: Drills
+var elite_drills: EliteDrills
 var _model: Node3D
 var _foundation: Node3D
 var _frame: Node3D
+var _model_size := Vector3.ZERO
+var _frame_size := Vector3.ZERO
 var _shown_stage := -1
 static var _fitted_bounds := {}
+
+
+static func scene_path(definition: Dictionary, stage := -1) -> String:
+	var asset: String = definition.asset
+	if stage < 0:
+		return definition.get("scene", "res://assets/buildings/%s/%s.glb" % [asset, asset])
+	return "res://assets/buildings/%s/%s_stage_%d.glb" % [asset, asset, stage]
+
+
+static func preview_material(original: BaseMaterial3D) -> StandardMaterial3D:
+	# Keep the authored surface texture. Only the preview owns this tint.
+	var ghost := StandardMaterial3D.new()
+	if original != null:
+		ghost.albedo_texture = original.albedo_texture
+		ghost.cull_mode = original.cull_mode
+	ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+	ghost.roughness = 0.9
+	return ghost
+
+
+static func prepare_construction(building_kind: String, definition: Dictionary) -> Array[Material]:
+	# Run the same fit and picking steps as a placed site, off the scene tree.
+	# Bounds are cached by path and the shared meshes own their picking indices.
+	var site := RtsStructure.new()
+	site.configure(building_kind, 0, 0, definition, false)
+	# Keep the stencil and translucent shader variants alive after freeing the site.
+	var materials: Array[Material] = []
+	if DisplayServer.get_name() != "headless":
+		for mesh: MeshInstance3D in site.find_children("*", "MeshInstance3D", true, false):
+			if mesh.mesh == null:
+				continue
+			for surface in mesh.mesh.get_surface_count():
+				var material := mesh.get_active_material(surface)
+				materials.append(material)
+				var ghost := preview_material(material as BaseMaterial3D)
+				# The renderer otherwise creates this variant on the first mesh override.
+				ghost.get_rid()
+				materials.append(ghost)
+	for stage in range(1, STAGE_COUNT):
+		site._show_stage(stage)
+	if building_kind == "farm":
+		# Build the shared wheat mesh and the picking indices for both plots.
+		# This detached site never reserves land or charges the player's stock.
+		site.add_plot("grain", Rect2i(Vector2i.ZERO, RtsRegion.FIELD_SIZE), Vector3.ZERO)
+		site.add_plot("meat", Rect2i(0, 0, 7, 7), Vector3.ZERO)
+	site.queue_free()
+	return materials
 
 
 func configure(building_kind: String, team: int, region: int, definition: Dictionary, complete: bool, preview := false) -> void:
@@ -48,7 +112,7 @@ func configure(building_kind: String, team: int, region: int, definition: Dictio
 	health = float(data.hp)
 	progress = 1.0 if complete else 0.0
 	var asset: String = data.asset
-	var path: String = definition.get("scene", "res://assets/buildings/%s/%s.glb" % [asset, asset])
+	var path := scene_path(definition)
 	if definition.has("model_id") and (asset.is_empty() or not ResourceLoader.exists(path)):
 		_model = preload("res://scripts/rts/map/source_placeholder.gd").make(data.label)
 	elif asset.is_empty():
@@ -56,20 +120,21 @@ func configure(building_kind: String, team: int, region: int, definition: Dictio
 	else:
 		_model = (load(path) as PackedScene).instantiate() as Node3D
 		var yaw := float(data.get("yaw_degrees", 45.0 if asset == "farm" else -45.0))
-		_fit_visual(_model, yaw, asset == "farm")
+		_model_size = _fit_visual(_model, yaw, asset == "farm")
 		if asset == "farm" and not preview:
 			farm_water = FarmWater.new(_model)
 		if asset == "workshop_yard" and not preview:
 			_chimney_smoke()
-		if kind == "village":
-			var pennant := preload("res://scripts/rts/map/skirmish_props.gd").make(252)
-			# The mission and skirmish maps fit the same village to different footprints.
-			pennant.position = _model.transform * Vector3(-3.5, 0, 3.5)
-			pennant.scale = _model.scale
-			_village_flag = pennant.get_node("Cloth")
-			_village_flag.material_override = _material(Color.WHITE)
-			pennant.hide()
-			add_child(pennant)
+		if asset == "inn" and not preview:
+			_inn_lights = InnLanterns.attach(_model)
+		if asset == "academy" and not preview:
+			_academy_lights = AcademyLights.attach(_model)
+		if asset in Drills.TROOPS and not preview:
+			drills = Drills.new(asset)
+			_model.add_child(drills)
+		if asset == "elite_barracks" and not preview:
+			elite_drills = EliteDrills.new()
+			_model.add_child(elite_drills)
 	add_child(_model)
 	if asset == "barracks" and kind in ["spear_barracks", "bow_barracks"]:
 		var rack := Node3D.new()
@@ -88,17 +153,30 @@ func configure(building_kind: String, team: int, region: int, definition: Dictio
 	if not complete:
 		_make_construction()
 	if not preview:
+		Occlusion.prepare_picking(_model)
 		Occlusion.mark_structure(self)
 	_update_visuals()
 
 
 func apply_faction(color: Color) -> void:
 	if kind == "village":
-		if _village_flag != null:
-			if _village_flag.material_override == null:
-				_village_flag.material_override = _material(color)
-			else:
-				_village_flag.material_override.albedo_color = color
+		for mesh: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+			var cloth := mesh.get_active_material(0) as BaseMaterial3D
+			if cloth == null or cloth.albedo_texture == null:
+				continue
+			# The unit reveal pass borrows material_overlay while troops are
+			# under the arch. Keep the trim on this village's surface instead.
+			if mesh.get_surface_override_material(0) == null:
+				cloth = cloth.duplicate() as BaseMaterial3D
+				mesh.set_surface_override_material(0, cloth)
+			if side < 0:
+				cloth.next_pass = null
+				continue
+			var border := ShaderMaterial.new()
+			border.shader = preload("res://scripts/rts/buildings/village_trim.gdshader")
+			border.set_shader_parameter("fabric", cloth.albedo_texture)
+			border.set_shader_parameter("faction", color)
+			cloth.next_pass = border
 		return
 	# Normalized eave heights are specific to these GLBs. Do not recolor the
 	# entire texture atlas or mutate a shared surface used by another city.
@@ -150,7 +228,17 @@ func advance_kiln(delta: float, running: bool) -> void:
 		chimney.advance(delta, running)
 
 
-func _fit_visual(model: Node3D, yaw: float, submerged_wheel := false, width_limit := INF) -> void:
+func set_inn_lit(lit: bool) -> void:
+	if _inn_lights != null:
+		_inn_lights.visible = lit and is_complete()
+
+
+func set_academy_working(working: bool) -> void:
+	if _academy_lights != null:
+		_academy_lights.visible = working and is_complete()
+
+
+func _fit_visual(model: Node3D, yaw: float, submerged_wheel := false, width_limit := INF) -> Vector3:
 	var angle := deg_to_rad(yaw)
 	var rotation_transform := Transform3D(Basis(Vector3.UP, angle), Vector3.ZERO)
 	var bounds: AABB
@@ -165,11 +253,21 @@ func _fit_visual(model: Node3D, yaw: float, submerged_wheel := false, width_limi
 	else:
 		bounds = _mesh_bounds(model, rotation_transform)
 	var factor := margin * minf(float(data.footprint[0]) / bounds.size.x, float(data.footprint[1]) / bounds.size.z)
+	# The farm and workshop include a deep yard. Fitting the entire model
+	# inside the short side of the grid box made the workers tower over it.
+	# Use the frontal silhouette at the city camera's 30 degree pitch.
+	if model == _model and data.has("city_height"):
+		var key := "%s/%s/city" % [model.scene_file_path, yaw]
+		if not _fitted_bounds.has(key):
+			var tilt := Transform3D(Basis(Vector3.RIGHT, PI / 6.0), Vector3.ZERO)
+			_fitted_bounds[key] = _vertex_bounds(model, tilt * rotation_transform)
+		factor = float(data.city_height) / _fitted_bounds[key].size.y
 	factor = minf(factor, width_limit / bounds.size.x)
 	var bottom := 0.0 if submerged_wheel else bounds.position.y
 	model.rotation.y = angle
 	model.scale = Vector3.ONE * factor
 	model.position = -Vector3(bounds.get_center().x, bottom, bounds.get_center().z) * factor
+	return bounds.size * factor
 
 
 func _vertex_bounds(node: Node3D, parent_transform: Transform3D) -> AABB:
@@ -230,10 +328,11 @@ func _add_entry_paving() -> void:
 	surface.set_material(stone)
 	var pattern := RandomNumberGenerator.new()
 	pattern.seed = 1025
+	var paving_origin := RtsBuildingAccess.ARCH_PAVING.position
 	for row in 15:
-		var x := -0.638 + row * 0.033
+		var x := paving_origin.x + row * 0.033
 		for column in 6:
-			var z := -0.12 + column * 0.041 + (0.010 if row % 2 == 0 else 0.0)
+			var z := paving_origin.y + column * 0.041 + (0.010 if row % 2 == 0 else 0.0)
 			var tone := pattern.randf_range(0.84, 1.09)
 			var corners: Array[Vector2] = [
 				Vector2(x, z), Vector2(x + 0.030, z), Vector2(x + 0.030, z + 0.038), Vector2(x, z + 0.038)
@@ -253,6 +352,22 @@ func _add_entry_paving() -> void:
 	add_child(paving)
 
 
+static func footprint_count(runs: Array[Rect2i]) -> int:
+	var count := 0
+	for run in runs:
+		count += run.get_area()
+	return count
+
+
+func foundation_bounds() -> Rect2i:
+	if areas.is_empty():
+		return occupied
+	var bounds := areas[0]
+	for run in areas:
+		bounds = bounds.merge(run)
+	return bounds
+
+
 func covers(area: Rect2i) -> bool:
 	if areas.is_empty():
 		return occupied.intersects(area)
@@ -266,7 +381,20 @@ func is_complete() -> bool:
 	return progress >= 1.0 and not destroyed
 
 
+func is_barracks() -> bool:
+	return kind == "elite_barracks" or data.has("trains")
+
+
 func attack_point(origin: Vector3) -> Vector3:
+	if kind == "village" and not areas.is_empty():
+		# MODEL-145's 14 x 10 box includes roads and several rows of empty
+		# ground. Even the solid movement mask extends past the stalls.
+		var cell := Vector2i(floori(origin.x), floori(origin.z))
+		if origin.x == cell.x + 0.5 and origin.z == cell.y + 0.5 and occupied.grow(1).has_point(cell):
+			if not _village_aims.has(cell):
+				_village_aims[cell] = _village_surface(origin)
+			return _village_aims[cell]
+		return _village_surface(origin)
 	var flat := Vector2(origin.x, origin.z)
 	var edge := Rect2(occupied).grow(-0.06)
 	var closest := flat.clamp(edge.position, edge.end)
@@ -281,17 +409,44 @@ func attack_point(origin: Vector3) -> Vector3:
 	return Vector3(closest.x, position.y + 0.95, closest.y)
 
 
-func ray_hit_distance(origin: Vector3, direction: Vector3) -> float:
+func _village_surface(origin: Vector3) -> Vector3:
+	# Trace at weapon height towards the houses, including from the open
+	# street. Use the mesh index even when the player is on a different map.
+	var start := Vector3(origin.x, position.y + 0.8, origin.z)
+	var inward := (position + model_bounds.get_center() - start).slide(Vector3.UP).normalized()
+	if inward.is_zero_approx():
+		inward = Vector3.FORWARD
+	var point := Vector3.INF
 	var best := INF
-	for child in find_children("*", "MeshInstance3D", true, false):
-		var mesh := child as MeshInstance3D
-		if not mesh.is_visible_in_tree():
-			continue
-		var inverse := mesh.global_transform.affine_inverse()
-		var hit: Variant = mesh.get_aabb().intersects_ray(inverse * origin, inverse.basis * direction)
-		if hit is Vector3:
-			best = minf(best, origin.distance_to(mesh.to_global(hit)))
-	return best
+	for angle in [0.0, PI / 6, -PI / 6, PI / 3, -PI / 3]:
+		var ray := inward.rotated(Vector3.UP, angle)
+		var distance := Occlusion.surface_distance(_model, start, ray, false)
+		if distance > 0.15 and distance < best:
+			best = distance
+			point = start + ray * distance
+	return point
+
+
+func ray_hit_distance(origin: Vector3, direction: Vector3) -> float:
+	return Occlusion.surface_distance(self, origin, direction)
+
+
+## Fill gaps between the current stage's scaffolds or the workshop's buildings.
+## This is a mouse target only. The irregular path and placement mask stays intact.
+func work_hit_distance(origin: Vector3, direction: Vector3, ground: Vector3) -> float:
+	if is_complete() and kind != "workshop":
+		return INF
+	# The model sits at the centre of the fit box, offset from the order anchor.
+	var center := Rect2(occupied).get_center()
+	var extent := _model_size if is_complete() else _frame_size
+	var low := Vector3(center.x - extent.x * 0.5, global_position.y, center.y - extent.z * 0.5)
+	var hit: Variant = AABB(low, extent).grow(0.02).intersects_ray(origin, direction)
+	if hit is Vector3:
+		return origin.distance_to(hit)
+	# Include the entire ground plot, even when only a few posts are visible.
+	if Rect2(occupied).has_point(Vector2(ground.x, ground.z)):
+		return origin.distance_to(ground)
+	return INF
 
 
 func advance_work(seconds: float) -> bool:
@@ -305,7 +460,7 @@ func advance_work(seconds: float) -> bool:
 func construction_stage() -> int:
 	var max_hp := maxi(1, int(data.get("hp", 100)))
 	var cur_hp := int(round(progress * float(max_hp)))
-	return SimRules.building_construction_stage(not is_complete(), cur_hp, max_hp, 2)
+	return SimRules.building_construction_stage(not is_complete(), cur_hp, max_hp, STAGE_COUNT - 1)
 
 
 func _update_visuals() -> void:
@@ -352,18 +507,20 @@ func _show_stage(stage: int) -> void:
 		_frame = null
 	if stage < 0:
 		return
-	var path := "res://assets/buildings/%s/%s_stage_%d.glb" % [data.asset, data.asset, stage]
+	var path := scene_path(data, stage)
 	if ResourceLoader.exists(path, "PackedScene"):
 		_frame = (load(path) as PackedScene).instantiate() as Node3D
 		# Independently authored stages have different depths. Keep their projected
 		# widths consistent without stretching the mesh or moving the site center.
 		var width := float(data.stage_widths[stage]) if data.has("stage_widths") else INF
-		_fit_visual(_frame, 45.0, false, width)
+		_frame_size = _fit_visual(_frame, 45.0, false, width)
 	else:
 		_frame = Node3D.new()
 		_frame.name = "ConstructionCube"
 		var edge := minf(data.footprint[0], data.footprint[1]) * (0.23 + stage * 0.09)
-		_box(_frame, Vector3.UP * edge * 0.5, Vector3.ONE * edge, Color("#ae8052"))
+		_frame_size = Vector3.ONE * edge
+		_box(_frame, Vector3.UP * edge * 0.5, _frame_size, Color("#ae8052"))
+	Occlusion.prepare_picking(_frame)
 	Occlusion.mark_structure(_frame)
 	_foundation.add_child(_frame)
 
@@ -377,14 +534,6 @@ func _placeholder_model() -> Node3D:
 			for y: float in [0.7, 2.6]:
 				_box(root, Vector3(0.44, y, 0), Vector3(0.19, 0.27, 4.55), Color("#3d322a"))
 		"village":
-			_box(root, Vector3(-2.2, 1.55, 1.4), Vector3(0.13, 3.1, 0.13), Color("#614c32"))
-			_village_flag = MeshInstance3D.new()
-			var flag_mesh := BoxMesh.new()
-			flag_mesh.size = Vector3(0.95, 0.55, 0.08)
-			_village_flag.mesh = flag_mesh
-			_village_flag.position = Vector3(-1.72, 2.74, 1.4)
-			root.add_child(_village_flag)
-			_village_flag.hide()
 			for at: Vector3 in [Vector3(-1.25, 0, 0), Vector3(1.3, 0, -1), Vector3(0.9, 0, 1.5)]:
 				_box(root, at + Vector3.UP * 0.65, Vector3(2.0, 1.3, 1.6), Color("#b29866"))
 				var roof := MeshInstance3D.new()
@@ -417,14 +566,6 @@ func _placeholder_model() -> Node3D:
 	return root
 
 
-func occupy_village(team: int) -> void:
-	side = team
-	if _village_flag != null:
-		_village_flag.get_parent().show()
-		apply_faction(Color("#4b9fbc") if team == 0 else Color("#ab5744"))
-		_village_flag.show()
-
-
 func add_plot(job: String, cells: Rect2i, center: Vector3) -> void:
 	var plot := preload("res://assets/buildings/farm/plots/field_bare.glb").instantiate() as Node3D if job == "grain" else Node3D.new()
 	add_child(plot)
@@ -447,11 +588,13 @@ func add_plot(job: String, cells: Rect2i, center: Vector3) -> void:
 		growth.set_shader_parameter("straw", straw.albedo_texture)
 		tops.material_override = growth
 		tops.add_child(preload("res://scripts/rts/buildings/wheat_rows.gd").make(growth))
+		Occlusion.prepare_picking(grown)
 		grown.hide()
 		record.grown = grown
 		record.growth = growth
 	else:
 		record.yard = preload("res://scripts/rts/buildings/pig_yard.gd").new(plot)
+	Occlusion.prepare_picking(plot)
 	plots.append(record)
 
 

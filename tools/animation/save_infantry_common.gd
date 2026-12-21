@@ -50,7 +50,6 @@ func _retarget(source: AnimationLibrary, from: Skeleton3D, model: Node, meta: Di
 	var dst_hips := rig.get_bone_global_rest(rig.find_bone("Hips")).origin
 	var result := AnimationLibrary.new()
 	var catalog := []
-	var idle := player.get_animation(&"idle")
 	for item: Dictionary in source.get_meta("actions"):
 		if common_only and item.group != "公共":
 			continue
@@ -72,17 +71,23 @@ func _retarget(source: AnimationLibrary, from: Skeleton3D, model: Node, meta: Di
 						clip.track_set_key_value(track, key, dst_hips + (p - src_hips) * (dst_hips.y / src_hips.y))
 					_:
 						return null
-		# Restore the held mount and finger curl even when entering directly from a dropped pose.
-		for t in (idle.get_track_count() if common_only else 0):
-			var native_path := idle.track_get_path(t)
-			if idle.track_get_type(t) != Animation.TYPE_BLEND_SHAPE and not str(native_path).ends_with("Anchor"):
-				continue
-			var track := clip.add_track(idle.track_get_type(t))
-			clip.track_set_path(track, native_path)
-			clip.track_insert_key(track, 0.0, idle.track_get_key_value(t, 0))
-		var info := item.duplicate(true)
+		# Restore the mounts and the matching finger curl after a dropped pose.
 		var equipped: Array = meta.props.keys()
 		equipped.erase("Bolt")
+		var pose := player.get_animation(&"idle")
+		if meta.props.has("sheathed_sword"):
+			var drawn := String(item.name).begins_with("dg-attack-") or String(item.name).contains("tense")
+			equipped.erase("sheathed_sword" if drawn else "sword")
+			if drawn:
+				pose = player.get_animation(&"attack")
+		for t in (pose.get_track_count() if common_only else 0):
+			var native_path := pose.track_get_path(t)
+			if pose.track_get_type(t) != Animation.TYPE_BLEND_SHAPE and not str(native_path).ends_with("Anchor"):
+				continue
+			var track := clip.add_track(pose.track_get_type(t))
+			clip.track_set_path(track, native_path)
+			clip.track_insert_key(track, 0.0, pose.track_get_key_value(t, 0))
+		var info := item.duplicate(true)
 		if item.has("missing_props"):
 			if "近战武器" in item.missing_props and not meta.props.has("crossbow"):
 				info.erase("missing_props")

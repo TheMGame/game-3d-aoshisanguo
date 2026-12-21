@@ -14,15 +14,19 @@ const FEED_TIME := 76 * STEP
 static var _library: AnimationLibrary
 
 
-static func prepare(model: CharacterModel) -> void:
-	if model.anim.has_animation_library("craft"):
-		return
+static func prepare_library(model: CharacterModel) -> void:
 	if _library == null:
 		_library = AnimationLibrary.new()
 		_library.add_animation("pound", _work_clip(model, true))
 		_library.add_animation("stir", _work_clip(model, false))
 		for side in [5, 7]:
 			_library.add_animation("feed%d" % side, _feed_clip(model, side))
+
+
+static func prepare(model: CharacterModel) -> void:
+	if model.anim.has_animation_library("craft"):
+		return
+	prepare_library(model)
 	model.anim.add_animation_library("craft", _library)
 	for side in [5, 7]:
 		model.meta.actions.append({"name": "craft/feed%d" % side, "props": ["HatBack", "SeedBasket", "Seeds"]})

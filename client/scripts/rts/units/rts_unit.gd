@@ -6,10 +6,21 @@ const SimRules := preload("res://scripts/sim/sim_rules.gd")
 const WorkerLoad := preload("res://scripts/rts/units/worker_load.gd")
 const WorkshopTools := preload("res://scripts/rts/units/workshop_tools.gd")
 const FacilityMotion := preload("res://scripts/rts/units/facility_motion.gd")
+const Ballista := preload("res://scripts/rts/units/ballista_model.gd")
+const Fallen := preload("res://scripts/rts/units/fallen_soldier.gd")
 # Normalized contact frames of the tools in farmer_work_rig.
 const Motion := preload("res://scripts/rts/units/worker_motion.gd")
 const TOOL_IMPACT := {"chop_tree_2": Motion.CONTACT / float(Motion.AXE), "kneel_hammer": 15.0 / 27.0, "shovel_swing": 0.675}
-const MILITARY := ["swordsman", "spearman", "archer", "general", "commander"]
+const REGULARS := ["swordsman", "spearman", "archer"]
+const ELITES := ["axeman", "gold_spearman", "crossbowman"]
+const RANGED := ["archer", "crossbowman", "ballista"]
+const SOLDIERS := REGULARS + ELITES
+const MILITARY := SOLDIERS + ["general", "commander", "ballista"]
+# The last visual layer is drawn once as a translucent group on the ramp.
+const RAMP_LAYER := 1 << 19
+# Contact poses in the 30 fps melee clips. The axe's second swing ends the attack.
+const CONTACT_FRAME := {"swordsman": 17, "spearman": 25, "axeman": 13, "gold_spearman": 12,
+		"warrior": 8, "mystic": 8, "defender": 15, "strategist": 17}
 
 enum Walk { BLOCKED, MOVING, ARRIVED }
 
@@ -24,13 +35,21 @@ var research: RefCounted:
 		research = value
 		refresh_research()
 var alive := true
+var remains: Fallen
 var in_training := false
+var training := 100.0
+var stamina := 100.0
 var orders: Array[RtsOrder] = []
 var labor_level := 1
 var labor_xp := 0
 var cargo_material := 0
 var material_kind := "wood"
 var indoors := false
+var garrison_gate: Node3D
+# The same physical position survives Stop and replacement orders. Negative
+# offsets measure the remaining distance up the ramp to the wall walk.
+var wall_lane := -1
+var wall_offset := 0.0
 var interior: RtsStructure
 var plot_index := -1
 var plot_retry := 0.0
@@ -60,7 +79,6 @@ var field_action := ""
 var collecting_plot := false
 var waiting_material := false
 var delivery_target: RtsStructure
-var delivery_gate := Vector2i(-1, -1)
 var unload_time := 0.0
 var _lowering := -1.0
 var _load_visual: WorkerLoad
@@ -74,6 +92,7 @@ var cooldown := 0.0
 var bow_target: Node3D
 var _draw_time := 0.0
 var _release_time := 0.0
+var _shot_clip := "shoot"
 var _nocked_arrow: Node3D
 var hungry := false
 var home_city := 0
@@ -83,6 +102,20 @@ var transient_target: Node3D
 var intent := ""
 var approach_area := Rect2i()
 var approach_goal := Vector2i(-1, -1)
+var work_retry_at := 0.0
+var contact_target: RtsUnit
+# Transient steering state. Only the accepted route and position belong in saves.
+var move_slot := Vector2i(-1, -1)
+var crowd_radius := 0.0
+var crowd_comfort := 0.0
+var crowd_motion := Vector2.ZERO
+var crowd_side := 0.0
+var crowd_turn := 0.0
+var crowd_ticks := 0
+var crowd_phase := -1
+var crowd_stuck := 0
+var crowd_last := Vector2.INF
+var crowd_clock := -1
 var _model: CharacterModel
 var _capture_meshes: Array[Node] = []
 var _capture_layers := 0
@@ -90,10 +123,37 @@ var display_scale := 1.0
 var _ring: MeshInstance3D
 var _route: Array[Vector2i] = []
 var _goal := Vector2i(-1, -1)
+var clearing_site: RtsStructure
 var _index := 0
 var _retry := 0.0
 var _subpixel := 0
 var _previous_pace := 0
+
+
+func collision_radius() -> float:
+	if kind == "ballista":
+		return 0.70
+	if _model != null and _model.horse != null and _model.horse.visible:
+		return 0.48
+	if kind == "worker":
+		return 0.30
+	if kind == "general" or kind == "commander":
+		return 0.40
+	return 0.38 if kind in ELITES else 0.35
+
+
+func comfort_radius() -> float:
+	match collision_radius():
+		0.30: return 0.42
+		0.35: return 0.46
+		0.38: return 0.50
+		0.40: return 0.55
+		0.48: return 0.65
+		_: return 0.90
+
+
+func on_ground() -> bool:
+	return alive and not in_training and not indoors and garrison_gate == null and wall_lane < 0 and _shaft == null
 
 
 func configure(unit_kind: String, team: int, region: int, stats: Dictionary) -> void:
@@ -103,10 +163,23 @@ func configure(unit_kind: String, team: int, region: int, stats: Dictionary) -> 
 	change_role(unit_kind, stats)
 
 
+func add_general_nameplate() -> void:
+	if kind != "general" or _model.skeleton == null:
+		return
+	var nameplate := Label3D.new()
+	nameplate.text = data.label
+	nameplate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	nameplate.font_size = 32
+	nameplate.pixel_size = 0.019
+	nameplate.position.y = 2.4 * display_scale
+	add_child(nameplate)
+
+
 func change_role(unit_kind: String, stats: Dictionary) -> void:
 	_tools = null
 	_load_visual = null
 	kind = unit_kind
+	training = 0.0 if kind == "worker" else 100.0
 	data = stats
 	_base_stats = stats
 	health = float(stats.hp)
@@ -114,24 +187,34 @@ func change_role(unit_kind: String, stats: Dictionary) -> void:
 	if _model != null:
 		remove_child(_model)
 		_model.queue_free()
-	_model = CharacterModel.new()
+	_model = Ballista.new() if kind == "ballista" else CharacterModel.new()
 	add_child(_model)
 	display_scale = float(stats.get("display_scale", 1.0))
 	_model.scale = Vector3.ONE * (1.30 if kind == "commander" else 1.16) * display_scale
 	var asset := String(stats.model)
 	var directory := "res://assets/characters/" + asset
-	if asset.is_empty() or not FileAccess.file_exists(directory.path_join(asset + ".json")) or not _model.setup(directory):
+	if _model is Ballista:
+		_model.scale = Vector3.ONE * display_scale
+		_model.setup(directory)
+	elif asset.is_empty() or not FileAccess.file_exists(directory.path_join(asset + ".json")) or not _model.setup(directory):
 		_model.add_child(preload("res://scripts/rts/map/source_placeholder.gd").make(stats.label))
 	if kind == "worker" and stats.get("worker_hud", false) and _model.anim != null:
 		Motion.install(_model)
+		# Bake once with the opening rig. Install tracks only when the tool nodes exist.
+		if _model.props.has("SeedBasket"):
+			FacilityMotion.prepare_library(_model)
 		_model.anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		_model.anim.advance(0.0)
-	_nocked_arrow = _model.find_child("NockedArrow", true, false) as Node3D if kind == "archer" else null
+	_shot_clip = "attack" if kind == "crossbowman" else "shoot"
+	_nocked_arrow = null
+	if kind in RANGED:
+		_nocked_arrow = _model.find_child("Bolt" if kind == "crossbowman" else "NockedArrow", true, false) as Node3D
 	_release_time = 0.0
 	if _nocked_arrow != null:
-		var samples: Array = _model.action_info("shoot").get("frame_times", [])
+		var samples: Array = _model.action_info(_shot_clip).get("frame_times", [])
 		if not samples.is_empty():
-			_release_time = float(samples.back())
+			# The crossbow hides its bolt at pose 3 (frame 15), before the recovery pose.
+			_release_time = float(samples[3] if kind == "crossbowman" else samples.back())
 	bow_target = null
 	if stats.has("team_color"):
 		_dress_team(stats.team_color)
@@ -140,11 +223,13 @@ func change_role(unit_kind: String, stats: Dictionary) -> void:
 		_capture_meshes = _model.find_children("*", "MeshInstance3D", true, false)
 		for mesh: MeshInstance3D in _capture_meshes:
 			mesh.layers |= _capture_layers
+			if _capture_layers == RAMP_LAYER:
+				mesh.set_layer_mask_value(1, false)
 	else:
 		Occlusion.reveal_character(_model)
 	if _ring == null:
 		_ring = _make_ring()
-	_ring.scale = Vector3.ONE * display_scale
+	_ring.scale = Vector3.ONE * display_scale * (1.65 if kind == "ballista" else 1.0)
 	if stats.has("team_color"):
 		_ring.material_override.albedo_color = stats.team_color
 
@@ -156,6 +241,9 @@ static var _rest_maps := {}
 # Vertex-indexed rest positions follow the original skin and blend shapes.
 # Only override the material on this instance. Equipment and the imported mesh stay intact.
 func _dress_team(color: Color) -> void:
+	if _model is Ballista:
+		_model.set_livery(color)
+		return
 	for node: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 		if node.mesh == null or node.mesh.get_surface_count() != 1 or node.skin == null:
 			continue
@@ -163,7 +251,7 @@ func _dress_team(color: Color) -> void:
 		if original == null or original.albedo_texture == null:
 			continue
 		var fabric := original.resource_name
-		if fabric not in ["farmer", "strategist", "spearman", "archer", "swordsman"]:
+		if fabric not in ["farmer", "strategist"] and fabric not in SOLDIERS:
 			continue
 		var key := node.mesh.resource_path
 		if key.is_empty():
@@ -185,6 +273,9 @@ func _dress_team(color: Color) -> void:
 
 func set_team_color(color: Color) -> void:
 	_ring.material_override.albedo_color = color
+	if _model is Ballista:
+		_model.set_livery(color)
+		return
 	for node: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 		if node.mesh == null or node.mesh.get_surface_count() == 0:
 			continue
@@ -199,18 +290,24 @@ func worker_modifier(family: int) -> int:
 	return research.modifier(family)
 
 
+func on_wall() -> bool:
+	return wall_lane >= 0 and wall_offset >= 0.0
+
+
 func sight_radius() -> int:
 	# 443b80 / 5e8490. Workers also benefit from the archery sight bonus.
 	var base := 10 if kind == "worker" else 12
 	if research != null and (kind == "worker" or kind in MILITARY):
-		base += research.modifier(15)
+		base += research.modifier(20 if kind == "ballista" else 15)
 	return base
 
 
 func research_defense(ranged: bool) -> int:
-	# 5e8e40 uses shield for ranged attacks and armour for melee.
+	# 5E8E40 / 4F0AC0 use shield for ranged attacks and armour for melee.
 	if research == null or kind not in MILITARY:
 		return 0
+	if kind == "ballista":
+		return research.modifier(18 if ranged else 19)
 	return research.modifier(13 if ranged else 14)
 
 
@@ -218,19 +315,23 @@ func refresh_research() -> void:
 	if not alive or _base_stats.is_empty():
 		return
 	if kind in MILITARY:
-		# 5e9350 / 5e90d0. Always start from the shared, unmodified
-		# definition. Only bow attacks gain range with sight research.
+		# 5E9350 / 5E90D0 for troops, 4FD220 / 4F0A60 / 4FD260 for ballistas.
+		# Both start from the shared, unmodified definition on each refresh.
 		data = _base_stats
 		if research != null:
 			data = _base_stats.duplicate()
-			var attack: int = research.modifier(12)
+			var vehicle := kind == "ballista"
+			var attack: int = research.modifier(17 if vehicle else 12)
 			for key in ["damage", "min_damage", "max_damage"]:
 				if data.has(key):
 					data[key] += attack
 			if data.has("speed"):
-				data.speed += research.modifier(11)
-			if kind == "archer" and data.has("range"):
-				data.range += research.modifier(15)
+				data.speed += research.modifier(16 if vehicle else 11)
+			if kind in RANGED and data.has("range"):
+				data.range += research.modifier(20 if vehicle else 15)
+			if vehicle and data.has("period"):
+				# 4F1B7B decrements the delay loaded from 4FD282 on each shot.
+				data.period += research.modifier(21) * Motion.STEP
 		return
 	# 480820/444c30 refresh existing workers proportionally. The shared
 	# role definition must keep the base HP for other factions and recruits.
@@ -254,6 +355,8 @@ func set_occlusion_capture_layers(bits: int) -> void:
 		return
 	for mesh: MeshInstance3D in _capture_meshes:
 		mesh.layers = (mesh.layers & ~_capture_layers) | bits
+		if bits == RAMP_LAYER or _capture_layers == RAMP_LAYER:
+			mesh.set_layer_mask_value(1, bits != RAMP_LAYER)
 	_capture_layers = bits
 
 
@@ -284,6 +387,17 @@ func gain_labor(amount: int) -> void:
 func clear_orders() -> void:
 	orders.clear()
 	reset_task()
+
+
+func discard_load() -> void:
+	cargo_material = 0
+	cargo_food = 0
+	material_kind = ""
+	return_delay = 0.0
+	collecting_plot = false
+	reset_path()
+	# Refresh the back socket even if the next command won't run until next tick.
+	play("idle")
 
 
 func enter_facility(building: RtsStructure, slot: int, delta: float, seen: bool) -> bool:
@@ -344,17 +458,17 @@ func travel_speed(diagonal := false) -> float:
 	return float(pace()) * stride / (8192.0 * Motion.STEP)
 
 
-func walk_pixels(diagonal: bool) -> int:
-	# 612aa0 retains the low byte between ticks. 6131d0 clears it on
-	# a change of speed, for instance when the worker shoulders a load.
+func walk_pixels(diagonal: bool, remaining: float) -> float:
+	# Keep the fractional part in the 3D position during a stride. Rounding
+	# every update to sprite pixels stalled a loaded diagonal on 30% of ticks.
 	var current := pace()
 	if current != _previous_pace:
 		_previous_pace = current
 		_subpixel = 0
-	_subpixel += current * (90 if diagonal else 128)
-	var pixels := _subpixel >> 8
-	_subpixel &= 255
-	return pixels
+	var budget := current * (90 if diagonal else 128) + _subpixel
+	# At the next cell centre discard only whole excess pixels, as in 612aa0.
+	_subpixel = maxi(0, budget - roundi(remaining * 256.0)) & 255
+	return minf(remaining, budget / 256.0)
 
 
 func _walk_inside(goal: Vector3, delta: float) -> bool:
@@ -422,7 +536,7 @@ func reset_task() -> void:
 	processing_goods = false
 	resting = false
 	farm_working = false
-	if indoors:
+	if indoors and garrison_gate == null:
 		clear_interior_visual()
 		indoors = false
 		visible = alive and not in_training
@@ -433,7 +547,7 @@ func reset_task() -> void:
 	transient_target = null
 	reset_path()
 	intent = ""
-	# Idle city units are skipped by the simulation after the last order.
+	# Return to idle immediately when the last order ends.
 	if orders.is_empty() and alive and not in_training:
 		play("idle")
 
@@ -457,15 +571,24 @@ func finish_order() -> void:
 
 
 func reset_path() -> void:
+	work_retry_at = 0.0
+	contact_target = null
+	move_slot = Vector2i(-1, -1)
+	crowd_stuck = 0
+	crowd_side = 0.0
+	crowd_turn = 0.0
+	crowd_ticks = 0
 	if is_instance_valid(cutting_tree):
 		cutting_tree.show_cutter(self, false)
 		cutting_tree = null
 	unload_time = 0.0
 	_lowering = -1.0
-	delivery_gate = Vector2i(-1, -1)
 	delivery_target = null
 	approach_area = Rect2i()
 	approach_goal = Vector2i(-1, -1)
+	# A new order may replace the job, but must not strand us inside a foundation.
+	if clearing_site != null:
+		return
 	_goal = Vector2i(-1, -1)
 	_route.clear()
 	_index = 0
@@ -491,6 +614,20 @@ func play(action: String, period := 0.0, offset := 0.0) -> void:
 		return
 	if not _model.anim.has_animation(name_to_play):
 		name_to_play = "idle"
+	if name_to_play == "idle" and _model.current_action == "attack" and kind not in RANGED \
+			and _model.anim.is_playing() and cooldown > 0.0 \
+			and _model.anim.current_animation_position >= CONTACT_FRAME.get(data.model, 0) / 30.0:
+		# A defeated target leaves no next order. Let the weapon finish its follow-through.
+		return
+	if name_to_play == "walk" and period <= 0.0 and _model.anim.has_animation("run"):
+		var velocity := travel_speed() / _model.scale.z
+		var gait := "run" if velocity >= 2.1 else "walk"
+		var stride := float(_model.action_info(gait).get("stride", 0.0))
+		if stride > 0.0:
+			var rate := velocity * _model.anim.get_animation(gait).length / stride
+			if _model.anim.current_animation != gait or not is_equal_approx(_model.anim.get_playing_speed(), rate):
+				_model.play("walk", rate, offset, gait)
+			return
 	if _model.current_action != name_to_play:
 		_before_impact = false
 		if name_to_play == "chop_tree_2":
@@ -671,19 +808,71 @@ func gather_impact(wood: bool) -> void:
 	_chips.restart()
 
 
-func strike() -> void:
-	if _model.anim != null and _model.anim.has_animation("attack"):
-		_model.anim.stop()
+func fall(region: RtsRegion, now: float, damage: float) -> void:
+	var mounted := _model.horse != null and _model.horse.visible
+	alive = false
+	health = 0.0
+	clear_orders()
+	commander = null
+	clearing_site = null
+	select(false)
+	set_occlusion_capture_layers(0)
+	for node in get_children():
+		if node is Label3D:
+			node.hide()
+	if _load_visual != null:
+		_load_visual.hide()
+	if _model.anim == null or (not _model.anim.has_animation("death") and not _model.anim.has_animation("fall_back_a")):
+		hide()
+		return
+	# Align the fallen pose to the terrain. Keep the absolute elevation
+	# of the wall walk, bridges and other raised surfaces.
+	if wall_lane < 0 and absf(region.ground_position(position).y - position.y) < 0.08:
+		var right := region.ground_position(position + basis.x * 0.55) - region.ground_position(position - basis.x * 0.55)
+		var back := region.ground_position(position + basis.z * 0.55) - region.ground_position(position - basis.z * 0.55)
+		var normal := back.cross(right).normalized()
+		if normal.y > 0.86:
+			basis = Basis(right.normalized(), normal, right.normalized().cross(normal))
+	var style := Fallen.choose(damage, mounted) if kind in SOLDIERS else Fallen.NORMAL
+	show_remains(now, style, now)
+
+
+func show_remains(started: float, style: int, now: float) -> void:
+	remains = Fallen.new()
+	add_child(remains)
+	remains.setup(_model, started, style)
+	advance_remains(now)
+
+
+func advance_remains(now: float) -> void:
+	if remains != null and not remains.advance(now):
+		hide()
+		remains.queue_free()
+		remains = null
+
+
+func strike(lead := 0.0) -> void:
+	var player := _model.anim
+	if player == null or not player.has_animation("attack"):
+		return
+	var contact := float(CONTACT_FRAME.get(data.model, 0)) / 30.0
+	if lead > contact:
+		return
+	# Wind up during the cooldown. A first strike after closing distance can
+	# already be due. Damage, weapon contact and audio share that same step.
+	if _model.current_action != "attack" or not player.is_playing() or player.current_animation_position > contact + 0.08:
+		player.stop()
 		_model.play("attack")
+	player.seek(contact - lead, true)
 
 
 func ready_bow(target: Node3D, aim: Vector3) -> bool:
-	if _release_time <= 0.0 or _model.anim == null or not _model.anim.has_animation("shoot"):
+	if _release_time <= 0.0 or _model.anim == null or not _model.anim.has_animation(_shot_clip):
 		return false
 	bow_target = target
 	_draw_time = 0.0
 	_model.anim.stop()
-	_model.play("shoot")
+	_model.play(_shot_clip)
 	_model.anim.advance(0.0)
 	_model.anim.pause()
 	_pose_bow(aim, 0.0)
@@ -697,6 +886,8 @@ func draw_bow(aim: Vector3, delta: float) -> Vector3:
 		return Vector3.INF
 	var launch := _nocked_arrow.global_position
 	_model.anim.seek(_release_time, true)
+	if kind in ["crossbowman", "ballista"]:
+		_model.anim.play()
 	bow_target = null
 	return launch
 
@@ -704,10 +895,20 @@ func draw_bow(aim: Vector3, delta: float) -> Vector3:
 func cancel_bow() -> void:
 	bow_target = null
 	_model.rotation.y = 0.0
+	if _model is Ballista:
+		_model.level()
 
 
 func _pose_bow(aim: Vector3, at: float) -> void:
 	_model.anim.seek(at, true)
+	if _model is Ballista:
+		_model.aim_at(aim)
+		return
+	# In manual playback the left-hand attachment normally updates at the
+	# end of the frame. Aim and launch need the pose we just sampled.
+	var mount := _nocked_arrow.get_parent().get_parent() as BoneAttachment3D
+	if mount != null:
+		mount.on_skeleton_update()
 	var shaft := -_nocked_arrow.global_basis.x
 	var forward := Vector2(shaft.x, shaft.z).normalized()
 	var nock := _nocked_arrow.global_position - global_position
@@ -734,6 +935,35 @@ func face(point: Vector3) -> void:
 		rotation.y = atan2(horizontal.x, horizontal.y)
 
 
+func clearance_cell(region: RtsRegion) -> Vector2i:
+	return _goal if clearing_site != null else region.world_to_cell(position)
+
+
+func clear_site(region: RtsRegion, site: RtsStructure, path: Array[Vector2i]) -> void:
+	if clearing_site == null:
+		reset_path()
+		_route = path
+		_index = region.first_waypoint(position, path)
+	else:
+		# Another foundation was placed on the exit before we got there.
+		_route.append_array(path.slice(1))
+	_goal = _route.back()
+	clearing_site = site
+	intent = "让出工地"
+
+
+func advance_clearance(region: RtsRegion, delta: float) -> void:
+	# Only the prevalidated way out may cross the newly occupied cells.
+	var cancelled := clearing_site.destroyed and region.is_open(region.world_to_cell(position))
+	if cancelled or _follow_route(region, delta) == Walk.ARRIVED:
+		clearing_site = null
+		reset_path()
+		intent = ""
+		play("idle")
+	if kind == "worker":
+		advance_worker_motion(delta)
+
+
 func walk(region: RtsRegion, goal: Vector2i, delta: float, preview_speed := -1.0) -> Walk:
 	_retry -= delta
 	if _goal != goal or (_index < _route.size() and not region.is_open(_route[_index])):
@@ -747,31 +977,57 @@ func walk(region: RtsRegion, goal: Vector2i, delta: float, preview_speed := -1.0
 	if _route.is_empty():
 		play("idle")
 		return Walk.MOVING
+	return _follow_route(region, delta, preview_speed)
+
+
+func _follow_route(region: RtsRegion, delta: float, preview_speed := -1.0) -> Walk:
 	var time_left := delta
 	while _index < _route.size():
+		if clearing_site == null and crowd_stuck >= region.crowd.RETRY_TICKS:
+			if region.crowd.at_formation(self, region):
+				return Walk.ARRIVED
+			region.crowd.detour(self, region)
+		if clearing_site == null and crowd_side != 0.0 and _index + 1 < _route.size():
+			region.crowd.pass_waypoint(self, region)
 		var point := region.cell_center(_route[_index])
 		var distance := Vector2(point.x - position.x, point.z - position.z).length()
 		var discrete := bool(data.get("worker_hud", false))
 		var speed := preview_speed if preview_speed >= 0.0 else travel_speed()
 		var left := time_left * speed
 		if discrete:
-			var diagonal := absf(point.x - position.x) > 0.001 and absf(point.z - position.z) > 0.001
-			var pixels := walk_pixels(diagonal)
+			# A diagonal can have only 4/8192 of a tile left on its last tick.
+			var diagonal := not is_zero_approx(point.x - position.x) and not is_zero_approx(point.z - position.z)
+			var pixels_per_unit := 32.0 / sqrt(2.0) if diagonal else 32.0
 			speed = travel_speed(diagonal)
-			left = pixels * (sqrt(2.0) if diagonal else 1.0) / 32.0
-			if pixels == 0:
+			left = walk_pixels(diagonal, distance * pixels_per_unit) / pixels_per_unit
+		if clearing_site == null and distance > 0.0001:
+			var at := Vector2(position.x, position.z)
+			var requested := (Vector2(point.x, point.z) - at).limit_length(left)
+			var step := region.crowd.motion(self, region, at, requested)
+			if step != requested:
+				if step.is_zero_approx():
+					play("idle")
+				else:
+					var next := position + Vector3(step.x, 0, step.y)
+					face(next)
+					position = region.surface_position(next)
+					play("carry_walk" if cargo_material > 0 or cargo_food > 0 else "walk")
 				return Walk.MOVING
 		face(point)
 		if distance > left + 0.0001:
 			position = region.surface_position(position.lerp(point, left / distance))
-			var remaining := position.distance_to(region.cell_center(goal))
-			if delivery_target != null and goal == approach_goal and cargo_material > 0 \
+			var remaining := position.distance_to(region.cell_center(_goal))
+			if delivery_target != null and _goal == approach_goal and cargo_material > 0 \
 					and _index >= _route.size() - 2 and remaining <= 0.58 * speed:
 				_lower_load(remaining)
 			else:
 				play("carry_walk" if cargo_material > 0 or cargo_food > 0 else "walk")
 			return Walk.MOVING
 		position = point
+		crowd_side = 0.0
+		crowd_turn = 0.0
+		crowd_ticks = 0
+		crowd_stuck = 0
 		time_left -= distance / maxf(0.001, speed)
 		_index += 1
 		if discrete and _index < _route.size():

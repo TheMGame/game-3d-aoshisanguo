@@ -114,6 +114,62 @@ tools/character/rig_import.sh <角色名>   # 读 configs/<角色名>/rig.json�
 
 动作写在 `charpipe/anims_humanoid.py`，用「相对双臂下垂站姿的旋转角度」描述，和具体角色无关，所有人形角色共用。写一个返回关键帧的函数，登记到 `ACTIONS`，再加到角色 config 的 `animations` 里。坐标轴和正负号约定见 `charpipe/anim_lib.py` 开头。
 
+### 兵种、武将和坐骑
+
+在 Godot 的 `res://scenes/farmer_showcase/farmer_showcase.tscn` 中选角色，切到「骑姿」分组可查看骑马待机、行进和攻击。武将还有各自的马上招式。角色的 `mount` 字段指向共用的 `warhorse.glb`。首次播放骑姿时才会加载坐骑，普通步兵无需额外的马匹骨架。网页预览也使用同一套资源。
+
+`build_warhorse.py` 以现有的商马裸模为基础单独生成战马，保留商队模型和行李。战马沿用 `march` 动作名，按原版第 0–7 组的七幅图飞驰。每轮 28 个时间点，四蹄错时着地，在第 17–21 个时间点同时腾空。骑手的 `mounted_walk` 对应原版人物第 9–16 组。马背和骑手共用 `riding.py` 的起伏和俯仰曲线，骑手上身随落地动作缓冲。其余骑姿配合 `stand`。手动拖动时间轴时由骑手的播放时间更新马匹。长袍和甲裙使用 `Riding` 形态键，双手持械时缰绳搭在鞍前。
+
+防御武将步战的金色刀光由 `blade_arc.py` 沿长刀刀尖的真实轨迹生成，随形态键一同导出。更改长刀模型或劈砍时机时，需核对刀尖坐标及刀光起止时间。
+
+六种新增调整分别由 `guard_motion.py`（双斧、金枪盾）、`crossbow_motion.py`（弩兵）和 `commander_motion.py`（防御、异人、攻击武将）解算。弩兵使用模型自带的白羽箭筒。步射和骑射分别在第 15、27 个时间点放箭。原版各方向中姿势相同而停顿略有不同的画面共用一条三维动作，具体参考组见每条动作的 `reference`。
+
+在仓库根目录用 Blender 5.2 和 Godot 4.7 重建全部十种角色及战马。修改共用骑姿或马背起伏时，骑手和马都需要重新导出。刀兵和金枪兵的盾牌分别带独立的握柄场景。
+
+```bash
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_warhorse.py
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_infantry_motion.py
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_archer_motion.py
+godot --headless --path client --import
+godot --headless --path client --script ../tools/animation/save_infantry_common.gd
+godot --headless --path client --fixed-fps 30 --script res://test/mounted_motion_test.gd
+godot --headless --path client --fixed-fps 30 --script res://test/infantry_motion_test.gd
+godot --headless --path client --fixed-fps 30 --script res://test/strategist_motion_test.gd
+node website/build.mjs
+```
+
+### 刀兵、枪兵和弓兵
+
+`tools/animation/troop_steps.py` 负责脚跟着地、蹬地、腾空及骨盆高度。`swordsman_motion.py` 和 `spearman_motion.py` 分别解算刀盾和长戟的握点，`archer_native.py` 同步弓身、弦、箭和双手。步射在第 14 个时间点离弦，骑射在第 28 个时间点离弦，以每秒 30 次、从 0 起算。弓兵的第 17 组待机提弓两次，18–24 组只提一次。
+
+原版第 0–7 组提供步行动作的节奏。快速行军另用带腾空阶段的 `run` 变体。角色配置里的 `stride` 表示模型原始尺寸下完整一轮左右脚走过的米数。实战按移速和模型缩放换算播放速度，命令与战斗逻辑仍按 `walk` 处理。倒地动画从受击接到对应的地面尸体姿态，中间的松手、武器落地与反弹由脚本补出。
+
+在仓库根目录使用 Blender 5.2 和 Godot 4.7 重建。弓兵需要本地原版帧组和地面尸体索引。刀兵和枪兵可在 `--` 后加 `--native-timing` 使用保存的帧延时。保留三个模型导入设置中关闭动画优化的选项，避免简化掉落脚和握持关键帧。
+
+```bash
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_infantry_motion.py -- swordsman spearman
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_archer_motion.py
+godot --headless --path client --import
+godot --headless --path client --script ../tools/animation/save_infantry_common.gd -- swordsman spearman
+godot --headless --path client --fixed-fps 30 --script res://test/infantry_motion_test.gd
+```
+
+### 智力武将
+
+`tools/animation/strategist_motion.py` 定义手腕、剑势、步态和衣袍权重。原版帧组 17–24 对应八个待机方向，22–24 组在停顿后连续收袖两次。行步与待机共用左腰的剑鞘，战斗时改用右手挂点。两处都用同一把 `sword.glb`。切换动作时只显示一把剑。
+
+在仓库根目录用 Blender 5.2 和 Godot 4.7 重建与验收。默认读取本地智力武将和地面尸体帧组索引。没有原版参考目录时，可在 Blender 命令的 `--` 后加 `--native-timing`，使用脚本内保存的时长。
+
+```bash
+godot --headless --path client --script ../tools/animation/build_strategist_scabbard.gd
+blender -b --factory-startup --python-exit-code 1 --python tools/animation/build_infantry_motion.py -- strategist
+godot --headless --path client --import
+godot --headless --path client --script ../tools/animation/save_infantry_common.gd -- strategist
+godot --headless --path client --script res://test/strategist_motion_test.gd
+```
+
+保留 `strategist_rigged.glb.import` 中关闭动画优化的设置。默认优化会删除步行第 4、8、12 个时间点的骨盆关键帧，导致支撑脚上下浮动。改动挂点后要同步重建公共动作库，否则从倒地切换到公共动作时，剑柄可能偏离掌心。
+
 ### 商人和挑夫
 
 把 `商人.glb` 和 `商人的挑夫.glb` 分别存为 `.asset/source/characters/merchant/` 下的 `merchant.glb` 和 `porter.glb`。商马、斗笠、手杖、布包和货担使用项目中已从 `城墙和商人道具.glb` 拆出的模型。构建时会在内存里减面、重烘贴图，保留已有道具文件。

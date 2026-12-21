@@ -12,11 +12,13 @@ const BuildingPreviewGrid := preload("res://scripts/rts/map/building_preview_gri
 @onready var placements: Node3D = $Placements
 
 var path_grid := AStarGrid2D.new()
+var crowd := preload("res://scripts/rts/units/ground_crowd.gd").new()
 var _blocked: Dictionary[Vector2i, int] = {}
 var _preview_walls: Dictionary[Vector2i, int] = {}
 var _preview_profiles: Dictionary[RtsBuildingAccess, Rect2i] = {}
 var _building_reservations: Dictionary[Vector2i, int] = {}
 var _mine_contacts: Dictionary[Rect2i, Array] = {}
+var _resource_cells: Dictionary[Vector2i, String] = {}
 var building_entrances: Array[RtsBuildingAccess] = []
 
 
@@ -42,14 +44,17 @@ func _ready() -> void:
 		source.position = surface_position(source.position)
 		var cells := source.work_area(self)
 		occupy(cells, 1)
+		_resource_cells[cells.position] = source.resource_kind
 		if source.mine != null:
 			# The gallery stays in the mountain after the seam is exhausted.
 			for offset in source.mine.rock_cells:
 				occupy(Rect2i(cells.position + offset, Vector2i.ONE), 1)
+				_resource_cells[cells.position + offset] = source.resource_kind
 			var contacts: Array[Vector2i] = []
 			for offset in source.mine.platform_cells:
 				var cell := cells.position + offset
 				contacts.append(cell)
+				_resource_cells[cell] = source.resource_kind
 				_building_reservations[cell] = _building_reservations.get(cell, 0) + 1
 			_mine_contacts[cells] = contacts
 		else:
@@ -131,10 +136,29 @@ func is_free(cells: Rect2i) -> bool:
 		return false
 	for z in range(cells.position.y, cells.end.y):
 		for x in range(cells.position.x, cells.end.x):
-			var cell := Vector2i(x, z)
-			if not is_open(cell) or _building_reservations.has(cell):
+			if not is_free_cell(Vector2i(x, z)):
 				return false
 	return true
+
+
+func is_free_cell(cell: Vector2i) -> bool:
+	return is_open(cell) and not _building_reservations.has(cell)
+
+
+func site_obstacle(blocked: Dictionary) -> String:
+	# Prefer a named obstruction, even if an earlier cell hits the hillside behind it.
+	var reason := "此处地形无法建造"
+	for cell: Vector2i in blocked:
+		if not playable_cells.has_point(cell):
+			return "超出地图边界"
+		match _resource_cells.get(cell, ""):
+			"wood": return "地基上有树木"
+			"iron": return "与铁矿重叠"
+		if _building_reservations.has(cell):
+			return "与农田或猪圈重叠"
+		if _blocked.has(cell):
+			reason = "地基上有障碍物"
+	return reason
 
 
 const FIELD_SIZE := Vector2i(6, 3)
@@ -206,6 +230,35 @@ func nearest_open(point: Vector3, origin: Vector3) -> Vector2i:
 		if best_distance < INF:
 			return best
 	return start
+
+
+# Search before the building closes the grid. Occupied cells may be crossed
+# on the way out, but every unit needs its own open stopping point.
+func clearance_path(start: Vector2i, taken: Dictionary[Vector2i, bool]) -> Array[Vector2i]:
+	const STEPS := [Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP]
+	var frontier: Array[Vector2i] = [start]
+	var parent: Dictionary[Vector2i, Vector2i] = {start: start}
+	var preview := path_grid as BuildingPreviewGrid
+	var i := 0
+	while i < frontier.size():
+		var cell := frontier[i]
+		i += 1
+		for step: Vector2i in STEPS:
+			var next := cell + step
+			if parent.has(next) or not is_open(next):
+				continue
+			if preview != null and preview.closed_edges.has(Vector4i(cell.x, cell.y, next.x, next.y)):
+				continue
+			parent[next] = cell
+			if not taken.has(next):
+				var path: Array[Vector2i] = [next]
+				while next != start:
+					next = parent[next]
+					path.append(next)
+				path.reverse()
+				return path
+			frontier.append(next)
+	return []
 
 
 func interaction_cell(cells: Rect2i, origin: Vector3, reserved: Array[Vector2i] = []) -> Vector2i:
@@ -283,12 +336,16 @@ func first_waypoint(origin: Vector3, path: Array[Vector2i]) -> int:
 	return 1
 
 
-func clear_shot(origin: Vector3, destination: Vector3, target: Rect2i) -> bool:
+func clear_shot(origin: Vector3, destination: Vector3, target: Rect2i, areas: Array[Rect2i] = []) -> bool:
 	var steps := ceili(origin.distance_to(destination) * 2.0)
 	for i in range(1, steps):
 		var cell := world_to_cell(origin.lerp(destination, float(i) / steps))
 		if target.has_point(cell):
-			return true
+			if areas.is_empty():
+				return true
+			for area in areas:
+				if area.has_point(cell):
+					return true
 		if cell != world_to_cell(origin) and not is_open(cell):
 			return false
 	return true
@@ -307,4 +364,5 @@ func _ground_is_walkable(cell: Vector2i) -> bool:
 
 
 func _on_wood_depleted(_source: WoodSource, cells: Rect2i) -> void:
+	_resource_cells.erase(cells.position)
 	occupy(cells, -1)

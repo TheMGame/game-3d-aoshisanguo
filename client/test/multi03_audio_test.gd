@@ -33,6 +33,45 @@ func impact(audio: Effects, unit: RtsUnit, event: int) -> void:
 	check(not player.playing, "One impact per swing %d" % event)
 
 
+func inn_audio(game: Match, audio: Effects) -> void:
+	check(Bank.INN_RESPONSES.size() == 6, "All inn responses imported")
+	for response: AudioStreamMP3 in Bank.INN_RESPONSES:
+		check(response.get_length() > 0.0 and not response.loop, "Spoken line %s" % response.resource_path)
+	game.inns.visitors_arrived.emit(0)
+	check(not audio._last.has(23), "No notification for an empty inn")
+	game.inns.visitors_arrived.emit(3)
+	check(audio._report.stream in Bank.EVENTS[23], "Visitors trigger the inn chime")
+	var general := game.units[5]
+	var greetings: Array[AudioStreamMP3] = []
+	audio.general_greeting.connect(func(unit: RtsUnit, index: int, duration: float):
+		var line: AudioStreamMP3 = Bank.INN_RESPONSES[index]
+		check(unit == general and is_equal_approx(duration, line.get_length()), "Dialogue matches recruit and duration")
+		greetings.append(line))
+	var simulation_state := game.random_state
+	game.unit_ready.emit(general)
+	check(audio._last.has(88) and audio._report.stream in Bank.EVENTS[88], "General ready cue")
+	check(audio._join_voice.playing and greetings.size() == 1 and audio._join_voice.stream == greetings[0],
+			"Recruitment plays the displayed response")
+	check(game.random_state == simulation_state, "Dialogue leaves the match random stream alone")
+	var speech := audio._join_voice.stream
+	audio.select_unit(general, true)
+	check(audio._join_voice.stream == speech and audio._join_voice.playing, "Orders do not cut off the response")
+	game.paused = true
+	audio._process(0.0)
+	check(audio._join_voice.stream_paused and audio._report.stream_paused, "Pause holds the two recruitment sounds")
+	var gain := audio._join_voice.volume_db
+	audio.set_level(0.4)
+	check(is_equal_approx(audio._join_voice.volume_db, gain + linear_to_db(0.5)), "Volume changes during dialogue")
+	game.paused = false
+	audio._process(0.0)
+	check(not audio._join_voice.stream_paused, "Resume continues the response")
+	audio.set_level(0.0)
+	game.unit_ready.emit(general)
+	check(not audio._join_voice.playing and not audio._report.playing, "Muted recruitment stays silent")
+	check(greetings.size() == 2, "Muted recruitment still displays dialogue")
+	audio.set_level(0.8)
+
+
 func _run() -> void:
 	root.size = Vector2i(1280, 960)
 	var ui := Scene.instantiate()
@@ -117,6 +156,7 @@ func _run() -> void:
 			"Pause silences world and exposes volume control")
 	ui._toggle_pause()
 	await process_frame
+	inn_audio(game, audio)
 	audio.set_level(0.0)
 	audio.select_unit(game.units[5])
 	audio.click()

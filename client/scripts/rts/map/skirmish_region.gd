@@ -9,6 +9,9 @@ const FOREST_VARIANTS := [187, 188, 189, 190, 192, 207, 212, 223, 224, 225, 227,
 const Settlement := preload("res://scripts/rts/map/city_opening_placement.gd")
 const Landscape := preload("res://scripts/rts/map/skirmish_landscape.gd")
 const Langzhong := preload("res://scripts/rts/map/langzhong_landscape.gd")
+const Relief := preload("res://scripts/rts/map/relief_landscape.gd")
+const ReliefWater := preload("res://scripts/rts/map/relief_water.gd")
+const ReliefProps := preload("res://scripts/rts/map/relief_props.gd")
 const SourceMapArt := preload("res://scripts/rts/map/source_map_art.gd")
 const SourcePlaceholder := preload("res://scripts/rts/map/source_placeholder.gd")
 const COVER := preload("res://scenes/maps/exploration_cover.gdshader")
@@ -19,6 +22,7 @@ const MineReserves := preload("res://scripts/rts/map/mine_reserves.gd")
 static var grass_meshes: Array[Mesh]
 static var rock_meshes: Array[Mesh]
 var landscape: Landscape
+var _details: ReliefProps
 var gates: Array[Vector3] = []
 var opening_sites: Array[Dictionary] = []
 var building_types: Dictionary
@@ -27,6 +31,7 @@ var randomized_opening := false
 var clearings: Array[Vector3] = []
 var map_edges: Array = []
 var world_cities: Array[Dictionary] = []
+var city_markers: Dictionary[int, Node3D] = {}
 var fog_mask := Image.create_empty(Landscape.SIZE, Landscape.SIZE, false, Image.FORMAT_RG8)
 var fog_texture: ImageTexture
 @export_file("*.json") var preview_layout_file := ""
@@ -37,9 +42,10 @@ var overview: ImageTexture
 var surveyed := Image.create_empty(Landscape.SIZE, Landscape.SIZE, false, Image.FORMAT_RGB8)
 var _sight: Dictionary[Vector2i, int] = {}
 var _next_sight: Dictionary[Vector2i, int] = {}
-var _visible_cells: Array[Vector2i] = []
+var _sight_counts := PackedInt32Array()
 var hidden_props: Dictionary[Vector2i, Array] = {}
 var overview_changed := false
+var minimap_revision := 0
 var source_map := false
 var scouting := false
 
@@ -66,7 +72,11 @@ func _ready() -> void:
 		grass_meshes = _model_meshes(GRASS_MODEL)
 		rock_meshes = _model_meshes(ROCK_MODEL)
 	terrain.set_camera($CameraRig/Camera3D)
-	landscape = Langzhong.new(layout) if layout.has("ground") else Landscape.new(layout)
+	if layout.get("terrain_3d", false):
+		landscape = Relief.new(layout)
+		$CameraRig.follow_terrain = false
+	else:
+		landscape = Langzhong.new(layout) if layout.has("ground") else Landscape.new(layout)
 	if not terrain.data.has_region(Vector2i.ZERO):
 		landscape.prepare(terrain)
 	for edge: Dictionary in map_edges:
@@ -94,24 +104,75 @@ func _ready() -> void:
 		fog_mask.fill(Color.WHITE)
 		surveyed = landscape.colors.duplicate()
 	else:
-		surveyed.fill(Color("#090d0b"))
+		reset_exploration()
 	overview = ImageTexture.create_from_image(surveyed)
 	fog_texture = ImageTexture.create_from_image(fog_mask)
-	if not layout.has("ground"):
+	if landscape is Relief:
+		ReliefWater.add_to(self, landscape.heights, Relief.WATER_LEVEL)
+	elif not layout.has("ground"):
 		_make_water()
 	if scouting:
 		_add_fog_pass()
 	_populate()
 	super._ready()
+	for source: WoodSource in wood_sources.get_children():
+		source.depleted.connect(_resource_depleted)
+	if landscape is Relief:
+		for prop: Node3D in placements.get_children():
+			if prop.get_meta("model_id", "") == "MODEL-124":
+				ReliefWater.splash(prop, Relief.WATER_LEVEL)
+		_details = ReliefProps.new()
+		_details.name = "ReliefProps"
+		add_child(_details)
+		_details.setup(self, layout, (landscape as Relief).masks, Relief.WATER_LEVEL)
 	if source_map or standalone:
 		return
+	var cities := city_markers.values()
 	for collection: Node3D in [placements, wood_sources]:
 		for prop: Node3D in collection.get_children():
+			# The fog pass uncovers each wall as scouts approach the city.
+			if prop in cities:
+				continue
 			var cell := world_to_cell(prop.position)
 			if not hidden_props.has(cell):
 				hidden_props[cell] = []
 			hidden_props[cell].append(prop)
 			prop.hide()
+
+
+func reserve_plot(cells: Rect2i, change: int) -> void:
+	super.reserve_plot(cells, change)
+	if _details != null:
+		_details.cover(cells, change)
+
+
+func cover_foundation(area: Rect2i, change: int) -> void:
+	if _details != null:
+		_details.cover(area.grow(1), change)
+
+
+func ground_position(point: Vector3) -> Vector3:
+	if not landscape is Relief:
+		return super.ground_position(point)
+	if not playable_cells.has_point(world_to_cell(point)):
+		return Vector3(point.x, 0, point.z)
+	# get_height() returns a single vertex. Sample the actual triangle for
+	# footsteps, picking and props, including the last cell at the map edge.
+	var end := float(Relief.SIZE - 1) - 0.0001
+	var probe := Vector3(clampf(point.x, 0.0, end), 0.0, clampf(point.z, 0.0, end))
+	point.y = terrain.data.get_surface_height(probe)
+	return point
+
+
+func ground_hit(origin: Vector3, direction: Vector3) -> Vector3:
+	if landscape is Relief:
+		var hit := (landscape as Relief).ray_hit(self, origin, direction)
+		return building_floor_hit(origin, direction, hit)
+	var depth := -origin.y / direction.y
+	for i in 5:
+		var sample := ground_position(origin + direction * depth)
+		depth = (sample.y - origin.y) / direction.y
+	return building_floor_hit(origin, direction, ground_position(origin + direction * depth))
 
 
 func _populate() -> void:
@@ -181,12 +242,6 @@ func _populate_source_objects(data: Dictionary) -> void:
 			for city: Dictionary in world_cities:
 				if city.center == point:
 					visual = _world_city_model(city)
-					var title := Label3D.new()
-					title.text = city.label
-					title.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-					title.position.y = 12.0
-					title.no_depth_test = true
-					visual.add_child(title)
 					break
 		if visual == null:
 			visual = SourceMapArt.make(record, model.label)
@@ -379,23 +434,48 @@ func _add_world_city(city: Dictionary) -> void:
 func _world_city_model(city: Dictionary) -> Node3D:
 	var scene := load(WORLD_CITY_PATH) as PackedScene
 	var marker := Node3D.new()
+	city_markers[int(city.map)] = marker
 	marker.position = city.center
 	marker.rotation.y = city.yaw
 	marker.set_meta("footprint", Vector2i.ONE * Connections.CITY_RADIUS * 2)
 	var model := scene.instantiate() as Node3D
 	model.scale = Vector3.ONE * CITY_MODEL_SCALE
 	marker.add_child(model)
+	# Each face of world_city.glb has a 3.75 x 5.25 passage. The door art
+	# is static here, independent of the gate in the playable city.
+	var facade := preload("res://assets/buildings/gate/gate.glb").instantiate()
+	var inset := Transform3D(Basis.from_scale(Vector3(0.87, 1.10, 0.82)), Vector3(0.07, -0.29, 6.45))
+	for part in ["LeftDoor", "RightDoor"]:
+		var leaf := facade.get_node(part) as MeshInstance3D
+		for face in 4:
+			var panel := MeshInstance3D.new()
+			panel.mesh = leaf.mesh
+			panel.transform = (inset * leaf.transform).rotated(Vector3.UP, face * PI / 2.0)
+			marker.add_child(panel)
+	facade.free()
 	return marker
+
+
+func is_world_city_explored(city: Dictionary) -> bool:
+	if is_explored(city.center):
+		return true
+	# The entrance can be visible nine cells before the centre is uncovered.
+	var extent := Vector2i.ONE * Connections.CITY_RADIUS
+	var cells := Rect2i(world_to_cell(city.center) - extent, extent * 2 + Vector2i.ONE)
+	cells = cells.intersection(playable_cells)
+	for z in range(cells.position.y, cells.end.y):
+		for x in range(cells.position.x, cells.end.x):
+			if fog_mask.get_pixel(x, z).r > 0.0:
+				return true
+	return false
 
 
 func world_city_at(origin: Vector3, direction: Vector3) -> int:
 	var best := INF
 	var index := -1
 	for city: Dictionary in world_cities:
-		if not is_explored(city.center):
-			continue
 		var hit: Variant = world_city_bounds(city).intersects_ray(origin, direction)
-		if hit is Vector3 and origin.distance_squared_to(hit) < best:
+		if hit is Vector3 and origin.distance_squared_to(hit) < best and is_world_city_explored(city):
 			best = origin.distance_squared_to(hit)
 			index = int(city.map)
 	return index
@@ -403,7 +483,9 @@ func world_city_at(origin: Vector3, direction: Vector3) -> int:
 
 func world_city_bounds(city: Dictionary) -> AABB:
 	var radius := Connections.CITY_RADIUS
-	var corner := ground_position(city.center) - Vector3(radius, 0, radius)
+	var marker := city_markers.get(int(city.map)) as Node3D
+	var center := marker.position if marker != null else ground_position(city.center)
+	var corner := center - Vector3(radius, 0, radius)
 	return AABB(corner, Vector3(radius * 2, 15, radius * 2))
 
 
@@ -508,10 +590,25 @@ func _ink(color: Color) -> StandardMaterial3D:
 	return material
 
 
+func _resource_depleted(_source: WoodSource) -> void:
+	minimap_revision += 1
+
+
+func reset_exploration() -> void:
+	_sight.clear()
+	_next_sight.clear()
+	_sight_counts.resize(fog_mask.get_width() * fog_mask.get_height())
+	_sight_counts.fill(0)
+	fog_mask.fill(Color.BLACK)
+	surveyed.fill(Color("#090d0b"))
+	overview_changed = true
+	minimap_revision += 1
+
+
 func reveal(point: Vector3, radius: int) -> void:
 	if not scouting:
 		return
-	_mark_sight(world_to_cell(point), radius, false)
+	_mark_sight(world_to_cell(point), radius, 0)
 
 
 func observe(point: Vector3, radius: int) -> void:
@@ -521,24 +618,34 @@ func observe(point: Vector3, radius: int) -> void:
 	_next_sight[center] = maxi(_next_sight.get(center, 0), radius)
 
 
-func _mark_sight(center: Vector2i, radius: int, visible_now: bool) -> void:
-	for y in range(maxi(0, center.y - radius), mini(playable_cells.end.y, center.y + radius + 1)):
+# A zero change explores terrain without contributing to current vision.
+func _mark_sight(center: Vector2i, radius: int, change: int) -> void:
+	var width := fog_mask.get_width()
+	for y in range(maxi(playable_cells.position.y, center.y - radius), mini(playable_cells.end.y, center.y + radius + 1)):
 		var span := floori(sqrt(radius * radius - (y - center.y) * (y - center.y)))
-		for x in range(maxi(0, center.x - span), mini(playable_cells.end.x, center.x + span + 1)):
-			var cell := Vector2i(x, y)
-			var previous := fog_mask.get_pixelv(cell)
-			if not playable_cells.has_point(cell) or previous.g > 0.0 or (previous.r > 0.0 and not visible_now):
+		for x in range(maxi(playable_cells.position.x, center.x - span), mini(playable_cells.end.x, center.x + span + 1)):
+			if change != 0:
+				var index := y * width + x
+				_sight_counts[index] += change
+				# Only the first observer and the last departure change a pixel.
+				if _sight_counts[index] != (1 if change > 0 else 0):
+					continue
+			elif fog_mask.get_pixel(x, y).r > 0.0:
 				continue
-			_set_explored_cell(cell, visible_now)
-			if visible_now:
-				_visible_cells.append(cell)
-			for prop: Node3D in hidden_props.get(cell, []):
+			var cell := Vector2i(x, y)
+			_set_explored_cell(cell, change > 0)
+			if change < 0 or not hidden_props.has(cell):
+				continue
+			for prop: Node3D in hidden_props[cell]:
 				if is_instance_valid(prop):
 					prop.show()
 			hidden_props.erase(cell)
 
 
 func _set_explored_cell(cell: Vector2i, visible_now: bool) -> void:
+	# Current visibility changes the texture in place. Only discoveries add markers.
+	if fog_mask.get_pixelv(cell).r == 0.0:
+		minimap_revision += 1
 	fog_mask.set_pixelv(cell, Color(1.0, float(visible_now), 0.0))
 	var ink := landscape.colors.get_pixelv(cell)
 	surveyed.set_pixelv(cell, ink if visible_now else ink.darkened(0.46))
@@ -559,11 +666,13 @@ func refresh_overview() -> void:
 	if not scouting:
 		return
 	if _sight != _next_sight:
-		for cell in _visible_cells:
-			_set_explored_cell(cell, false)
-		_visible_cells.clear()
+		# Add new circles first so their overlap with the old ones stays lit.
 		for center in _next_sight:
-			_mark_sight(center, _next_sight[center], true)
+			if _next_sight[center] != _sight.get(center, -1):
+				_mark_sight(center, _next_sight[center], 1)
+		for center in _sight:
+			if _sight[center] != _next_sight.get(center, -1):
+				_mark_sight(center, _sight[center], -1)
 		_sight = _next_sight
 	_next_sight = {}
 	if overview_changed:

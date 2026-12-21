@@ -1,9 +1,12 @@
 extends RefCounted
 ## Local faction, ordinary skirmish. All academies share completed research
 ## and the candidate list, but have independent, prepaid projects.
+signal project_completed(upgrade: bool)
+
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
 const STEP := preload("res://scripts/rts/map/worker_clock.gd").STEP
 const TABLE := "res://data/mvp/academy_research.json"
+const TEXT := "res://data/mvp/academy_descriptions.json"
 const RESOURCES := {9: "gold", 2: "wood", 3: "iron", 4: "food"}
 const UPGRADE := -1
 const MAX_LEVEL := 2
@@ -25,6 +28,8 @@ const RANKS := [
 
 var level := 0
 var revision := 0
+var messages: Dictionary
+var _descriptions: Dictionary
 var officer: RtsUnit:
 	set(value):
 		if officer != value:
@@ -33,6 +38,7 @@ var officer: RtsUnit:
 var _game: RtsMatch
 var _rules := SimRules.new()
 var _projects: Array[Dictionary] = []
+var _topic_ids := {}
 var _jobs: Dictionary[RtsStructure, Dictionary] = {}
 var _completed := {}
 var _modifiers := {}
@@ -43,6 +49,9 @@ func _init(game: RtsMatch, starting_level := 0) -> void:
 	_game = game
 	level = clampi(starting_level, 0, MAX_LEVEL)
 	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TABLE))
+	var descriptions: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TEXT))
+	messages = descriptions.messages
+	_descriptions = descriptions.items
 	_rules.tech_families = catalog.families
 	var names := {}
 	for item: Dictionary in catalog.items:
@@ -54,6 +63,9 @@ func _init(game: RtsMatch, starting_level := 0) -> void:
 		for slot in row.choices.size():
 			if row.choices[slot] == null:
 				continue
+			# SCIENCE.LIB item numbers are not in family order. Resolve them
+			# from the catalog even for jobs loaded from an older save.
+			_topic_ids[family * 3 + slot] = str(row.choices[slot]).trim_prefix("TECH-ITEM-").to_int()
 			var cost := {}
 			for part: Dictionary in _rules.tech_cost_quote(family, slot, selector):
 				if part.resource != null:
@@ -77,6 +89,18 @@ func completed_count() -> int:
 	return _completed.size()
 
 
+func completed_projects() -> Array[Dictionary]:
+	return _projects.filter(func(item): return _completed.has(item.family * 3 + item.slot))
+
+
+func topic_id(item: Dictionary) -> int:
+	return _topic_ids[item.family * 3 + item.slot]
+
+
+func describe(item: Dictionary) -> Dictionary:
+	return _descriptions[str(topic_id(item))]
+
+
 func tier_count() -> int:
 	return _counts[level]
 
@@ -87,6 +111,15 @@ func modifier(family: int) -> int:
 
 func has_officer() -> bool:
 	return is_instance_valid(officer) and officer.alive and officer.side == 0 and officer.kind == "general"
+
+
+func officer_rating() -> int:
+	if not has_officer():
+		return 0
+	# 602AC0. This is the displayed score, independent of the research clock.
+	var data := officer.data
+	var weighted := 60 * int(data.get("intelligence", 0)) + 15 * int(data.get("strength", 0)) + 25 * int(data.get("leadership", 0))
+	return floori(weighted * int(data.get("loyalty", 100)) / 10000.0)
 
 
 func can_upgrade() -> bool:
@@ -142,16 +175,24 @@ func start(site: RtsStructure, family: int) -> bool:
 	if plan.is_empty():
 		return false
 	if not _game.pay(site.map_index, plan.cost):
-		_game.notice.emit("资源不足，无法研究%s。" % plan.label)
+		_game.notice.emit("%s所需资源不足，%s。" % [plan.label, _game._missing_materials(site.map_index, plan.cost)])
 		return false
 	var task := plan.duplicate()
 	task.map_index = site.map_index
 	task.elapsed_ticks = 0
 	task.fraction = 0.0
 	task.progress = 1.0 / (10 * plan.ticks)
-	_jobs[site] = task
+	_set_job(site, task)
 	revision += 1
 	return true
+
+
+func _set_job(site: RtsStructure, task: Dictionary) -> void:
+	if task.is_empty():
+		_jobs.erase(site)
+	else:
+		_jobs[site] = task
+	site.set_academy_working(not task.is_empty())
 
 
 func cancel(site: RtsStructure) -> bool:
@@ -160,7 +201,7 @@ func cancel(site: RtsStructure) -> bool:
 	# 418d20 / 463db0 return the full quote, including after partial work.
 	var task := _jobs[site]
 	_game.refund(task.map_index, task.cost)
-	_jobs.erase(site)
+	_set_job(site, {})
 	revision += 1
 	return true
 
@@ -185,10 +226,11 @@ func advance(delta: float) -> void:
 		task.progress = minf(1.0, (1.0 + 10 * task.elapsed_ticks) / (10 * task.ticks))
 		if task.elapsed_ticks < task.ticks:
 			continue
-		_jobs.erase(site)
+		_set_job(site, {})
 		if task.family == UPGRADE:
 			level += 1
 		else:
 			_complete(task)
 		revision += 1
-		_game.notice.emit("%s已完成。" % task.label)
+		project_completed.emit(task.family == UPGRADE)
+		_game.notice.emit(messages.upgrade_complete if task.family == UPGRADE else messages.research_complete % task.label)

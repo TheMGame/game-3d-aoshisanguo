@@ -1,7 +1,8 @@
 extends RefCounted
 ## FUN_004be650, 004be800, 004bbd20. Order and requirements for the
 ## fifteen city commands. Each row gives the key, local prerequisite and
-## minimum faction technology. The lobby's city size is unrelated.
+## minimum faction technology. The original menu scans these slots in order
+## and skips locked plans, regardless of the order in which buildings finish.
 const PLANS := {
 	"barracks": [KEY_W, "", 0],
 	"spear_barracks": [KEY_P, "barracks", 1],
@@ -34,5 +35,57 @@ static func requirement(game: RtsMatch, kind: String) -> String:
 		if needed != "house" or game.first_building("house_alt", 0, 0) == null:
 			missing.append("本城建成" + str(game.config.buildings[needed].label))
 	if game.research.level < row[2]:
-		missing.append("翰林院升至" + LEVELS[row[2]])
+		missing.append("势力科技达到" + LEVELS[row[2]])
 	return "，".join(missing)
+
+
+# 0x5910C1 / 0x59111D. Disabled commands retain their slot in the menu.
+# Site searches can still inspect an empty plot before the stores are full.
+static func restriction(game: RtsMatch, kind: String, check_cost := true) -> String:
+	if kind == "shipyard" and game.research != null and not game.maps[0].layout.allows_shipyard:
+		return "本城不支持造船"
+	if check_cost:
+		var cost: Dictionary = game.config.buildings[kind].cost
+		if not game.can_pay(0, cost):
+			return game._missing_materials(0, cost)
+	return ""
+
+
+static func blocked_reason(game: RtsMatch, kind: String, check_cost := true) -> String:
+	var missing := requirement(game, kind)
+	return explain(game, kind, missing, check_cost)
+
+
+static func explain(game: RtsMatch, kind: String, missing: String, check_cost := true) -> String:
+	if missing.is_empty():
+		return restriction(game, kind, check_cost)
+	var reason := "需要" + missing
+	if check_cost and PLANS.has(kind):
+		var cost: Dictionary = game.config.buildings[kind].cost
+		if not game.can_pay(0, cost):
+			reason += "，建造费" + game._missing_materials(0, cost)
+	return reason
+
+
+static func research_hint(game: RtsMatch, kind := "") -> String:
+	var lab := game.research
+	if lab == null or lab.level >= lab.MAX_LEVEL:
+		return ""
+	if not kind.is_empty() and (not PLANS.has(kind) or lab.level >= PLANS[kind][2]):
+		return ""
+	var target: String = LEVELS[lab.level + 1]
+	var left := maxi(0, lab.REQUIRED - lab.tier_count())
+	if left == 0 and not lab.can_upgrade():
+		return "势力科技正在升至%s。" % target
+	var steps := PackedStringArray()
+	if game.first_building("academy", 0, 0) == null:
+		steps.append("先建翰林院（Z、A）")
+	if left > 0:
+		if lab.level > 0 and not lab.has_officer():
+			steps.append("在君主面板任命科技官")
+		steps.append("还需完成 %d 项%s研究" % [left, LEVELS[lab.level]])
+	var cost: int = lab.upgrade_option().cost.gold
+	steps.append("点「升级」支付 %d 金升至%s" % [cost, target])
+	if cost > game.treasury:
+		steps.append("升级还差 %d 金" % (cost - game.treasury))
+	return "，".join(steps) + "。"

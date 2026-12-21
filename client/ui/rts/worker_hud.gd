@@ -16,9 +16,16 @@ var plans := Plans.new()
 var commands := GridContainer.new()
 var commander := Control.new()
 var opening := preload("res://ui/rts/opening_panel.gd").new()
+var greeting := preload("res://ui/rts/inn_greeting.gd").new()
 var ledger: Control
 var treasury_button: Button
 var lord_commands := Control.new()
+var appoint_button: Button
+var appointments := preload("res://ui/rts/officer_appointments.gd").new()
+var _commander_info := Control.new()
+var _officer_label: Label
+var _officer_icon: TextureRect
+var _commander_counts: Array[Label] = []
 var build_info := Control.new()
 var filters := Control.new()
 var page := Button.new()
@@ -73,7 +80,15 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	_command("build", ui._open_build_menu, "建造 [Z]")
 	_command("leave", ui._depart_city, "出城")
 	_command("repeat", ui._auto_gather, "就近采集")
-	_command("return", ui._return_cargo, "交回物资")
+	var abandon := _command("return", ui._abandon_work,
+			"左键放弃工作并丢弃货物，货物不会入库。\n右键将货物交回最近的仓库或牌楼。")
+	# Keep pressed exclusive to the left button. A delivery must never discard the load.
+	abandon.button_mask = MOUSE_BUTTON_MASK_LEFT
+	abandon.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+			abandon.accept_event()
+			if event.pressed and not abandon.disabled:
+				ui._return_cargo())
 	_command("repair", ui._set_mode.bind("repair"), "修理 [R]")
 	_command("cancel", ui._undo_worker_order, "撤销末项")
 	bar.add_child(plans)
@@ -88,7 +103,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	page.focus_mode = FOCUS_NONE
 	page.size = Vector2(35, 35)
 	page.position = Vector2(37, 0)
-	page.tooltip_text = "查看全部建筑。金锁表示尚未解锁，灰色表示物资不足。"
+	page.tooltip_text = "金锁表示尚未解锁。无锁的灰色图标表示缺少物资或本城不支持造船。"
 	page.add_theme_font_size_override("font_size", 12)
 	page.add_theme_color_override("font_color", Color("#ffdf76"))
 	for state in ["normal", "pressed", "hover"]:
@@ -101,7 +116,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	build_info.add_child(build_status)
 	build_status.position = Vector2(0, 41)
 	build_status.size = Vector2(72, 91)
-	build_status.mouse_filter = MOUSE_FILTER_IGNORE
+	build_status.mouse_filter = MOUSE_FILTER_PASS
 	build_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	build_status.add_theme_font_size_override("font_size", 11)
 	build_status.add_theme_color_override("font_color", Color("#ffdc87"))
@@ -112,11 +127,16 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	bar.add_child(commander)
 	commander.hide()
 	commander.add_child(lord_commands)
+	commander.add_child(_commander_info)
+	commander.add_child(appointments)
+	appointments.configure(ui.match_game)
+	appointments.closed.connect(_close_appointments)
+	commander.visibility_changed.connect(_close_appointments)
 	_layout()
 	bar.add_child(opening)
 	opening.hide()
+	var skin := "red"
 	if ui.match_game.config.has("skirmish"):
-		var skin := "red"
 		match int(ui.match_game.config.skirmish.color):
 			3, 4, 5, 7: skin = "silver"
 			2, 6: skin = "jade"
@@ -127,7 +147,10 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 				label.add_theme_color_override("font_color", Color("#771615"))
 				label.add_theme_color_override("font_shadow_color", Color("#e7d09f"))
 			bar.queue_redraw()
-		opening.configure(ui, self, skin)
+	opening.configure(ui, self, skin)
+	add_child(greeting)
+	greeting.game = ui.match_game
+	if ui.match_game.config.has("skirmish"):
 		ledger = preload("res://ui/rts/tax_ledger.gd").new()
 		add_child(ledger)
 		ledger.configure(ui, opening)
@@ -137,38 +160,80 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 
 
 func show_commander(player: String, portrait: int, color: Color) -> void:
-	var game: RtsMatch = _ui.match_game
 	commander.show()
+	if not _commander_counts.is_empty():
+		_refresh_counts(_ui.match_game)
+		return
 	MenuArt.portrait(commander, portrait, Rect2(178, 25, 70, 110))
 	_rect(commander, Vector2(333, 10), Vector2(11, 9), color)
 	MenuArt.caption(commander, player, Rect2(353, 1, bar.size.x - 600, 22), Color("#f4ca53"))
 	var ink := Color("#73260e")
-	var troops := game.units.filter(func(u): return u.side == 0 and u.kind != "worker")
-	var generals := troops.filter(func(u): return u.kind == "general").size()
-	var counts := ["%d/100" % game.morale, str(troops.size() - generals), str(generals)]
 	for i in 3:
 		var id: String = ["residents", "guard", "lord"][i]
 		var spot := Vector2(258 + i * 81, 26)
 		if i == 0:
-			Art.picture(commander, id, spot, Vector2(16, 16))
+			Art.picture(_commander_info, id, spot, Vector2(16, 16))
 		else:
-			MenuArt.picture(commander, id, Rect2(spot, Vector2(16, 16)))
-		MenuArt.caption(commander, counts[i], Rect2(spot.x + 19, 23, 59, 21), ink, false, 12)
+			MenuArt.picture(_commander_info, id, Rect2(spot, Vector2(16, 16)))
+		_commander_counts.append(MenuArt.caption(_commander_info, "", Rect2(spot.x + 19, 23, 59, 21), ink, false, 12))
 	for i in 4:
-		var icon := MenuArt.picture(commander, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
+		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
 		icon.material = Art.gray()
-	MenuArt.caption(commander, "治安官员", Rect2(258, 92, 140, 22), ink, false, 12)
+		if i == 1:
+			_officer_icon = icon
+	_officer_label = MenuArt.caption(_commander_info, "", Rect2(258, 92, 292, 22), ink, false, 12)
+	_officer_label.remove_theme_color_override("font_shadow_color")
+	# Original command 0x499 occupies the fourth slot on the ruler's panel.
 	var actions := [
 		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
-		["lord", "寻找闲置民夫", _ui._focus_idle], ["scrolls", "帮助", _toggle_help],
+		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命科技官", _open_appointments],
 		["town", "城外战场", _ui._switch.bind(1)], ["treasury", "物资", _toggle_stock],
-		["laborer", "选中本城民夫", _select_workers],
+		["laborer", "选中本城民夫", _select_workers], ["scrolls", "帮助", _toggle_help],
 	]
 	for i in actions.size():
 		var rect := Rect2(37 * (i % 2), 37 * floori(i / 2.0), 35, 35)
+		if actions[i][0] == "appoint":
+			appoint_button = appointments.command(lord_commands, "appoint", rect.position, actions[i][2], actions[i][1])
+			continue
 		var button := MenuArt.hit(lord_commands, rect, actions[i][2])
 		button.tooltip_text = actions[i][1]
 		MenuArt.picture(button, actions[i][0], Rect2(0, 0, 35, 35))
+	_refresh_counts(_ui.match_game)
+
+
+func _open_appointments() -> void:
+	if appoint_button.disabled or not commander.is_visible_in_tree():
+		return
+	lord_commands.hide()
+	_commander_info.hide()
+	appointments.open()
+
+
+func _close_appointments() -> void:
+	appointments.hide()
+	lord_commands.show()
+	_commander_info.show()
+
+
+func _refresh_counts(game: RtsMatch) -> void:
+	var generals := 0
+	var soldiers := 0
+	for unit in game.units:
+		if unit.side == 0 and unit.alive and unit.kind != "worker":
+			if unit.kind == "general":
+				generals += 1
+			else:
+				soldiers += 1
+	_commander_counts[0].text = "%d/100" % game.morale
+	_commander_counts[1].text = str(soldiers)
+	_commander_counts[2].text = str(generals)
+	var assigned := game.research != null and game.research.has_officer()
+	_officer_icon.material = null if assigned else Art.gray()
+	_officer_label.text = "科技官员　" + (str(game.research.officer.data.label) if assigned else "未任命")
+	appoint_button.disabled = game.research == null or game.paused or game.finished
+	appoint_button.material = Art.gray() if appoint_button.disabled else null
+	if appointments.visible:
+		appointments.refresh()
 
 
 func _focus_office() -> void:
@@ -180,7 +245,7 @@ func _focus_office() -> void:
 
 func _select_troops() -> void:
 	var game: RtsMatch = _ui.match_game
-	var units := game.units.filter(func(u): return u.map_index == game.active_map and u.side == 0 and u.kind != "worker" and u.alive)
+	var units := game.units.filter(func(u): return u.map_index == game.active_map and u.kind != "worker" and _ui._selectable(u))
 	if not units.is_empty():
 		_ui._choose(units, false)
 		game.center_camera(units[0].position)
@@ -188,15 +253,15 @@ func _select_troops() -> void:
 
 func _select_workers() -> void:
 	var game: RtsMatch = _ui.match_game
-	var workers := game.units.filter(func(u): return u.map_index == 0 and u.side == 0 and u.kind == "worker" and u.alive)
+	var workers := game.units.filter(func(u): return u.map_index == 0 and u.kind == "worker" and _ui._selectable(u))
 	if not workers.is_empty():
 		_ui._switch(0)
 		_ui._choose(workers, false)
 		game.center_camera(workers[0].position + Vector3(2, 0, -1))
 
 
-func _command(id: String, action: Callable, tip: String) -> void:
-	Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
+func _command(id: String, action: Callable, tip: String) -> Button:
+	return Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
 
 
 func _build_top() -> void:
@@ -263,6 +328,7 @@ func _layout() -> void:
 	var x := size.x - SIDE - ORDERS
 	commands.position = Vector2(x + 5, 10)
 	lord_commands.position = commands.position
+	appointments.layout(commands.position)
 	if opening.is_inside_tree() and opening.controller != null:
 		opening.layout()
 	build_info.position = commands.position
@@ -284,20 +350,17 @@ func _toggle_plans() -> void:
 	_ui._refresh_text()
 
 
-func _construction_status(game: RtsMatch) -> String:
+func _construction_status(game: RtsMatch, choice: String) -> String:
 	if game.research == null:
 		return ""
-	var lines := "%s科技\n可建 %d/%d" % [plans.Rules.LEVELS[game.research.level], plans.available, plans.buttons.size()]
-	for next: String in ["farm", "workshop", "academy"]:
-		if game.first_building(next, 0, 0) == null:
-			return lines + "\n\n建造" + str(game.config.buildings[next].label)
-	if game.research.level < 2:
-		var message := "本级 %d/4" % game.research.tier_count()
-		if game.research.tier_count() >= 4:
-			message = "可以升级" if game.research.can_upgrade() else "升级中"
-		elif game.research.level > 0 and not game.research.has_officer():
-			message = "任命科技官"
-		return lines + "\n\n翰林院\n" + message
+	var lines := "%s科技\n解锁 %d/%d\n可建 %d" % [
+			plans.Rules.LEVELS[game.research.level], plans.unlocked_count, plans.buttons.size(), plans.available]
+	if choice in plans.buttons:
+		return lines + "\n\n" + str(game.config.buildings[choice].label)
+	var lab := game.research
+	if lab.level < lab.MAX_LEVEL:
+		lines += "\n研究 %d/%d" % [lab.tier_count(), lab.REQUIRED]
+		lines += "\n科技升级中" if lab.tier_count() >= lab.REQUIRED and not lab.can_upgrade() else "\n升级 %d金" % lab.upgrade_option().cost.gold
 	return lines
 
 
@@ -364,6 +427,8 @@ func _portrait(unit: RtsUnit) -> String:
 
 
 func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: String) -> void:
+	if commander.visible and not _commander_counts.is_empty():
+		_refresh_counts(game)
 	var field := game.active_map == 1 and game.config.has("skirmish")
 	stats.map.text = game.config.scenario_name if field else game.config.maps[game.active_map].label
 	for key in ["residents", "workers"]:
@@ -394,16 +459,19 @@ func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: Stri
 			plans.show_all_plans(true)
 		plans.refresh(game, choice)
 		page.text = "可建" if plans.expanded else "全部"
-		build_status.text = _construction_status(game)
+		build_status.text = _construction_status(game, choice)
+		build_status.tooltip_text = plans.Rules.research_hint(game)
+		if game.research != null and game.research.level == 1:
+			build_status.tooltip_text += "\n市场 [M] 需要高级科技和本城作坊。点「全部」可查看建造费用。"
 	elif active:
 		for i in units.size():
 			var unit := units[i]
 			_icons[i].texture = _textures[_portrait(unit)]
 			_bars[i].size.x = 30.0 * unit.health / unit.data.hp
-		_enable("return", units.any(func(u): return u.cargo_material > 0))
+		_enable("return", units.any(func(u): return game.can_abandon_work(u)))
 		_enable("cancel", not choice.is_empty() or units.any(func(u): return not u.orders.is_empty()))
 		_enable("build", game.active_map == 0)
-		_enable("repair", game.active_map == 0)
+		_enable("repair", game.active_map == 0 or game.can_control_gate(game.active_map))
 		_enable("leave", game.active_map != RtsMatch.CityConnections.FIELD)
 
 

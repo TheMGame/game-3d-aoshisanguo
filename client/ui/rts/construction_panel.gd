@@ -7,6 +7,7 @@ const Rules := preload("res://scripts/rts/buildings/construction_rules.gd")
 var buttons: Dictionary[String, Button] = {}
 var hotkeys: Dictionary[int, String] = {}
 var expanded := false
+var unlocked_count := 0
 var available := 0
 var _requirements := {}
 var _tips := {}
@@ -26,8 +27,8 @@ func configure(game: RtsMatch, cost_text: Callable) -> void:
 		hotkeys[key] = kind
 		var plan: Dictionary = game.config.buildings[kind]
 		var letter := OS.get_keycode_string(key)
-		var tip := "%s [%s]　%d × %d 格\n%s" % [
-			plan.label, letter, plan.footprint[0], plan.footprint[1], cost_text.call(plan.cost)]
+		var tip := "%s [%s]　占地 %d 格\n%s" % [
+			plan.label, letter, RtsStructure.footprint_count(plan.foundation_runs), cost_text.call(plan.cost)]
 		_tips[kind] = tip
 		var button := Art.button(self, kind, Vector2.ZERO, Vector2(40, 40), func(): picked.emit(kind), tip)
 		button.icon = load("res://ui/assets/construction/%s.png" % kind)
@@ -73,18 +74,29 @@ func _draw_badge(badge: Control, kind: String, letter: String) -> void:
 
 func refresh(game: RtsMatch, choice: String) -> void:
 	available = 0
+	unlocked_count = 0
 	for kind in buttons:
 		var button := buttons[kind]
 		var reason := Rules.requirement(game, kind)
 		var unlocked := reason.is_empty()
+		var blocked := Rules.explain(game, kind, reason)
 		if _requirements.get(kind) != reason:
 			_requirements[kind] = reason
-			button.tooltip_text = _tips[kind] if unlocked else _tips[kind] + "\n需要" + reason
 			button.get_child(0).queue_redraw()
+		var tip: String = _tips[kind]
+		if not blocked.is_empty():
+			tip += "\n" + blocked
+		if not unlocked:
+			var hint := Rules.research_hint(game, kind)
+			if not hint.is_empty():
+				tip += "\n" + hint
+		button.tooltip_text = tip
 		if unlocked:
+			unlocked_count += 1
+		if blocked.is_empty():
 			available += 1
 		var listed := unlocked if game.research != null else kind in ["barracks", "warehouse", "house", "farm"]
 		button.visible = expanded or listed
-		var funded := game.can_pay(0, game.config.buildings[kind].cost)
-		button.material = null if unlocked and funded else Art.gray()
-		button.set_pressed_no_signal(kind == choice and unlocked)
+		button.disabled = not blocked.is_empty()
+		button.material = Art.gray() if button.disabled else null
+		button.set_pressed_no_signal(kind == choice and not button.disabled)

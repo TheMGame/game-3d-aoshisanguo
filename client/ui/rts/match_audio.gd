@@ -1,27 +1,35 @@
 extends Node
 ## Sound IDs refer to the event table in snd.lib, not the WAV directory order.
+signal general_greeting(unit: RtsUnit, variant_index: int, duration: float)
+
 const Bank := preload("res://assets/audio/rts/bank.gd")
 const SETTINGS := "user://rts_audio.cfg"
 const VOICES := {
 	"worker": [44, 45], "swordsman": [27, 28], "spearman": [29, 30], "archer": [31, 32],
+	"axeman": [27, 28], "gold_spearman": [29, 30], "crossbowman": [31, 32],
 	"warrior": [35, 36], "defender": [150, 151], "mystic": [39, 40], "strategist": [37, 38],
 }
 const BUILDINGS := {
-	"market": 0, "barracks": 3, "spear_barracks": 4, "bow_barracks": 5,
+	"market": 0, "academy": 1, "barracks": 3, "spear_barracks": 4, "bow_barracks": 5,
 	"arsenal": 6, "shipyard": 7, "workshop": 10, "stable": 11, "warehouse": 15,
-	"office": 16, "house": 17, "house_alt": 17, "inn": 18, "farm": 19, "elite_barracks": 135,
+	"office": 16, "village": 16, "house": 17, "house_alt": 17, "inn": 18, "farm": 19, "elite_barracks": 135,
 }
 const TREE := 20
 const GATE := 21
+const INN_ARRIVAL := 23
 const MINE := 9
 const CHOP := 60
 const HAMMER := 61
 const CLICK := 90
 const ERROR := 91
 const COMPLETE := 93
+const RESEARCH_COMPLETE := 94
+const ACADEMY_UPGRADE := 96
 const LABOR_READY := 87
+const GENERAL_READY := 88
 const SOLDIER_READY := 49
 const GATE_TOGGLE := 75
+const VILLAGE_OCCUPIED := 76
 const IMPACT := RtsUnit.TOOL_IMPACT
 const WORK := {"chop_tree_2": CHOP, "kneel_hammer": HAMMER}
 
@@ -29,21 +37,27 @@ var level := 0.8
 var _ui: Control
 var _game: RtsMatch
 var _voice := AudioStreamPlayer.new()
+var _join_voice := AudioStreamPlayer.new()
+var _voice_rng := RandomNumberGenerator.new()
 var _interface := AudioStreamPlayer.new()
 var _report := AudioStreamPlayer.new()
+var _upgrade := AudioStreamPlayer.new()
+var _occupation := AudioStreamPlayer.new()
 var _location := AudioStreamPlayer.new()
+var combat_audio := preload("res://ui/rts/combat_audio.gd").new()
 var _impacts: Dictionary[int, AudioStreamPlayer] = {}
 var _last: Dictionary[int, int] = {}
 var _variant: Dictionary[int, int] = {}
 var _swing: Dictionary[RtsUnit, int] = {}
 var _command_frame := -1
+var _reports_paused := false
 
 
 func _ready() -> void:
 	var settings := ConfigFile.new()
 	if settings.load(SETTINGS) == OK:
 		level = clampf(float(settings.get_value("audio", "level", level)), 0.0, 1.0)
-	for player in [_voice, _interface, _report, _location]:
+	for player in [_voice, _join_voice, _interface, _report, _upgrade, _occupation, _location]:
 		add_child(player)
 	for event: int in WORK.values():
 		var player := AudioStreamPlayer.new()
@@ -56,7 +70,12 @@ func configure(ui: Control) -> void:
 	_ui = ui
 	_game = ui.match_game
 	_game.structure_completed.connect(_completed)
+	_game.village_captured.connect(_village_captured)
 	_game.unit_ready.connect(_ready_unit)
+	if _game.research != null:
+		_game.research.project_completed.connect(_research_completed)
+	combat_audio.configure(self, ui)
+	ui.source.inns.visitors_arrived.connect(_inn_arrival)
 	ui.source.order_accepted.connect(_accepted)
 	ui.source.placement_rejected.connect(reject)
 	ui.source.gate_toggled.connect(_gate)
@@ -103,7 +122,13 @@ func select_structure(building: RtsStructure) -> void:
 	if not building.is_complete() or not BUILDINGS.has(building.kind):
 		click()
 		return
-	_play(_location, BUILDINGS[building.kind], -3.0, 250)
+	_play(_location, BUILDINGS[building.kind], 0.0 if building.kind in ["academy", "village"] else -3.0, 250)
+
+
+func _village_captured(village: RtsStructure) -> void:
+	# The recording has a research report still ringing when this cue starts.
+	if village.side == 0:
+		_play(_occupation, VILLAGE_OCCUPIED, 0.0, 0)
 
 
 func select_resource(tree: WoodSource) -> void:
@@ -124,9 +149,32 @@ func _completed(building: RtsStructure) -> void:
 		_play(_report, COMPLETE, -2.0, 250)
 
 
+func _research_completed(upgrade: bool) -> void:
+	# A recruitment or construction report in the same tick must not cut off the level-up.
+	if upgrade:
+		_play(_upgrade, ACADEMY_UPGRADE, 0.0, 250)
+	else:
+		_play(_report, RESEARCH_COMPLETE, -2.0, 250)
+
+
+func _inn_arrival(count: int) -> void:
+	if count > 0:
+		_play(_report, INN_ARRIVAL, -2.0, 200)
+
+
 func _ready_unit(unit: RtsUnit) -> void:
-	if unit.side == 0:
-		_play(_report, LABOR_READY if unit.kind == "worker" else SOLDIER_READY, -2.0, 200)
+	if unit.side != 0:
+		return
+	if unit.kind == "general":
+		_play(_report, GENERAL_READY, -2.0, 0)
+		# Keep the spoken response independent of rally orders and simulation draws.
+		var index := _voice_rng.randi_range(0, Bank.INN_RESPONSES.size() - 1)
+		var response: AudioStreamMP3 = Bank.INN_RESPONSES[index]
+		if level > 0.0:
+			_start_clip(_join_voice, response, -1.0)
+		general_greeting.emit(unit, index, response.get_length())
+		return
+	_play(_report, LABOR_READY if unit.kind == "worker" else SOLDIER_READY, -2.0, 200)
 
 
 func _play(player: AudioStreamPlayer, event: int, gain: float, cooldown_ms: int) -> void:
@@ -137,14 +185,27 @@ func _play(player: AudioStreamPlayer, event: int, gain: float, cooldown_ms: int)
 	var clips: Array = Bank.EVENTS[event]
 	var index: int = _variant.get(event, 0)
 	_variant[event] = (index + 1) % clips.size()
-	player.stream = clips[index]
+	_start_clip(player, clips[index], gain)
+
+
+func _start_clip(player: AudioStreamPlayer, clip: AudioStream, gain: float) -> void:
+	player.stream = clip
 	player.volume_db = linear_to_db(level) + gain
 	player.play()
 
 
-func _process(_delta: float) -> void:
-	if _game.paused or _game.finished or level <= 0.0:
+func _process(delta: float) -> void:
+	var paused := _game.paused or _game.finished
+	if paused != _reports_paused:
+		_reports_paused = paused
+		_join_voice.stream_paused = paused
+		_report.stream_paused = paused
+		_upgrade.stream_paused = paused
+		_occupation.stream_paused = paused
+		combat_audio.set_paused(paused)
+	if paused or level <= 0.0:
 		return
+	combat_audio.advance(delta)
 	for unit in _game.units:
 		if (unit.kind != "worker" or unit.map_index != _game.active_map or not unit.alive
 				or unit.indoors or unit.in_training or not unit.visible or unit.orders.is_empty()):
@@ -188,6 +249,7 @@ func _strike(event: int, point: Vector3) -> void:
 func stop_world() -> void:
 	_swing.clear()
 	_location.stop()
+	combat_audio.stop()
 	for player in _impacts.values():
 		player.stop()
 
@@ -198,11 +260,14 @@ func set_level(value: float) -> void:
 	if level <= 0.0:
 		stop_world()
 		_voice.stop()
+		_join_voice.stop()
 		_report.stop()
+		_upgrade.stop()
+		_occupation.stop()
 		_interface.stop()
 	elif previous > 0.0:
 		for player: AudioStreamPlayer in get_children():
-			if player.playing:
+			if player.playing or player.stream_paused:
 				player.volume_db += linear_to_db(level / previous)
 
 

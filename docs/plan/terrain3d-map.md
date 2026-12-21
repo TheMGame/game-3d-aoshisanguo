@@ -1,10 +1,44 @@
-# 岚溪谷地形与素材
+# Terrain3D 地形与素材
 
-在 Godot 4.7 打开 `client/project.godot`，按 F5 进入原创地图「岚溪谷」，从石桥镇开局。当前使用 Terrain3D 高度、材质和地表控制图。地面有草场、土路、林下落叶、河滩碎石四层，植被和岩石按林缘、坡面与河岸分布。军士从出城口进入战区，深水阻断通行，两处过河口可通过。
+## 遭遇战的两种地形
+
+按 F5 打开「单人游戏 → 模拟联机游戏」。在「谁与争锋」和「争雄岁月」中，玩家姓名下方的选择同时适用于本局所有城池和城外战场。其余 13 张地图使用原版地形。
+
+- [地图加载](../../client/scripts/rts/map/skirmish_maps.gd) 共用同一份遭遇战记录。地形选择不会改变任务编号、开局摆位、树矿坐标、储量抽取、建筑占地、城门连接或寻路格。
+- [新版地形](../../client/scripts/rts/map/relief_landscape.gd) 根据水域、不可通行区和地块编号重建河床、崖壁、土路及林缘。原地图没有可用的三维高程，坡形由地块边界距离和固定噪声生成。可通行格保留在水面以上，矿口、城防和开局建筑周边留平。镜头保持原来的正交俯角，点击沿视线检测前方坡面和水面。
+- [地表材质](../../client/scenes/maps/relief_ground.gdshaderinc) 使用下列草地、土壤、林地、碎石四套 1024 × 1024 PBR 材质，以世界坐标混合。小地图同样从地形权重生成。原版地表图集仅用于原版模式。
+- [水面](../../client/scripts/rts/map/relief_water.gd) 只在有水的区域生成，按河床深度混合水色、波纹和浅滩。[草石与灌木](../../client/scripts/rts/map/relief_props.gd) 使用独立随机种子分区绘制，建造时隐藏占地内的装饰，拆除或退田时恢复。
+
+用 `godot --headless --path client -s res://test/relief_map_test.gd` 对照两种地形的四城及城外战场。阆中的采集、生产和对局测试可加参数 `-- --terrain-3d` 切换到新版，省略参数时测试原版。实机检查可暂时关闭「黑雾」，查看潼关北侧矿口、首关城外湖泊和江陵水岸。
+
+```powershell
+godot --headless --path client -s res://test/worker_harvest_test.gd -- --terrain-3d
+godot --headless --path client -s res://test/facility_play_test.gd -- --terrain-3d
+godot --headless --path client -s res://test/skirmish_play_test.gd -- --terrain-3d
+```
+
+### 城内建筑占地
+
+建造预览用绿色网格标出地基，红色斜线标出冲突格。资源不足时网格变黄，旁边显示还缺多少材料。点击落地时再检查民夫能否走到施工位置。
+
+己方民夫、士兵和武将可以站在预览范围内。确认建造后，他们会各自走到附近的空位。负责施工的民夫随后开工，其他人继续原来的命令。敌方单位会阻挡建造。如果四周封闭，没有足够的落脚点，预览会提示无法让位，点击也不会扣除资源。
+
+两种地形共用[地基数据](../../client/data/mvp/building_footprints.json)。模型的定位、缩放和施工阶段仍使用原来的外框。建造和寻路使用模型下部一格高度内的顶点在地面的凸包，按格心是否落在轮廓内取格。牌楼按门柱、墙体、铺砖和通行面取格，县衙也保留台阶和内院。入口允许行走，禁止叠建。
+
+调整城内模型、朝向、缩放或入口后，可从仓库根目录[重新生成地基](../../tools/map/bake_building_footprints.gd)。只校验时在第一条命令末尾加 `-- --check`。第二条命令复测潼关牌楼西侧的贴边建造、提示和施工。
+
+```powershell
+godot --headless --path client -s ../tools/map/bake_building_footprints.gd
+godot --headless --path client -s res://test/building_placement_test.gd
+```
+
+## 岚溪谷独立地形示例
+
+在 Godot 4.7 打开 `client/project.godot`，用下方的独立场景预览岚溪谷。该示例使用 Terrain3D 高度、材质和地表控制图。地面有草场、土路、林下落叶、河滩碎石四层，植被和岩石按林缘、坡面与河岸分布。军士从出城口进入战区，深水阻断通行，两处过河口可通过。
 
 ## 编辑地图
 
-- 打开 [石桥镇地形场景](../../client/scenes/maps/skirmish_region.tscn)，在编辑器选择 `Terrain`，用 Terrain3D 的雕刻和刷地工具画地形，保存后 F5 读取同一份数据。F6 可以单独查看石桥镇地表、树丛和河岸。
+- 打开 [石桥镇地形场景](../../client/scenes/maps/skirmish_region.tscn)，在编辑器选择 `Terrain`，用 Terrain3D 的雕刻和刷地工具画地形，保存后按 F6 单独查看石桥镇地表、树丛和河岸。
 - [战区地形场景](../../client/scenes/maps/lanxi/field_edit.tscn) 连接同一套材质，专门编辑战区的 `region_1`。其余城内地图在 `region_2` 到 `region_4`。
 - 河道可见宽度、渡口位置、树林和土路走向来自 [岚溪谷地图定义](../../client/data/mvp/lanxi.json)。挪动河道时一起调整河道参数和地形高度。出征目的地、初始建筑与村落在 [对局配置](../../client/data/mvp/mission.json)。
 - 运行时从实际保存的 Terrain3D 取高度。深水和陡坡写入通行网格，树与建筑单独登记占地。地图材质共用 [Terrain3D 资产表](../../client/scenes/maps/lanxi/surfaces.tres)。

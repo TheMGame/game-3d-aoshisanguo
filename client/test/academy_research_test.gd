@@ -31,6 +31,7 @@ func _initialize() -> void:
 	var b := make_academy()
 	var general := RtsUnit.new()
 	general.kind = "general"
+	general.data = {"label": "郭嘉", "intelligence": 99, "strength": 24, "leadership": 95, "loyalty": 99}
 	var lab := Research.new(game)
 	check(families(lab) == [0, 1, 12, 16, 17, 23, 24], "Opening choices, in family order")
 	check(lab.options()[0].label == "斗鸡" and lab.options()[0].cost == {"gold": 40, "wood": 180},
@@ -74,6 +75,10 @@ func _initialize() -> void:
 	lab = Research.new(game, 1)
 	check(lab.completed_count() == 22 and lab.modifier(1) == 6 and lab.options().is_empty(), "Intermediate start and officer gate")
 	lab.officer = general
+	check(lab.officer_rating() == 85, "Officer score combines three attributes and loyalty")
+	general.data.loyalty = 0
+	check(lab.officer_rating() == 0, "Zero loyalty is not a missing value")
+	general.data.loyalty = 99
 	check(lab.has_officer() and lab.start(a, 1), "Appointed general opens advanced projects")
 	lab.advance(300 * STEP)
 	check(lab.modifier(1) == 12, "Second carry bonus stacks")
@@ -88,6 +93,7 @@ func _initialize() -> void:
 		lab.advance(STEP * task.ticks)
 	money = game.treasury
 	check(lab.can_upgrade() and lab.start(a, -1) and game.treasury == money - 600, "Second upgrade costs 600")
+	lab.officer = null
 	lab.advance(STEP * 2000)
 	check(lab.level == 2 and not lab.can_upgrade(), "Top level reached")
 	lab = Research.new(game, 2)
@@ -102,6 +108,11 @@ func _initialize() -> void:
 		lab.advance(STEP * task.ticks)
 	check(lab.completed_count() == 70 and lab.modifier(1) == 18 and lab.options().is_empty() and not lab.can_upgrade(),
 			"All 70 real slots complete, no phantom choices")
+	for item in lab.completed_projects():
+		var entry := lab.describe(item)
+		check(entry.name == item.label and not entry.effect.is_empty() and not entry.description.is_empty()
+				and ResourceLoader.exists("res://ui/assets/academy/topic_%02d.png" % lab.topic_id(item)),
+				"Original name, facts, history and icon for " + item.label)
 	game.player_name = "刘备"
 	lab = Research.new(game)
 	check(lab.options()[0].cost == {"gold": 26, "wood": 120}, "Faction quote truncates the discount")

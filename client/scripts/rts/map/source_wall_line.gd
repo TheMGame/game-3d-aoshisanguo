@@ -3,9 +3,12 @@ extends RefCounted
 
 const KIT := preload("res://assets/buildings/wall_segment/wall_kit_v3.glb")
 const WallJoint := preload("res://scripts/rts/map/source_wall_joint.gd")
+const TowerPassage := preload("res://scripts/rts/map/tower_passage.gd")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
 const GATE_APPROACH := 2.8
-const TOWER_SOCKET := Vector3(1.85, 0, 0.55)
+const TOWER_SOCKET := TowerPassage.SOCKET
+static var _wall_mesh: ArrayMesh
+static var _cap_mesh: ArrayMesh
 
 
 static func build(data: Dictionary) -> Dictionary:
@@ -16,9 +19,9 @@ static func build(data: Dictionary) -> Dictionary:
 		return result
 
 	var kit := KIT.instantiate()
-	var wall_mesh: Mesh = kit.get_node("Wall").mesh
-	var cap_mesh: Mesh = kit.get_node("JoinCap").mesh
-	var tower_mesh: Mesh = kit.get_node("Tower").mesh
+	if _wall_mesh == null:
+		_wall_mesh = WallJoint.widen(kit.get_node("Wall").mesh)
+		_cap_mesh = WallJoint.widen(kit.get_node("JoinCap").mesh)
 	var joints := _wall_joints(rows, data.models)
 	var segments: Array[Dictionary] = []
 	for i in rows.size():
@@ -48,11 +51,10 @@ static func build(data: Dictionary) -> Dictionary:
 				left = CityGate.LEFT_JOIN * CityGate.MODEL_SCALE
 				right = CityGate.RIGHT_JOIN * CityGate.MODEL_SCALE
 			else:
-				var visual := MeshInstance3D.new()
+				var visual := TowerPassage.create(kit.get_node("Tower").mesh, i == 0, i == rows.size() - 1)
 				visual.name = piece
-				visual.mesh = tower_mesh
-				visual.lod_bias = 8.0
-				visual.basis = frame
+				visual.basis = frame.scaled_local(Vector3(1, 1, TowerPassage.DEPTH_SCALE))
+				visual.position = frame.z * TowerPassage.PROJECTION
 				root.add_child(visual)
 				left = Vector3(-TOWER_SOCKET.x, 0, TOWER_SOCKET.z)
 				right = TOWER_SOCKET
@@ -88,10 +90,10 @@ static func build(data: Dictionary) -> Dictionary:
 				else (before.axis + segment.axis).normalized()
 			var right_normal: Vector3 = after.axis if not after.piece.is_empty() \
 				else (segment.axis + after.axis).normalized()
-			_add_wall(wall_mesh, cap_mesh, segment, segment.left, segment.right,
+			_add_wall(_wall_mesh, _cap_mesh, segment, segment.left, segment.right,
 				left_normal, right_normal, i == 0, i == segments.size() - 1)
 		elif i > 0 and not before.piece.is_empty():
-			_add_wall(wall_mesh, cap_mesh, segment, before.right,
+			_add_wall(_wall_mesh, _cap_mesh, segment, before.right,
 				segment.left, before.axis, segment.axis, false, false)
 	return result
 
@@ -102,7 +104,9 @@ static func _add_wall(source: Mesh, cap: Mesh, owner: Dictionary, left: Vector3,
 	if delta.x <= 0.02:
 		return
 	var axis := delta.normalized()
-	var frame := Basis(axis, Vector3.UP, Vector3(-axis.z, 0, axis.x))
+	# wall_kit_v3 has its high crenellations on local -Z. Turn the
+	# complete tile outward, swapping its end planes at the same time.
+	var frame := Basis(-axis, Vector3.UP, Vector3(axis.z, 0, -axis.x))
 	var to_local := frame.transposed()
 	if axis.dot(left_normal) < 0.65:
 		left_normal = axis
@@ -110,9 +114,10 @@ static func _add_wall(source: Mesh, cap: Mesh, owner: Dictionary, left: Vector3,
 		right_normal = axis
 	var visual := MeshInstance3D.new()
 	visual.name = "Wall"
+	visual.set_meta("deck_length", delta.length() / CityGate.MODEL_SCALE)
 	visual.mesh = WallJoint.fit_tiles(source, cap, delta.length() / CityGate.MODEL_SCALE,
-		to_local * left_normal, to_local * right_normal, close_left, close_right)
-	visual.transform = Transform3D(frame.scaled(Vector3.ONE * CityGate.MODEL_SCALE), left - owner.anchor)
+		to_local * -right_normal, to_local * -left_normal, close_right, close_left)
+	visual.transform = Transform3D(frame.scaled(Vector3.ONE * CityGate.MODEL_SCALE), right - owner.anchor)
 	owner.root.add_child(visual)
 
 

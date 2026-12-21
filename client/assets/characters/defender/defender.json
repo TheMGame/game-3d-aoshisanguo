@@ -1,5 +1,6 @@
 {
   "model": "defender_rigged.glb",
+  "mount": "../warhorse/warhorse.glb",
   "actions": [
     {
       "name": "idle",
@@ -207,6 +208,32 @@
       "name": "walk",
       "label": "持械步行",
       "reference": "防御武将 · 第 0 组 · 400749.png",
+      "stride": 0.876,
+      "duration": 0.5333333333333333,
+      "frames": 8,
+      "frame_times": [
+        0.0,
+        0.06666666666666667,
+        0.13333333333333333,
+        0.2,
+        0.26666666666666666,
+        0.3333333333333333,
+        0.4,
+        0.4666666666666667
+      ],
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 7,
+      "section": "步战",
+      "props": [
+        "guandao"
+      ]
+    },
+    {
+      "name": "run",
+      "label": "持械跑步",
+      "reference": "防御武将 · 第 0 组 · 400749.png · 跑步变体",
+      "stride": 2.16,
       "duration": 0.5333333333333333,
       "frames": 8,
       "frame_times": [
@@ -290,9 +317,29 @@
       "section": "骑姿",
       "props": [
         "guandao"
+      ]
+    },
+    {
+      "name": "mounted_walk",
+      "label": "策马飞驰",
+      "reference": "防御武将 · 第 9 组 · 400814.png",
+      "duration": 0.9333333333333333,
+      "frames": 7,
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8
       ],
-      "missing_props": [
-        "坐骑"
+      "frame_step": 0.03333333333333333,
+      "loop": true,
+      "direction": 7,
+      "section": "骑姿",
+      "props": [
+        "guandao"
       ]
     },
     {
@@ -314,9 +361,6 @@
       "section": "骑姿",
       "props": [
         "guandao"
-      ],
-      "missing_props": [
-        "坐骑"
       ]
     },
     {
@@ -336,9 +380,6 @@
       "section": "骑姿",
       "props": [
         "guandao"
-      ],
-      "missing_props": [
-        "坐骑"
       ]
     },
     {

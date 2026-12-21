@@ -24,6 +24,14 @@
     "shipyard": [9.84, 10.033, 10.033]
   },
   "models": {
+    "MODEL-000": { "source_pixels": [472, 291] },
+    "MODEL-004": { "source_pixels": [580, 470] },
+    "MODEL-006": { "source_pixels": [494, 313] },
+    "MODEL-038": { "source_pixels": [372, 237] },
+    "MODEL-043": { "source_pixels": [490, 312] },
+    "MODEL-136": { "source_pixels": [430, 294] },
+    "MODEL-181": { "source_pixels": [412, 354] },
+    "MODEL-217": { "source_pixels": [275, 274] },
     "MODEL-007": {
       "source_pixels": [
         641,

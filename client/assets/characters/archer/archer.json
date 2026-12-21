@@ -5,7 +5,7 @@
     {
       "name": "idle",
       "label": "持弓待机",
-      "reference": "弓兵 · 第 17–24 组",
+      "reference": "弓兵 · 第 17 组",
       "duration": 3.8,
       "frames": 8,
       "frame_times": [
@@ -28,9 +28,57 @@
       ]
     },
     {
+      "name": "idle_alt18",
+      "label": "持弓待机 · 单次提弓",
+      "reference": "弓兵 · 第 18–24 组",
+      "duration": 3.066666666666667,
+      "frames": 4,
+      "frame_times": [
+        0.0,
+        2.6666666666666665,
+        2.8,
+        2.933333333333333
+      ],
+      "frame_step": 0.03333333333333333,
+      "section": "步战",
+      "loop": true,
+      "direction": 7,
+      "props": [
+        "NativeBow",
+        "Quiver"
+      ]
+    },
+    {
       "name": "walk",
       "label": "持弓步行",
       "reference": "弓兵 · 第 0–7 组",
+      "stride": 0.764,
+      "duration": 0.8,
+      "frames": 8,
+      "frame_times": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7
+      ],
+      "frame_step": 0.03333333333333333,
+      "section": "步战",
+      "loop": true,
+      "direction": 7,
+      "props": [
+        "NativeBow",
+        "Quiver"
+      ]
+    },
+    {
+      "name": "run",
+      "label": "持弓跑步",
+      "reference": "弓兵 · 第 0–7 组 · 跑步变体",
+      "stride": 2.16,
       "duration": 0.8,
       "frames": 8,
       "frame_times": [
@@ -80,6 +128,30 @@
     {
       "name": "mounted_idle",
       "label": "骑姿持弓",
+      "reference": "弓兵 · 第 9–16 组",
+      "duration": 0.9333333333333333,
+      "frames": 7,
+      "frame_times": [
+        0.0,
+        0.13333333333333333,
+        0.26666666666666666,
+        0.4,
+        0.5333333333333333,
+        0.6666666666666666,
+        0.8
+      ],
+      "frame_step": 0.03333333333333333,
+      "section": "骑姿",
+      "loop": true,
+      "direction": 7,
+      "props": [
+        "NativeBow",
+        "Quiver"
+      ]
+    },
+    {
+      "name": "mounted_walk",
+      "label": "策马飞驰",
       "reference": "弓兵 · 第 9–16 组",
       "duration": 0.9333333333333333,
       "frames": 7,
@@ -257,5 +329,6 @@
       }
     },
     "NativeBow": {}
-  }
+  },
+  "mount": "../warhorse/warhorse.glb"
 }

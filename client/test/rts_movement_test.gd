@@ -37,13 +37,21 @@ func _run() -> void:
 	var start := _find_lane(map)
 	check(start.is_finite(), "Need a clear strip of ground in the city")
 	if start.is_finite():
+		# Each single-unit case needs a clear lane. The last reversal leaves
+		# the previous walker less than one collision radius from the start.
+		var origins := game.units.map(func(u): return u.position)
 		for unit in game.units.slice(0, 9):
 			if unit.kind == "worker" and unit != game.units[0]:
 				continue
 			_test_movement(unit, start)
+			unit.position = origins[game.units.find(unit)]
 		_test_queue(game.units[0], start)
+		game.units[0].position = origins[0]
 		_test_queue(game.units[6], start)
+		game.units[6].position = origins[6]
+		_test_worker_diagonal(map, game.units[0])
 		_test_group_click(ui, start)
+		game.units[0].position = origins[0]
 		_test_blocked(map, game.units[6], start)
 		_test_melee_stop(game.units[6], game.units[8], start)
 	ui.queue_free()
@@ -65,18 +73,51 @@ func _move(unit: RtsUnit, goal: Vector3, queued := false) -> void:
 	check(game.command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, 0, goal), queued), unit.kind + " move command")
 
 
+func _marching(unit: RtsUnit) -> bool:
+	# Fast infantry play the run clip for the same walk order.
+	var clip := "run" if unit.kind in ["swordsman", "spearman", "archer"] else "walk"
+	return unit._model.current_action == "walk" and unit._model.anim.current_animation == clip
+
+
+func _test_worker_diagonal(map: RtsRegion, worker: RtsUnit) -> void:
+	for y in range(20, 80):
+		for x in range(20, 90):
+			if not map.is_free(Rect2i(x, y, 9, 9)):
+				continue
+			worker.position = map.cell_center(Vector2i(x, y))
+			worker.cargo_material = 24
+			worker.material_kind = "wood"
+			var goal := map.cell_center(Vector2i(x + 8, y + 8))
+			_move(worker, goal)
+			var ticks := 0
+			var moving := true
+			while not worker.orders.is_empty() and ticks < 400:
+				var before := worker.position
+				game.advance(Opening.STEP_SECONDS)
+				moving = moving and worker.position.x > before.x and worker.position.z > before.z
+				ticks += 1
+			check(ticks == 365 and worker.position == goal, "Eight loaded diagonals in 365 ticks")
+			check(moving, "Loaded diagonal advances on every tick")
+			worker.clear_orders()
+			worker.cargo_material = 0
+			worker.material_kind = ""
+			return
+	check(false, "Need a clear diagonal in the city")
+
+
 func _test_movement(unit: RtsUnit, start: Vector3) -> void:
 	unit.position = start
 	var goal := start + Vector3.RIGHT * 8
 	_move(unit, goal)
 	game.advance(DT)
-	check(unit._model.anim.current_animation == "walk", unit.kind + " starts walking")
+	check(_marching(unit), unit.kind + " starts walking")
 	for i in 100:
 		game.advance(DT)
 		if unit.orders.is_empty():
 			break
 	check(unit.orders.is_empty() and is_equal_approx(unit.position.x, goal.x), unit.kind + " arrives")
-	check(unit._model.anim.current_animation == "idle" and unit.intent.is_empty(), unit.kind + " idles on arrival")
+	# A second simulation tick can already have run the idle scan for enemies.
+	check(unit._model.anim.current_animation == "idle" and unit.intent in ["", "闲置"], unit.kind + " idles on arrival")
 	unit._model.anim.advance(0.3)
 	check(unit._model.anim.current_animation == "idle" and unit._model.anim.is_playing(), unit.kind + " idle continues after blending")
 
@@ -115,7 +156,7 @@ func _test_queue(unit: RtsUnit, start: Vector3) -> void:
 		game.advance(DT)
 		if unit.orders.size() == 1:
 			break
-	check(unit.orders.size() == 1 and unit._model.anim.current_animation == "walk", unit.kind + " keeps walking between waypoints")
+	check(unit.orders.size() == 1 and _marching(unit), unit.kind + " keeps walking between waypoints")
 	var active := unit.orders.front() as RtsOrder
 	_move(unit, start + Vector3.LEFT, true)
 	_move(unit, start + Vector3.RIGHT * 6.1)

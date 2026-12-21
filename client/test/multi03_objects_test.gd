@@ -50,9 +50,11 @@ func _run() -> void:
 			if int(row.class_index) in [37, 38]:
 				if row.class_index == 38:
 					var gate := instance.get_node_or_null("Gate") as CityGate
-					_check(gate != null and gate.has_node("Gatehouse/gate") and gate.is_open
+					_check(gate != null and gate.has_node("Gatehouse/gate") and not gate.is_open
+						and not gate.locked and gate.left_door.basis.is_equal_approx(Basis.IDENTITY)
+						and gate.right_door.basis.is_equal_approx(Basis.IDENTITY)
 						and gate.scale.is_equal_approx(Vector3.ONE * CityGate.MODEL_SCALE),
-						"Split gatehouse and doors at uniform scale")
+						"Gatehouse and closed, unlocked doors at uniform scale")
 					if gate != null:
 						_check_v3_material(gate.get_node("Gatehouse/gate"))
 						_check_v3_material(gate.left_door)

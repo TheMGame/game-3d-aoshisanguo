@@ -1,6 +1,7 @@
 extends SceneTree
 ## Real academy completions and combat, including conversion from worker to soldier.
 const Research := preload("res://scripts/rts/economy/academy_research.gd")
+const Arsenal := preload("res://scripts/rts/economy/arsenal_production.gd")
 
 var checks := 0
 var failures := 0
@@ -77,7 +78,61 @@ func _run() -> void:
 			and combat._damage(soldier, enemy) == 20, "Training applies military research to fixed attacks")
 	soldier.research = null
 	check(soldier.data.damage == 12 and soldier.sight_radius() == 12, "Removing research restores base values")
+	_check_equipment(game, academy, research, combat, attacker, enemy)
 	for node in [attacker, enemy, general, soldier, academy, game]:
 		node.free()
 	print("Army research: %d/%d checks passed" % [checks - failures, checks])
 	quit(1 if failures else 0)
+
+
+func _check_equipment(game: RtsMatch, academy: RtsStructure, research: Research,
+		combat: RtsCombat, attacker: RtsUnit, enemy: RtsUnit) -> void:
+	var stats := {"model": "ballista", "hp": 600, "damage": 40, "speed": 2.6,
+			"range": 12.0, "min_range": 2.5, "period": 2.3, "seconds": 24.0,
+			"cost": {"gold": 30, "wood": 100, "iron": 50}}
+	game.config = {"units": {"ballista": stats}}
+	var site := RtsStructure.new()
+	site.kind = "arsenal"
+	site.progress = 1.0
+	game.structures.append(site)
+	check(Arsenal.enqueue(game, site) and Arsenal.enqueue(game, site), "Prepay two vehicles")
+	Arsenal.advance(game, site, 1.0)
+	check(site.queue[0].remaining == 23.0, "No research keeps the base rate")
+	game.research = Research.new(game, 1)
+	Arsenal.advance(game, site, 1.0)
+	check(is_equal_approx(site.queue[0].remaining, 21.8), "First 25 percent adds two whole work points")
+	game.research = research
+	Arsenal.advance(game, site, 1.0)
+	check(is_equal_approx(site.queue[0].remaining, 20.3), "Two tiers add five work points")
+	var vehicle := RtsUnit.new()
+	root.add_child(vehicle)
+	vehicle.research = research
+	vehicle.configure("ballista", 0, 0, stats)
+	check(is_equal_approx(vehicle.travel_speed(), 4.6) and combat._damage(vehicle, enemy) == 48
+			and vehicle.sight_radius() == 14 and vehicle.data.range == 14,
+			"New ballista uses two equipment tiers independently of three army tiers")
+	attacker.data.damage = 100
+	attacker.kind = "archer"
+	check(combat._damage(attacker, vehicle) == 95, "Equipment shield resists arrows")
+	attacker.kind = "swordsman"
+	check(combat._damage(attacker, vehicle) == 97, "Equipment armour resists melee")
+	for family in range(7) + range(16, 22):
+		if research.start(academy, family):
+			research.advance(research.current(academy).ticks * Research.STEP)
+		else:
+			check(false, "Start research family %d" % family)
+	Arsenal.advance(game, site, 1.0)
+	check(is_equal_approx(site.queue[0].remaining, 18.5) and site.queue[0].duration == 24.0
+			and site.queue[1].remaining == 24.0, "New technology advances only the active vehicle")
+	vehicle.refresh_research()
+	vehicle.refresh_research()
+	check(is_equal_approx(vehicle.travel_speed(), 5.6) and combat._damage(vehicle, enemy) == 52
+			and vehicle.sight_radius() == 15 and vehicle.data.range == 15 and vehicle.data.min_range == 2.5
+			and vehicle.research_defense(true) == 8 and vehicle.research_defense(false) == 4
+			and is_equal_approx(vehicle.data.period, 2.3 + 3 * Research.STEP), "Equipment refresh is idempotent")
+	vehicle.research = null
+	check(vehicle.data.damage == 40 and vehicle.data.period == 2.3 and vehicle.sight_radius() == 12
+			and vehicle.research_defense(true) == 0, "Removing equipment research restores base stats")
+	game.structures.erase(site)
+	site.free()
+	vehicle.free()

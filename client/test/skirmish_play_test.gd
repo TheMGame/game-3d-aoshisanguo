@@ -41,6 +41,7 @@ func _run() -> void:
 	setup.preferences = "user://skirmish-play-tests.cfg"
 	root.add_child(setup)
 	setup.lobby.select_map(2)
+	setup.lobby._select_terrain("--terrain-3d" in OS.get_cmdline_user_args())
 	setup.lobby.options.merge({"ai": 3, "cities": 4, "color": 5, "portrait": 2}, true)
 	ui = setup.configured_match()
 	setup.queue_free()
@@ -77,7 +78,7 @@ func _run() -> void:
 	for i in 1000:
 		game.step_recruit(arch)
 	check(game.worker_count() == 8 and arch.queue.size() == 6, "Full population pauses recruitment")
-	check(game._recruit_warning == "民居不足。", "Population warning")
+	check(game._recruit_warning == "民夫名额已满（8/8）。", "The full worker queue reports the population cap")
 	hud._toggle_stock()
 	ui._refresh_text()
 	check(hud.opening._stock.visible, "Six resource drawer")
@@ -106,7 +107,7 @@ func _run() -> void:
 		game.advance(0.2)
 		if village.side == 0:
 			break
-	check(village.side == 0 and village._village_flag.visible and troops.all(func(u): return u.map_index == 1), "Walk through gate and occupy village")
+	check(village.side == 0 and village.visible and troops.all(func(u): return u.map_index == 1), "Walk through gate and occupy village")
 	ui._refresh_text()
 	click(hud.treasury_button)
 	check(hud.ledger.visible and hud.ledger.entries.size() == 2, "Tax ledger includes occupied village")

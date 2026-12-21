@@ -1,242 +1,319 @@
 extends Control
-## The academy uses the same 800 x 600 logical coordinates as the worker HUD.
+## Academy paper and commands are positioned in the 800 × 600 HUD space.
 const Rules := preload("res://scripts/rts/buildings/construction_rules.gd")
 const Research := preload("res://scripts/rts/economy/academy_research.gd")
 const Art := preload("res://ui/rts/worker_art.gd")
-const GROUPS := ["", "生产能力", "作战人员能力", "战备能力", "高级战备"]
-const UPGRADE := 5
-const OFFICER := 6
-const INK := Color("#5a210c")
-const RED := Color("#99260e")
-const EFFECTS := {
-	0: "民夫移动速度", 1: "民夫负重", 2: "民夫生命", 3: "每块田的谷物产量",
-	4: "每圈生肉产量", 5: "作坊生产速度", 8: "建筑视野", 9: "建筑耐久",
-	11: "军队移动速度", 12: "军队攻击", 13: "盾防护力", 14: "甲防护力", 15: "军队视野与弓兵射程",
-}
+const DIR := "res://ui/assets/academy/"
+const OVERVIEW := 0
+const DEMOLISH := 5
+const INK := Color("#69210d")
+const COMMAND := Vector2(35, 35)
+const CARD := Vector2(40, 40)
+
 var game: RtsMatch
 var site: RtsStructure
 var research: Research
-var category := 1
+var category := OVERVIEW
 var selected := {}
+var detail := preload("res://ui/rts/academy_detail.gd").new()
+var hint := preload("res://ui/rts/academy_hint.gd").new()
 var _revision := -1
-var _buttons: Array[Button] = []
 var _tabs: Array[Button] = []
+var _buttons: Array[Button] = []
+var _choices: Array[Dictionary] = []
 var _action: Button
-var _hint := ""
+var _back: Button
+var _stop: Button
+var _demolish: Button
+var _upgrade_price := {}
+var _anchor: Vector2
+var _columns := 5
+var _page := 0
+var _images := {}
 
 
-func configure(match_game: RtsMatch) -> void:
+func _image(id: String) -> Texture2D:
+	if not _images.has(id):
+		_images[id] = load(DIR + id + ".png")
+	return _images[id]
+
+
+func _topic(item: Dictionary) -> Texture2D:
+	return _image("topic_%02d" % research.topic_id(item))
+
+
+func configure(match_game: RtsMatch, hud: Control) -> void:
 	game = match_game
 	research = game.research
-	position = Vector2(258, 24)
-	size = Vector2(298, 131)
-	mouse_filter = MOUSE_FILTER_STOP
-	var icons := ["farm", "barracks", "arsenal", "shipyard"]
-	for i in 6:
-		var tab := _button("", Rect2(0, 0, 35, 35), _change.bind(i + 1))
-		if i < 4:
-			tab.icon = load("res://ui/assets/construction/%s.png" % icons[i])
-			tab.expand_icon = true
-			tab.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			tab.tooltip_text = GROUPS[i + 1]
-		else:
-			tab.text = "升级" if i == 4 else "任命"
-			tab.tooltip_text = "升级翰林院" if i == 4 else "任命科技官"
-		_tabs.append(tab)
-	_action = _button("研究", Rect2(223, 94, 72, 29), _confirm)
-	_action.name = "Confirm"
+	position = Vector2(260, 25)
+	mouse_filter = MOUSE_FILTER_IGNORE
 	hide()
+	add_child(hint)
+	hint.z_index = 1
+	hud.add_child(detail)
+	detail.configure()
+	if research == null:
+		return
+	for i in range(1, 5):
+		_tabs.append(_command("group_%d" % i, _open.bind(i)))
+	_tabs.append(_command("upgrade", _upgrade, _upgrade_price))
+	_tabs[4].gui_input.connect(_blocked_upgrade)
+	_action = _command("confirm", _confirm)
+	_back = Art.button(self, "back", Vector2.ZERO, COMMAND, _open.bind(OVERVIEW), "", true)
+	_stop = Art.button(self, "stop", Vector2.ZERO, COMMAND, _cancel, "", true)
+	_demolish = Art.icon_button(self, "demolish", _image("demolish"), Vector2.ZERO, Vector2(20, 20),
+			_open.bind(DEMOLISH), "")
+	hint.watch(_back, "取消")
+	hint.watch(_stop, research.messages.stop)
+	hint.watch(_demolish, "拆除")
+
+
+func _command(id: String, callback: Callable, price := {}) -> Button:
+	var button := Art.icon_button(self, id, _image(id), Vector2.ZERO, COMMAND, callback, "", true)
+	hint.watch(button, research.messages[id], price)
+	return button
 
 
 func layout(commands: Vector2) -> void:
+	if research == null:
+		return
+	size = Vector2(maxf(300, commands.x - position.x - 10), 133)
+	_anchor = commands - position + Vector2(1, 0)
 	for i in _tabs.size():
-		_tabs[i].position = commands - position + Vector2(37 * (i % 2), 37 * floori(i / 2.0))
+		_tabs[i].position = _anchor + Vector2(37 * (i % 2), 37 * floori(i / 2.0))
+	_action.position = _anchor
+	_stop.position = _anchor
+	_demolish.position = Vector2(_anchor.x - 36, 103)
+	_position_back()
+	var columns := maxi(5, floori((size.x - 75) / 45.0))
+	if columns != _columns:
+		_columns = columns
+		_page = 0
+		_revision = -1
 
 
-func _button(caption: String, rect: Rect2, callback: Callable) -> Button:
-	var b := Button.new()
-	b.text = caption
-	b.focus_mode = FOCUS_NONE
-	b.position = rect.position
-	b.size = rect.size
-	b.clip_text = true
-	b.toggle_mode = true
-	b.add_theme_font_size_override("font_size", 12)
-	for state in ["normal", "hover", "pressed", "hover_pressed"]:
-		var skin := StyleBoxFlat.new()
-		skin.set_content_margin_all(1)
-		skin.set_border_width_all(1)
-		skin.bg_color = Color("#542c16") if state == "normal" else Color("#863718")
-		skin.border_color = Color("#a96e34") if state == "normal" else Color("#ffda63")
-		b.add_theme_stylebox_override(state, skin)
-		b.add_theme_color_override("font_" + ("color" if state == "normal" else state + "_color"), Color("#ffe3a2"))
-	b.pressed.connect(callback)
-	add_child(b)
-	return b
+func _position_back() -> void:
+	_back.position = _anchor + Vector2(37 if _action.visible else 0, 0)
 
 
 func sync(building: RtsStructure) -> void:
-	visible = building != null
+	visible = building != null and research != null
 	if site != building:
+		hint.clear()
+		detail.hide()
 		site = building
-		category = 1
+		category = OVERVIEW
+		_page = 0
 		_revision = -1
 	if not visible:
 		return
 	if _revision != research.revision:
 		_rebuild()
+	if not _choices.is_empty():
+		_check_funds()
 	if not research.current(site).is_empty():
 		queue_redraw()
 
 
-func _change(next: int) -> void:
-	if game.paused or game.finished:
+func _idle() -> bool:
+	return visible and not detail.visible and not game.paused and not game.finished \
+			and is_instance_valid(site) and site.side == 0 and site.is_complete() and research.current(site).is_empty()
+
+
+func _open(group: int) -> void:
+	if not _idle():
 		return
-	category = next
+	category = group
+	_page = 0
 	_rebuild()
 
 
 func _rebuild() -> void:
 	_revision = research.revision
-	_hint = ""
+	hint.clear()
+	var prior := selected
 	selected = {}
+	_choices.clear()
 	for b in _buttons:
 		remove_child(b)
 		b.queue_free()
 	_buttons.clear()
-	var task := research.current(site)
-	for i in _tabs.size():
-		_tabs[i].set_pressed_no_signal(task.is_empty() and i == category - 1)
-		_tabs[i].disabled = not task.is_empty()
-	_tabs[4].material = null if research.can_upgrade() else Art.gray()
-	_action.show()
-	_action.set_pressed_no_signal(false)
-	if not task.is_empty():
-		_action.text = "取消"
-		_action.tooltip_text = "中止当前课题并退回全部费用"
-		queue_redraw()
-		return
-	if category == OFFICER:
-		_action.text = "返回"
-		_action.tooltip_text = "返回生产能力"
-		for unit in game.units:
-			if unit.side == 0 and unit.alive and unit.kind == "general":
-				var b := _choice(unit.data.label, _appoint.bind(unit))
-				b.set_pressed_no_signal(unit == research.officer)
-		_hint = "点击武将任命科技官，主持中、高级研究。" if not _buttons.is_empty() else "当前没有可以任命的武将。"
-	elif category == UPGRADE:
-		if research.level == Research.MAX_LEVEL:
-			_hint = "翰林院已达最高等级。"
-		else:
-			selected = research.upgrade_option()
-			_hint = "本级研究满四项后可以升级。"
-			if research.can_upgrade():
-				_hint = "可建枪兵营、弓兵营、精锐兵营等。" if research.level == 0 else "建成作坊后可开设市场。"
-			elif research.tier_count() >= Research.REQUIRED:
-				_hint = "其他翰林院正在升级。"
-		_action.visible = research.can_upgrade()
-		_action.text = "升级"
-		_action.tooltip_text = "提升全势力的科技等级"
-	else:
-		for item in research.options():
-			if item.group != category:
-				continue
-			var b := _choice(item.label, _select.bind(item, _buttons.size()))
-			b.name = "Topic%d" % item.family
-			b.tooltip_text = _effect(item)
-			if selected.is_empty():
-				_select(item, 0)
-		if _buttons.is_empty():
-			_hint = "暂无可研究的课题，请查看其他领域。"
-			if research.level > 0 and not research.has_officer():
-				_hint = "请在右侧任命科技官，开展高阶研究。"
-			elif research.can_upgrade():
-				_hint = "本级已研满四项，可以升级翰林院。"
-			_action.hide()
-		_action.text = "研究"
-		_action.tooltip_text = "支付费用并开始研究"
+	var busy := not research.current(site).is_empty()
+	if busy:
+		category = OVERVIEW
+		_page = 0
+	var overview := category == OVERVIEW and not busy
+	for tab in _tabs:
+		tab.visible = overview
+	_tabs[4].visible = overview and research.level < Research.MAX_LEVEL
+	_tabs[4].disabled = not research.can_upgrade()
+	_tabs[4].material = Art.gray() if _tabs[4].disabled else null
+	if _tabs[4].visible:
+		_upgrade_price.gold = research.upgrade_option().cost.gold
+	_demolish.visible = overview
+	_stop.visible = busy
+	_action.visible = category == DEMOLISH
+	_back.visible = category != OVERVIEW
+	if overview:
+		_completed()
+	elif not busy and category != DEMOLISH:
+		_topics(prior)
+	_position_back()
 	queue_redraw()
 
 
-func _choice(label: String, callback: Callable) -> Button:
-	var slot := _buttons.size()
-	var b := _button(label, Rect2((slot % 4) * 75, 21 + floori(slot / 4.0) * 25, 72, 23), callback)
-	b.set_pressed_no_signal(false)
-	_buttons.append(b)
-	return b
+func _card(id: String, icon: Texture2D, at: Vector2, caption: String, callback: Callable, cost := {}) -> Button:
+	var button := Art.icon_button(self, id, icon, at, CARD, callback, "")
+	hint.watch(button, caption, cost)
+	_buttons.append(button)
+	return button
 
 
-func _select(item: Dictionary, index: int) -> void:
-	selected = item
-	for i in _buttons.size():
-		_buttons[i].set_pressed_no_signal(i == index)
+func _completed() -> void:
+	var items := research.completed_projects()
+	var count := _columns * 2
+	# A full last slot is replaced by the arrow. The displaced item opens the next page.
+	var first := _page * (count - 2)
+	var more := items.size() >= first + count
+	if _page > 0:
+		_card("previous", _image("prev"), Vector2(3, 0), "上一页", _turn.bind(-1))
+		first += 1
+	var capacity := count - _buttons.size() - int(more)
+	for item in items.slice(first, first + capacity):
+		_card("Completed%d" % research.topic_id(item), _topic(item), _slot(), item.label, _inspect.bind(item))
+	if more:
+		_card("next", _image("next"), _slot(), "下一页", _turn.bind(1))
+
+
+func _slot() -> Vector2:
+	return Vector2(3 + 45 * (_buttons.size() % _columns), 45 * floori(_buttons.size() / float(_columns)))
+
+
+func _turn(delta: int) -> void:
+	if _idle():
+		_page += delta
+		_rebuild()
+
+
+func _inspect(item: Dictionary) -> void:
+	if _idle():
+		hint.clear()
+		detail.open(research.describe(item), _topic(item))
+
+
+func _topics(prior: Dictionary) -> void:
+	_choices = research.options().filter(func(item): return item.group == category)
+	var top := 79 if category == 1 else 75
+	for item in _choices:
+		var index := _buttons.size()
+		var button := _card("Topic%d" % item.family, _topic(item), Vector2(3 + 45 * index, top),
+				item.label, _select.bind(index), item.cost)
+		button.gui_input.connect(_blocked_topic.bind(index))
+		# The outline must stay white when the underlying project becomes unavailable.
+		button.draw.connect(_selection_border.bind(button, index))
+	if not _choices.is_empty():
+		_select(maxi(_choices.find(prior), 0))
+		_action.show()
+		_check_funds()
+
+
+func _selection_border(button: Button, index: int) -> void:
+	if _choices[index] == selected:
+		button.draw_rect(Rect2(Vector2.ZERO, CARD), Color.WHITE, false, 1)
+
+
+func _check_funds() -> void:
+	for i in _choices.size():
+		var blocked := not game.can_pay(site.map_index, _choices[i].cost)
+		if _buttons[i].disabled != blocked:
+			_buttons[i].disabled = blocked
+			_buttons[i].material = Art.gray() if blocked else null
+
+
+func _select(index: int) -> void:
+	selected = _choices[index]
+	for b in _buttons:
+		b.queue_redraw()
 	queue_redraw()
 
 
-func _appoint(person: RtsUnit) -> void:
-	if not game.paused and not game.finished and is_instance_valid(person) and person.alive and person.side == 0:
-		research.officer = person
-		game.notice.emit("%s已出任科技官。" % person.data.label)
-		_change(1)
+func _blocked_upgrade(event: InputEvent) -> void:
+	if _tabs[4].disabled and _idle() and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		game.notice.emit(Rules.research_hint(game))
+
+
+func _blocked_topic(event: InputEvent, index: int) -> void:
+	if _buttons[index].disabled and _idle() and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var item := _choices[index]
+		game.notice.emit("%s所需资源不足，%s。" % [item.label, game._missing_materials(site.map_index, item.cost)])
 
 
 func _confirm() -> void:
-	_action.set_pressed_no_signal(false)
-	if site == null or not visible or game.paused or game.finished:
+	if not _idle():
 		return
-	if not research.current(site).is_empty():
-		research.cancel(site)
-	elif category == OFFICER:
-		category = 1
-	elif not selected.is_empty():
-		if not research.start(site, selected.family):
-			return
-	_rebuild()
+	if category == DEMOLISH:
+		game.destroy_structure(site)
+		sync(null)
+	elif not selected.is_empty() and research.start(site, selected.family):
+		_rebuild()
 
 
-func _effect(item: Dictionary) -> String:
-	if item.family == Research.UPGRADE:
-		return "科技提升至" + Rules.LEVELS[item.slot + 1]
-	if EFFECTS.has(item.family):
-		var unit := "%" if item.family in [5, 13, 14] else ""
-		return "%s ＋%d%s" % [EFFECTS[item.family], item.amount, unit]
-	return "计入科研进度，相关装备功能尚未开放。"
+func _upgrade() -> void:
+	if _idle() and research.start(site, Research.UPGRADE):
+		_rebuild()
 
 
-func _line(value: String, x: int, y: int, width: int, color := INK) -> void:
-	draw_string(get_theme_default_font(), Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, width, 12, color)
+func _cancel() -> void:
+	if _stop.visible and is_instance_valid(site) and research.cancel(site):
+		_rebuild()
+
+
+func _line(value: String, x: int, y: int, width: int) -> void:
+	draw_string(get_theme_default_font(), Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, width, 12, INK)
 
 
 func _draw() -> void:
 	if not visible or not is_instance_valid(site):
 		return
 	var task := research.current(site)
-	var heading: String = "升级翰林院" if category == UPGRADE else ("科技官" if category == OFFICER else GROUPS[category])
 	if not task.is_empty():
-		heading = task.label
-	_line("%s · %s" % [Rules.LEVELS[research.level], heading], 1, 13, 204)
-	var count := "本级 %d/4" % research.tier_count() if research.level < 2 else "已研 %d" % research.completed_count()
-	_line(count, 220, 13, 77, RED)
-	if not task.is_empty():
-		_line(_effect(task), 0, 40, 294)
-		draw_rect(Rect2(0, 52, 294, 10), Color("#422410"))
-		draw_rect(Rect2(2, 54, 290 * task.progress, 6), Color("#65821a"))
-		_line("进度 %d%%　剩余 %.1f 秒" % [task.progress * 100, (task.ticks - task.elapsed_ticks) * Research.STEP], 0, 84, 295)
-		_line("取消后退回全部费用", 0, 113, 213)
+		_draw_task(task)
 		return
-	if not _hint.is_empty():
-		_line(_hint, 0, 84 if category == OFFICER else 41, 298)
-	if not selected.is_empty():
-		_line(_effect(selected), 0, 85, 297)
-		var x := 0
-		for id: String in selected.cost:
-			var amount: int = selected.cost[id]
-			var stock := game.treasury if id == "gold" else game.stocks[site.map_index].count(id)
-			draw_texture_rect(Art.texture(id), Rect2(x, 102, 15, 15), false)
-			_line(str(amount), x + 17, 114, 33, RED if amount > stock else INK)
-			x += 51
-		_line("%.1f 秒" % (selected.ticks * Research.STEP), x + 3, 114, 62)
-	var name_label: String = research.officer.data.label if research.has_officer() else "未任命"
-	var corner := _tabs[0].position
-	_line("科技官", int(corner.x) + 16, int(corner.y) + 125, 72, Color("#ffdc92"))
-	_line(name_label, int(corner.x) + 12, int(corner.y) + 142, 72, Color("#ffdc92"))
+	for b in _buttons:
+		draw_rect(Rect2(b.position + Vector2(3, 3), b.size), Color.BLACK)
+	if category == OVERVIEW:
+		_draw_officer()
+	elif category == DEMOLISH:
+		_line("您确定吗？", 3, 23, 290)
+	elif selected.is_empty():
+		_line(research.messages.empty, 3, 13, 290)
+	else:
+		var item := research.describe(selected)
+		_line(item.name, 0, 13, 290)
+		# Original descriptions wrap after twenty full-width Chinese characters.
+		var y := 20 if category == 1 else 16
+		draw_multiline_string(get_theme_default_font(), Vector2(0, y + 13), item.effect,
+				HORIZONTAL_ALIGNMENT_LEFT, 241, 12, 3, INK)
+
+
+func _draw_officer() -> void:
+	if research.has_officer():
+		draw_texture(_image("officer"), Vector2(3, 95))
+		_line(research.officer.data.label, 28, 110, 160)
+		draw_texture(_image("intellect"), Vector2(3, 115))
+		_line(str(research.officer_rating()), 28, 128, 128)
+	elif research.level > 0:
+		_line(research.messages.officer_required, 3, 109, 285)
+
+
+func _draw_task(task: Dictionary) -> void:
+	var upgrading: bool = task.family == Research.UPGRADE
+	var y := 35 if upgrading else 46
+	if upgrading:
+		_line(research.messages.upgrading, 3, 28, 290)
+	else:
+		draw_texture(_topic(task), Vector2(3, 0))
+		_line(task.label, 46, 13, 245)
+	draw_rect(Rect2(3, y, 120, 10), Color("#080c08"))
+	draw_rect(Rect2(4, y + 1, 118, 8), Color("#00046b"))
+	draw_rect(Rect2(4, y + 1, floori(118 * task.progress), 8), Color("#087908"))

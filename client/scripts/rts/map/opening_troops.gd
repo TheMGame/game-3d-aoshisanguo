@@ -13,11 +13,27 @@ const SOLDIERS := [
 const SOLDIER_SEQUENCE := [0, 2, 1, 2, 2, 2]
 
 
+## Columns 4–7 store intelligence, strength, leadership and initial loyalty
+## from STORYMAN.TBL +272/+274/+276/+266. Skirmishes start everyone at level 1.
+static func general_definitions(pool: Array, config: Dictionary, color: Color) -> Dictionary:
+	var people := {}
+	for row: Array in pool:
+		var model := "MODEL-%03d" % GENERAL_MODELS[int(row[2])]
+		var profile: Dictionary = config.profiles[model]
+		var stats := {"model_id": model, "label": str(row[1]).strip_edges(), "multi03_occlusion": true, "team_color": color,
+				"model": profile.character_asset, "hp": profile.hp, "display_scale": profile.display_scale,
+				"level": 1, "experience": 0, "intelligence": int(row[4]), "strength": int(row[5]),
+				"leadership": int(row[6]), "loyalty": int(row[7])}
+		stats.merge(config.get("commander_stats", {}))
+		people[int(row[0])] = stats
+	return people
+
+
 ## Each faction provides side, map, office, computer. Supply its designated city's
 ## first office anchor. An optional office_joint gives joint 8 relative to joint 0.
 ## search(map, center, mask) uses the original perimeter scan. create(entry) must
 ## update occupancy before returning. next_draw() supplies the shared CRT draw.
-## Ordered pool rows are [person ID, name, class, exclusion group].
+## The draw uses only the first four columns [person ID, name, class, exclusion group].
 static func populate(factions: Array, search: Callable, create: Callable, next_draw: Callable,
 		persons: Variant = null) -> Array[Dictionary]:
 	var pool: Array = persons if persons != null else JSON.parse_string(FileAccess.get_file_as_string(POOL_PATH))

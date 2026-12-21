@@ -1,13 +1,38 @@
 class_name RtsCombat
 extends RefCounted
 
+signal gate_hit(index: int, damage: float)
+signal general_fallen(person_id: int)
+signal sound_requested(event: int, map_index: int, point: Vector3)
+signal melee_struck(unit: RtsUnit, target: Node3D, point: Vector3)
+signal arrow_fired(map_index: int, origin: Vector3)
+signal bolt_fired(map_index: int, origin: Vector3)
+signal projectile_hit(map_index: int, point: Vector3, timber: bool)
+
+const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
+const CityWall := preload("res://scripts/rts/map/city_wall.gd")
 const COURT_THRESHOLD := 0.25
+const STONE_RANGE := 4.5
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
+const BOLT_INTERVAL := 3 * preload("res://scripts/rts/map/worker_clock.gd").STEP
+const ALERT_PERIOD := 26 * 12
+const STEP := preload("res://scripts/rts/map/worker_clock.gd").STEP
+const GENERAL_VOICES := {"warrior": 66, "defender": 66, "mystic": 68, "strategist": 67}
+# Horizontal weapon reach in unscaled model units at RtsUnit.CONTACT_FRAME.
+# A wall has no opposing fighter's body radius to bridge the remaining gap.
+const WEAPON_REACH := {
+	"swordsman": 1.36, "spearman": 1.96, "axeman": 1.07, "gold_spearman": 1.79,
+	"warrior": 1.99, "mystic": 1.52, "defender": 1.98, "strategist": 1.47,
+}
 
 var game: RtsMatch
 var claimants: Dictionary[RtsStructure, int] = {}
 var scouts_dispatched := false
+var alert_period := -1
 var _arrows: Array[Dictionary] = []
+var _melee_step := -1.0
+var _melee_slots: Dictionary[Vector3i, RtsUnit] = {}
+var _next_gap_check: Dictionary[RtsUnit, float] = {}
 
 
 func _init(match_game: RtsMatch) -> void:
@@ -20,14 +45,15 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 		return
 	var structure := order.target as RtsStructure
 	if structure != null and structure.kind == "village":
-		if opportunistic_attack(unit, delta):
-			return
-		if structure.side >= 0 and not _court_is_ready(structure):
-			_fight(unit, structure, delta, true)
-			return
-		if game.approach(unit, structure.occupied, delta):
-			unit.intent = "驻守村庄"
-			unit.play("idle")
+		if village_requires_attack(structure):
+			if structure.areas.is_empty():
+				_fight(unit, structure, delta, true)
+			else:
+				_assault_village(unit, structure, delta)
+		elif can_take_village(unit):
+			_enter_village(unit, structure, delta)
+		else:
+			unit.finish_order()
 		return
 	if structure != null and structure.kind == "office" and _court_is_ready(structure):
 		if game.approach(unit, structure.occupied, delta):
@@ -39,33 +65,236 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 
 
 func opportunistic_attack(unit: RtsUnit, delta: float) -> bool:
+	if unit.indoors or unit.data.get("damage", 0) <= 0:
+		return false
 	var target := unit.transient_target
-	if not _is_enemy(unit, target) or target.position.distance_to(unit.position) > 13.0:
+	var sight := unit.sight_radius()
+	var limit := sight * sight
+	if not _is_enemy(unit, target) or _sight_distance_squared(unit, target) > limit:
+		if unit.bow_target != null:
+			unit.cancel_bow()
 		target = null
-		var best := maxf(float(unit.data.range) + 1.0, 7.0)
+		var best := float(limit)
 		for candidate in game.units:
-			if not _is_enemy(unit, candidate):
+			if candidate.map_index != unit.map_index or candidate.side == unit.side:
 				continue
-			var distance := unit.position.distance_to(candidate.position)
-			if distance < best:
+			var distance := _sight_distance_squared(unit, candidate)
+			if distance <= best and game.can_target_unit(unit, candidate):
 				target = candidate
 				best = distance
 		unit.transient_target = target
 	if target == null:
+		unit.contact_target = null
 		return false
 	_fight(unit, target, delta, false)
 	return unit.transient_target != null
 
 
-func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool) -> void:
+func _sight_distance_squared(unit: RtsUnit, target: Node3D) -> float:
+	var offset := target.position - unit.position
+	if target is RtsUnit and target.on_wall():
+		offset.y = 0.0
+	return offset.length_squared()
+
+
+func defend_wall(unit: RtsUnit, delta: float) -> void:
+	if not unit.on_wall() or not unit.alive or game.paused or game.finished or unit.data.get("damage", 0) <= 0:
+		return
+	# The wall controller owns movement. An attack can never move its shooter
+	# to the ground, including when a target enters the ballista's blind zone.
+	var target: RtsUnit
+	if not unit.orders.is_empty():
+		var order := unit.orders[0]
+		if order.kind != RtsOrder.Kind.ATTACK:
+			return
+		target = order.target as RtsUnit
+		if not _wall_target(unit, target):
+			unit.finish_order()
+			if not unit.orders.is_empty():
+				return
+			target = null
+	if target == null:
+		target = unit.transient_target as RtsUnit
+		if not _wall_target(unit, target):
+			target = null
+			var best := INF
+			for candidate in game.units:
+				if candidate.map_index != unit.map_index or candidate.side == unit.side:
+					continue
+				var distance := game._flat_distance(unit.position, candidate.position)
+				if distance < best and _wall_target(unit, candidate):
+					target = candidate
+					best = distance
+		unit.transient_target = target
+	if target == null:
+		unit.intent = "驻守城墙"
+		unit.play("idle")
+		return
+	if unit.bow_target != null and unit.bow_target != target:
+		unit.play("idle")
+	var stone := unit.kind not in RtsUnit.RANGED and not target.on_wall()
+	_attack(unit, target, target.position + Vector3.UP, delta, stone)
+
+
+func _wall_target(unit: RtsUnit, target: RtsUnit) -> bool:
+	if not is_instance_valid(target) or target.map_index != unit.map_index or target.side == unit.side:
+		return false
+	var distance := game._flat_distance(unit.position, target.position)
+	var maximum := float(unit.data.range) if unit.kind in RtsUnit.RANGED or target.on_wall() else STONE_RANGE
+	if distance > maximum or (unit.kind == "ballista" and distance < float(unit.data.min_range)):
+		return false
+	return game.can_target_unit(unit, target) and (target.on_wall() or _clear_to_wall(target.position, unit))
+
+
+func _clear_to_wall(ground: Vector3, top: RtsUnit) -> bool:
+	return game._gate_posts[top.map_index].battlements.clear_shot(top.position, ground)
+
+
+func _approach_wall(unit: RtsUnit, target: RtsUnit, delta: float) -> bool:
+	# Seek a firing position on this side only. Never path to the defender's
+	# ground cell or chase it through an open gate.
 	var region := game.maps[unit.map_index]
-	var aim: Vector3 = target.attack_point(unit.position) if target is RtsStructure else target.position + Vector3.UP
+	var wall: CityWall = game._gate_posts[unit.map_index].wall
+	var outside := wall.is_exterior(unit.position)
+	var minimum := float(unit.data.get("min_range", 0.0))
+	var maximum := float(unit.data.range)
+	var away := (unit.position - target.position).slide(Vector3.UP).normalized()
+	if away.is_zero_approx():
+		away = Vector3.BACK if outside else Vector3.FORWARD
+	var radius := clampf(game._flat_distance(unit.position, target.position), minimum + 0.8, maximum - 0.8)
+	var goals: Array[Vector2i] = [unit._goal]
+	for angle in [0.0, PI / 12, -PI / 12, PI / 6, -PI / 6, PI / 3, -PI / 3]:
+		goals.append(region.world_to_cell(target.position + away.rotated(Vector3.UP, angle) * radius))
+	for goal in goals:
+		if not region.is_open(goal) or goal == region.world_to_cell(unit.position):
+			continue
+		var point := region.cell_center(goal)
+		var distance := game._flat_distance(target.position, point)
+		if distance < minimum or distance > maximum or wall.is_exterior(point) != outside or not _clear_to_wall(point, target):
+			continue
+		var path := unit._route if goal == unit._goal and unit._index < unit._route.size() \
+				and region.is_open(unit._route[unit._index]) else region.route(unit.position, goal)
+		if path.is_empty() or path.any(func(cell): return wall.is_exterior(region.cell_center(cell)) != outside):
+			continue
+		unit.intent = "寻找射位"
+		return unit.walk(region, goal, delta) != RtsUnit.Walk.BLOCKED
+	return false
+
+
+func _begin_approaches() -> void:
+	if _melee_step != game.elapsed:
+		_melee_step = game.elapsed
+		_melee_slots.clear()
+
+
+## Reserve approaches only when close enough to join the front line. People
+## standing in range already occupy space in the crowd grid. These reservations
+## cover the time between choosing a gap and reaching it.
+func _melee_slot(unit: RtsUnit, enemy: RtsUnit, reach: float) -> Vector2i:
+	_begin_approaches()
+	var region := game.maps[unit.map_index]
+	var center := region.world_to_cell(enemy.position)
+	var target := Vector2(enemy.position.x, enemy.position.z)
+	var start := Vector2(unit.position.x, unit.position.z)
+	var extent := floori(reach + 0.5)
+	var width := 2 * extent + 1
+	var best := INF
+	var has_floor := false
+	var goal := Vector2i(-1, -1)
+	# Try the current route first, then look for the nearest free gap.
+	for i in range(-1, width * width):
+		var cell := unit._goal if i < 0 else center + Vector2i(i % width - extent, i / width - extent)
+		var at := Vector2(cell) + Vector2.ONE * 0.5
+		if cell == center or at.distance_squared_to(target) > reach * reach:
+			continue
+		var cost := at.distance_squared_to(start)
+		var point := Vector3(at.x, 0, at.y)
+		if cost >= best or not region.is_open(cell) or not region.clear_shot(point, enemy.position, Rect2i(center, Vector2i.ONE)):
+			continue
+		has_floor = true
+		var owner := _melee_slots.get(Vector3i(cell.x, unit.map_index, cell.y)) as RtsUnit
+		if owner != null and owner != unit:
+			continue
+		# A large target can partly cover the last cell. The movement solver
+		# stops at its rim, so only other units can block this approach.
+		if not region.crowd.is_free(unit, point, enemy):
+			continue
+		goal = cell
+		best = cost
+		if i < 0:
+			break
+	if not has_floor:
+		# A cornered target between grid centres may leave no neighbouring
+		# centre in range. Allow one final partial step up to the contact rim.
+		var key := Vector3i(center.x, unit.map_index, center.y)
+		if not _melee_slots.has(key) and region.crowd.is_free(unit, region.cell_center(center), enemy):
+			_melee_slots[key] = unit
+			return center
+	if goal.x < 0:
+		return goal
+	_melee_slots[Vector3i(goal.x, unit.map_index, goal.y)] = unit
+	# Guide reinforcements around the front line to a far-side gap.
+	var outward := Vector2(goal - center).normalized()
+	var relative := start - target
+	if relative.dot(outward) < -0.35:
+		var tangent := Vector2(-outward.y, outward.x)
+		var side := -1.0 if tangent.dot(relative) < 0.0 else 1.0
+		var corner := center + Vector2i((tangent * side * (reach + 1.5) + outward).round())
+		if region.is_open(corner) and region.clear_shot(region.cell_center(corner), enemy.position, Rect2i(center, Vector2i.ONE)):
+			return corner
+	return goal
+
+
+func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool, aim := Vector3.INF) -> void:
+	var region := game.maps[unit.map_index]
+	if not aim.is_finite():
+		aim = target.attack_point(unit.position) if target is RtsStructure else target.position + Vector3.UP
 	var contact := region.world_to_cell(aim)
 	var distance := Vector2(aim.x - unit.position.x, aim.z - unit.position.z).length()
+	if target is RtsUnit and target.on_wall():
+		if unit.kind in RtsUnit.RANGED and distance >= float(unit.data.get("min_range", 0.0)) \
+				and distance <= float(unit.data.range) and _clear_to_wall(unit.position, target):
+			_attack(unit, target, aim, delta)
+			return
+		unit.cancel_bow()
+		if unit.kind in RtsUnit.RANGED and _approach_wall(unit, target, delta):
+			return
+		if explicit:
+			game.blocked(unit)
+		else:
+			unit.transient_target = null
+		return
+	if distance < unit.data.get("min_range", 0.0):
+		_open_distance(unit, aim, delta)
+		return
+	var reach := float(unit.data.range)
+	var melee := target is RtsUnit and unit.kind not in RtsUnit.RANGED
+	if melee:
+		# Short weapons can touch the hull of a ballista without entering it.
+		reach = maxf(reach, unit.collision_radius() + target.collision_radius() + 0.04)
 	var clear := region.clear_shot(unit.position, aim, Rect2i(contact, Vector2i.ONE))
-	if distance > float(unit.data.range) or not clear:
+	if distance > reach or not clear:
 		unit.cancel_bow()
 		var step := region.nearest_open(aim, unit.position)
+		if melee and distance <= reach + 3.0:
+			var waiting := unit.contact_target == target and unit.intent == "等待接敌"
+			unit.contact_target = target
+			if waiting and distance <= reach + 1.5 and _next_gap_check.get(unit, 0.0) > game.elapsed:
+				return
+			if waiting:
+				_next_gap_check.erase(unit)
+			var slot := _melee_slot(unit, target, reach)
+			if slot.x >= 0:
+				step = slot
+			elif distance <= reach + 1.5 and clear:
+				# Retain the order and fill the next vacancy without asking
+				# A* to route every blocked soldier through the target.
+				unit.intent = "等待接敌"
+				unit.face(aim)
+				unit.play("idle")
+				_next_gap_check[unit] = game.elapsed + 0.18
+				return
+			unit.intent = "接敌"
 		var outcome := unit.walk(region, step, delta)
 		if outcome == RtsUnit.Walk.BLOCKED or (outcome == RtsUnit.Walk.ARRIVED and not clear):
 			if explicit:
@@ -73,9 +302,13 @@ func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool) -> void
 			else:
 				unit.transient_target = null
 		return
-	unit.intent = "攻击"
+	_attack(unit, target, aim, delta)
+
+
+func _attack(unit: RtsUnit, target: Node3D, aim: Vector3, delta: float, stone := false) -> void:
+	unit.intent = "投石防守" if stone else "攻击"
 	unit.face(aim)
-	if unit.kind == "archer" and unit.bow_target == target:
+	if unit.kind in RtsUnit.RANGED and unit.bow_target == target:
 		var origin := unit.draw_bow(aim, delta)
 		if origin.is_finite():
 			_shoot(unit, target, origin, aim)
@@ -84,14 +317,41 @@ func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool) -> void
 		# A melee unit may just have finished closing the distance between strikes.
 		if unit.kind == "archer" or unit._model.current_action in ["walk", "carry_walk"]:
 			unit.play("idle")
+		elif unit.kind not in RtsUnit.RANGED:
+			unit.strike(unit.cooldown)
 		return
 	unit.cooldown = float(unit.data.period)
-	if unit.kind == "archer":
+	if unit.kind in RtsUnit.RANGED:
 		if not unit.ready_bow(target, aim):
 			_shoot(unit, target, unit.position + Vector3.UP * 1.28, aim)
+	elif stone:
+		unit.strike()
+		_shoot(unit, target, unit.position + Vector3.UP * 1.35, aim, true)
 	else:
 		unit.strike()
-		_hit(target, _damage(unit, target))
+		var damage := _damage(unit, target)
+		if damage > 0.0:
+			melee_struck.emit(unit, target, aim)
+			if not target is RtsUnit:
+				sound_requested.emit(51, unit.map_index, aim)
+			elif target.kind != "worker":
+				sound_requested.emit(59 if target.kind == "ballista" else 52, unit.map_index, aim)
+			_hit(target, damage, false, unit.side)
+
+
+func _open_distance(unit: RtsUnit, aim: Vector3, delta: float) -> void:
+	unit.cancel_bow()
+	unit.intent = "拉开射距"
+	var region := game.maps[unit.map_index]
+	var away := (unit.position - aim).slide(Vector3.UP).normalized()
+	if away.is_zero_approx():
+		away = Vector3.BACK
+	for angle in [0.0, PI / 4, -PI / 4, PI / 2, -PI / 2]:
+		var at := aim + away.rotated(Vector3.UP, angle) * (float(unit.data.min_range) + 1.0)
+		var cell := region.world_to_cell(at)
+		if region.is_open(cell) and unit.walk(region, cell, delta) != RtsUnit.Walk.BLOCKED:
+			return
+	unit.play("idle")
 
 
 func _damage(unit: RtsUnit, target: Node3D) -> float:
@@ -104,66 +364,210 @@ func _damage(unit: RtsUnit, target: Node3D) -> float:
 		damage *= 0.5
 	elif target is RtsUnit and damage > 0.0:
 		# 46fb20 / 5ec750. Round down retained damage, then apply the minimum.
-		var defense: int = target.research_defense(unit.kind in ["archer", "worker"])
+		var ranged := unit.kind in RtsUnit.RANGED or unit.kind == "worker"
+		var defense: int = target.research_defense(ranged) + int(target.data.get("shield" if ranged else "armour", 0))
 		if defense > 0:
 			damage = maxf(1.0, floorf(damage * (100 - mini(defense, 100)) / 100.0))
 	return damage
 
 
-func _shoot(unit: RtsUnit, target: Node3D, origin: Vector3, aim: Vector3) -> void:
-	var flight := clampf(origin.distance_to(aim) / 22.0, 0.08, 0.32)
-	game.arrow(unit.map_index, origin, aim, flight)
-	_arrows.append({
-		"target": target, "map": unit.map_index, "side": unit.side,
-		"remaining": flight, "damage": _damage(unit, target),
-	})
+func _flight_time(origin: Vector3, aim: Vector3, stone := false) -> float:
+	if stone:
+		return clampf(origin.distance_to(aim) / 10.0, 0.36, 0.72)
+	return clampf(origin.distance_to(aim) / 22.0, 0.08, 0.32)
+
+
+static func wall_arc(origin: Vector3, aim: Vector3) -> float:
+	return 0.30 + absf(origin.y - aim.y) * 0.24
+
+
+func _shoot(unit: RtsUnit, target: Node3D, origin: Vector3, aim: Vector3, stone := false) -> void:
+	var flight := _flight_time(origin, aim, stone)
+	var bolt := unit.kind in ["crossbowman", "ballista"]
+	var high_target: bool = target is RtsUnit and target.on_wall()
+	var rise := 0.0
+	if high_target or unit.on_wall() or unit.garrison_gate != null:
+		rise = wall_arc(origin, aim)
+	# Only handheld crossbows use a burst. Ballistas fire one heavy bolt,
+	# and a stone replaces the melee hit entirely until it lands.
+	for i in (3 if unit.kind == "crossbowman" else 1):
+		var arrow := {
+			"target": target, "map": unit.map_index, "side": unit.side,
+			"remaining": flight, "damage": _damage(unit, target), "aim": aim,
+			"bolt": bolt, "origin": origin, "delay": BOLT_INTERVAL * i,
+		}
+		if unit.kind == "ballista":
+			arrow.heavy = true
+		if i > 0 and unit.garrison_gate != null:
+			# Only bolts still in the magazine depend on the gunner.
+			arrow.guard = unit
+		if high_target:
+			arrow.high_target = true
+		if rise > 0.0:
+			arrow.rise = rise
+		if stone:
+			arrow.stone = true
+			arrow.rise = rise + 0.56
+		_arrows.append(arrow)
+		if i == 0:
+			_launch(arrow)
+
+
+func _launch(arrow: Dictionary) -> void:
+	_show_projectile(arrow)
+	if arrow.get("stone", false):
+		sound_requested.emit(56, arrow.map, arrow.origin)
+		return
+	sound_requested.emit(57 if arrow.get("heavy", false) else 55, arrow.map, arrow.origin)
+	if arrow.bolt:
+		bolt_fired.emit(arrow.map, arrow.origin)
+	else:
+		arrow_fired.emit(arrow.map, arrow.origin)
+
+
+func restore_projectile_visuals() -> void:
+	# Restore only airborne shots. Pending bolts still launch on their own tick.
+	# Earlier saves lack a launch point but still contain the scheduled hit.
+	for arrow in _arrows:
+		if arrow.get("delay", 0.0) > 0.0 or not arrow.has("origin"):
+			continue
+		_show_projectile(arrow)
+
+
+func _show_projectile(arrow: Dictionary) -> void:
+	var stone: bool = arrow.get("stone", false)
+	var duration := _flight_time(arrow.origin, arrow.aim, stone)
+	var left := clampf(arrow.remaining / duration, 0.0, 1.0)
+	var point: Vector3 = arrow.aim.lerp(arrow.origin, left)
+	# A saved arc resumes at its true height. The remaining parabola's
+	# curvature scales with the square of the remaining fraction.
+	var rise: float = arrow.get("rise", 0.0)
+	point.y += 4.0 * rise * left * (1.0 - left)
+	if stone:
+		game.stone(arrow.map, point, arrow.aim, arrow.remaining, rise * left * left)
+	else:
+		game.arrow(arrow.map, point, arrow.aim, arrow.remaining, arrow.get("bolt", false),
+				arrow.get("heavy", false), rise * left * left)
 
 
 func tick_arrows(delta: float) -> void:
 	for i in range(_arrows.size() - 1, -1, -1):
 		var arrow := _arrows[i]
-		arrow.remaining -= delta
+		var travel := delta
+		if arrow.get("delay", 0.0) > 0.0:
+			if arrow.has("guard") and (not is_instance_valid(arrow.guard) or not arrow.guard.alive \
+					or arrow.guard.garrison_gate == null or arrow.guard.garrison_gate.broken):
+				_arrows.remove_at(i)
+				continue
+			arrow.delay -= delta
+			if arrow.delay > 0.000001:
+				continue
+			travel = maxf(0.0, -arrow.delay)
+			arrow.delay = 0.0
+			arrow.erase("guard")
+			_launch(arrow)
+		arrow.remaining -= travel
 		if arrow.remaining > 0:
 			continue
 		_arrows.remove_at(i)
+		if arrow.get("stone", false):
+			sound_requested.emit(69, arrow.map, arrow.aim)
 		var target: Node3D = arrow.target
-		if not is_instance_valid(target) or target.map_index != arrow.map or target.side == arrow.side:
+		if not is_instance_valid(target) or target.side == arrow.side or target.map_index != arrow.map:
+			continue
+		if arrow.get("high_target", false) and (not target is RtsUnit or not target.on_wall()):
+			continue
+		if target is CityGate:
+			if not target.broken:
+				projectile_hit.emit(arrow.map, arrow.aim, true)
+				_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side)
+				if arrow.get("bolt", false):
+					game.bolt_impact(arrow.map, arrow.aim)
+				else:
+					game.flash(arrow.map, arrow.aim, Color("#efad72"), 0.22)
 			continue
 		if (target is RtsUnit and target.alive and not target.indoors and not target.in_training) \
 				or (target is RtsStructure and not target.destroyed):
-			_hit(target, arrow.damage)
+			# Moving units keep their hit effect. Buildings receive it at the
+			# same surface the projectile flew to, not at the map anchor.
+			var impact: Vector3 = arrow.aim if target is RtsStructure else target.position + Vector3.UP * 0.8
+			projectile_hit.emit(arrow.map, impact, target is RtsStructure)
+			_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, impact)
 
 
 func _is_enemy(unit: RtsUnit, target: Node3D) -> bool:
 	if not is_instance_valid(target):
 		return false
 	if target is RtsUnit:
-		return target.alive and not target.in_training and not target.indoors and target.side != unit.side and target.map_index == unit.map_index
+		return target.map_index == unit.map_index and game.can_target_unit(unit, target)
 	if target is RtsStructure:
 		return not target.destroyed and target.side != unit.side and target.map_index == unit.map_index
 	return false
 
 
-func _court_is_ready(item: RtsStructure) -> bool:
+static func village_requires_attack(item: RtsStructure) -> bool:
+	# 0x42A1D0 uses strict comparison after integer division.
+	return item.side >= 0 and item.health >= floori(float(item.data.hp) / 3.0)
+
+
+static func can_take_village(unit: RtsUnit) -> bool:
+	return (unit.kind in RtsUnit.SOLDIERS or unit.kind in ["general", "commander"]) \
+			and unit.alive and not unit.in_training and not unit.indoors and unit.garrison_gate == null
+
+
+static func _court_is_ready(item: RtsStructure) -> bool:
 	return item.health <= float(item.data.hp) * COURT_THRESHOLD
 
 
-func _hit(target: Node3D, damage: float) -> void:
-	if target is RtsUnit:
+func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact := Vector3.INF) -> void:
+	if damage <= 0.0:
+		return
+	if target is CityGate:
+		if target.broken:
+			return
+		gate_hit.emit(target.map_index, damage)
+		if target.broken:
+			sound_requested.emit(50, target.map_index, target.global_position)
+			return
+	elif target is RtsUnit:
+		if not target.alive:
+			return
 		target.health -= damage
 		if target.health <= 0.0:
-			target.alive = false
-			target.clear_orders()
-			target.hide()
+			var voice := 65
+			if target.kind == "worker":
+				voice = 70
+			elif target.kind == "ballista":
+				voice = 50
+			elif target.kind in ["commander", "general"]:
+				voice = GENERAL_VOICES.get(target.data.model, 66)
+			target.fall(game.maps[target.map_index], game.elapsed, damage)
+			sound_requested.emit(voice, target.map_index, target.position)
+			if target.kind == "general" and target.has_meta("person_id"):
+				general_fallen.emit(target.get_meta("person_id"))
+			return
 	elif target is RtsStructure:
-		if target.kind in ["office", "village"]:
+		if target.kind == "village":
+			target.village_hits += 1
+			target.health = maxf(20.0, target.health - damage)
+		elif target.kind == "office":
 			target.health = maxf(float(target.data.hp) * COURT_THRESHOLD, target.health - damage)
 		else:
 			target.health -= damage
 			if target.health <= 0.0:
 				game.destroy_structure(target)
-	if target is RtsUnit or target is RtsStructure:
-		game.flash(target.map_index, target.position + Vector3.UP * 0.8, Color("#efad72"), 0.22)
+				sound_requested.emit(50, target.map_index, target.position)
+				return
+	# 0x4601E0: the first surviving local victim raises a global warning.
+	# The faction latch clears at the calendar boundary (0x45DFD4).
+	if attacker > 0 and target.side == 0:
+		var period := floori((game.elapsed + 0.000001) / (STEP * ALERT_PERIOD))
+		if period != alert_period:
+			alert_period = period
+			game.notice.emit("%s　你正遭受攻击！" % game.config.maps[target.map_index].label)
+			sound_requested.emit(89, target.map_index, target.global_position)
+	if bolt and (target is RtsUnit or target is RtsStructure):
+		game.bolt_impact(target.map_index, impact if impact.is_finite() else target.position + Vector3.UP * 0.8)
 
 
 func tick_capture(item: RtsStructure, delta: float) -> void:
@@ -187,26 +591,121 @@ func tick_capture(item: RtsStructure, delta: float) -> void:
 			game.end_match(true)
 
 
-func tick_village(item: RtsStructure, delta: float) -> void:
-	var occupying_side := -1
-	for unit in game.units:
-		if unit.kind == "worker" or not unit.alive or unit.map_index != item.map_index:
-			continue
-		if not item.occupied.grow(3).has_point(game.maps[item.map_index].world_to_cell(unit.position)):
-			continue
-		if occupying_side >= 0 and occupying_side != unit.side:
-			item.capture = 0.0
+func _village_in_range(unit: RtsUnit, site: RtsStructure, start: Vector3, aim: Vector3) -> bool:
+	if not aim.is_finite():
+		return false
+	var gap := game._flat_distance(start, aim)
+	var reach := float(unit.data.range)
+	if WEAPON_REACH.has(unit.data.model):
+		reach = minf(reach, WEAPON_REACH[unit.data.model] * unit._model.scale.x + 0.06)
+	if gap < unit.data.get("min_range", unit.collision_radius()) or gap > reach:
+		return false
+	return game.maps[unit.map_index].clear_shot(start, aim, site.occupied, site.areas)
+
+
+func _assault_village(unit: RtsUnit, site: RtsStructure, delta: float) -> void:
+	if unit.intent == "等待接敌":
+		if _next_gap_check.get(unit, 0.0) > game.elapsed:
 			return
-		occupying_side = unit.side
-	if occupying_side < 0 or occupying_side == item.side or (item.side >= 0 and not _court_is_ready(item)):
-		item.capture = 0.0
+		_next_gap_check.erase(unit)
+	var aim := site.attack_point(unit.position)
+	if _village_in_range(unit, site, unit.position, aim):
+		_attack(unit, site, aim, delta)
 		return
-	item.capture += delta
-	if item.capture >= float(game.config.capture_seconds):
-		item.occupy_village(occupying_side)
-		item.capture = 0.0
-		if occupying_side == 0:
-			game.notice.emit("你成功地占领了一个村庄！")
+	unit.cancel_bow()
+	var region := game.maps[unit.map_index]
+	_begin_approaches()
+	var goal := _village_slot(unit, site, region)
+	if goal.x < 0:
+		if not _next_gap_check.has(unit):
+			game.blocked(unit)
+			return
+		unit.intent = "等待接敌"
+		unit.face(site.position)
+		unit.play("idle")
+		return
+	_melee_slots[Vector3i(goal.x, unit.map_index, goal.y)] = unit
+	unit.intent = "接敌"
+	if unit.walk(region, goal, delta) == RtsUnit.Walk.BLOCKED:
+		game.blocked(unit)
+
+
+func _village_slot(unit: RtsUnit, site: RtsStructure, region: RtsRegion) -> Vector2i:
+	# A soldier may have to round the corner: some edges of the path mask
+	# are more than a sword's length away from the actual model.
+	var bounds := site.occupied.grow(1)
+	var start := region.world_to_cell(unit.position)
+	var candidates: Array[Vector2i] = []
+	var busy := false
+	for i in range(-1, bounds.get_area()):
+		var cell := unit._goal if i < 0 else bounds.position + Vector2i(i % bounds.size.x, i / bounds.size.x)
+		if not bounds.has_point(cell) or not region.is_open(cell):
+			continue
+		var point := region.cell_center(cell)
+		if not _village_in_range(unit, site, point, site.attack_point(point)):
+			continue
+		if _melee_slots.has(Vector3i(cell.x, unit.map_index, cell.y)) or not region.crowd.is_free(unit, point):
+			busy = true
+			continue
+		if i < 0:
+			return cell
+		candidates.append(cell)
+	candidates.sort_custom(func(a: Vector2i, b: Vector2i):
+		return a.distance_squared_to(start) < b.distance_squared_to(start))
+	for cell in candidates:
+		if not region.route(unit.position, cell).is_empty():
+			return cell
+	if busy:
+		_next_gap_check[unit] = game.elapsed + 0.18
+	return RtsEconomy.MISSING
+
+
+# 0x500B40 accepts a stopped soldier on any of the model's entry points.
+func _village_contact(unit: RtsUnit, item: RtsStructure, anchor: Vector2i) -> Vector2i:
+	var region := game.maps[item.map_index]
+	var contacts: Array = item.data.contacts
+	var goal := unit.approach_goal
+	if unit.approach_area == item.occupied and goal - anchor in contacts and region.is_open(goal):
+		return goal
+	var here := region.world_to_cell(unit.position)
+	if here - anchor in contacts and region.is_open(here):
+		return here
+	for offset: Vector2i in contacts:
+		if region.is_open(anchor + offset) and not region.route(unit.position, anchor + offset).is_empty():
+			return anchor + offset
+	return RtsEconomy.MISSING
+
+
+func _enter_village(unit: RtsUnit, item: RtsStructure, delta: float) -> void:
+	unit.cancel_bow()
+	unit.intent = "占领村庄"
+	var region := game.maps[item.map_index]
+	var anchor := region.world_to_cell(item.position)
+	if item.data.has("contacts"):
+		unit.approach_goal = _village_contact(unit, item, anchor)
+		unit.approach_area = item.occupied
+		if unit.approach_goal == RtsEconomy.MISSING:
+			game.blocked(unit)
+			return
+		var result := unit.walk(region, unit.approach_goal, delta)
+		if result == RtsUnit.Walk.BLOCKED:
+			game.blocked(unit)
+		if result != RtsUnit.Walk.ARRIVED:
+			return
+	elif not game.approach(unit, item.occupied, delta):
+		# The small mission layout has a solid rectangular foundation.
+		return
+	game.set_village_owner(item, unit.side)
+	var repair := floori(float(game.config.buildings.village.hp) * 0.5)
+	item.health = minf(item.data.hp, item.health + repair)
+	unit.finish_order()
+	if unit.orders.is_empty() and item.data.has("exit"):
+		var away := region.cell_center(anchor + Vector2i(item.data.exit))
+		unit.orders.append(RtsOrder.new(RtsOrder.Kind.MOVE, item.map_index, away))
+	if item.side == 0:
+		# The original notification (0x100171) calls it 村县. Its panel says 村庄.
+		game.notice.emit("你成功的占领了一个村县！")
+	game.village_captured.emit(item)
 
 
 func send_scouts() -> void:

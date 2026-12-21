@@ -4,6 +4,9 @@ const Catalog := preload("res://ui/rts/source_catalog.gd")
 const Study := preload("res://scripts/rts/map/source_model_study.gd")
 const ConstructionArt := preload("res://scripts/rts/map/source_construction_art.gd")
 const SourceMatch := preload("res://scripts/rts/map/multi03_opening.gd")
+const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
+const SaveDialog := preload("res://ui/rts/save_dialog.gd")
+const GATE_ID := "MODEL-051"
 @onready var source: SourceMatch = $Match
 var catalog := Catalog.new()
 var study: Node3D
@@ -16,10 +19,16 @@ var construction_panel := worker_hud.plans
 var group_bar := preload("res://ui/rts/control_groups.gd").new()
 var hand := preload("res://ui/rts/worker_cursor.gd").new()
 var sounds := preload("res://ui/rts/match_audio.gd").new()
-var editing_tax := false
+var _tax_target: RtsStructure
+var editing_tax: bool:
+	get:
+		return is_instance_valid(_tax_target) and _tax_target == selected_building and _can_edit_tax()
 var prop_id := ""
+var gate_members: Array[RtsUnit] = []
 var departing: RtsUnit
 var show_debug_controls := false
+var saves := preload("res://scripts/rts/save/save_store.gd").new()
+var save_dialog: SaveDialog
 var selected_plot: Dictionary = {}
 
 
@@ -45,7 +54,10 @@ func _ready() -> void:
 	add_child(hand)
 	hand.controller = self
 	work_order_accepted.connect(hand.confirm)
+	attack_order_accepted.connect(hand.confirm_pointer)
+	source.city_entered.connect(_follow_entry)
 	add_child(sounds)
+	sounds.general_greeting.connect(worker_hud.greeting.show_general)
 	sounds.configure(self)
 	var starting: Array[RtsUnit] = source.units.filter(func(u): return source.is_idle(u) and u.map_index == 0)
 	if source.skirmish.is_empty():
@@ -95,7 +107,7 @@ func play_rect() -> Rect2:
 func _pan(delta: float) -> void:
 	# The rightmost control group sits inside the edge scrolling zone.
 	var hovered := get_viewport().gui_get_hovered_control()
-	if hovered != null and group_bar.is_ancestor_of(hovered):
+	if worker_hud.opening.academy.detail.visible or (hovered != null and group_bar.is_ancestor_of(hovered)):
 		_edge_direction = Vector2.ZERO
 		source.camera_rig().stop_pan()
 		return
@@ -131,26 +143,148 @@ func _undo_worker_order() -> void:
 			unit.clear_orders()
 
 
+func _can_edit_tax() -> bool:
+	var site := selected_building
+	return (is_instance_valid(site) and (site == source.home or site.kind == "village")
+			and site.side == 0 and site.is_complete() and not site.destroyed)
+
+
 func _office_selected() -> bool:
-	return is_instance_valid(selected_building) and selected_building == source.home and selected_building.side == 0 and selected_building.is_complete() and not selected_building.destroyed
+	return _can_edit_tax() and selected_building == source.home
 
 
 func _edit_tax() -> void:
-	if not _office_selected():
+	if not _can_edit_tax():
 		return
-	office_panel.slider.value = source.tax_rate
-	editing_tax = true
+	_tax_target = selected_building
+	office_panel.slider.value = source.tax_rate if _tax_target == source.home else _tax_target.tax_rate
 	_refresh_text()
 
 
 func _finish_tax(apply: bool) -> void:
-	if apply and editing_tax and _office_selected():
-		source.commit_tax(int(office_panel.slider.value))
-	editing_tax = false
+	if apply and editing_tax:
+		source.commit_tax(int(office_panel.slider.value), null if _tax_target == source.home else _tax_target)
+	_tax_target = null
+	_refresh_text()
+
+
+func _key(event: InputEventKey) -> void:
+	var code := event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	# Preserve attack-move for selected troops and Z → A for construction.
+	if (code == KEY_A and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
+			and not _build_menu and not source.paused and not source.finished and selected_units.is_empty()
+			and _keys.find_key(code) in [null, "attack_move"]):
+		var academies := source.structures.filter(func(b):
+			return b.kind == "academy" and b.side == 0 and b.map_index == source.active_map and b.is_complete())
+		if not academies.is_empty():
+			var target: RtsStructure = academies[(academies.find(selected_building) + 1) % academies.size()]
+			_set_mode("")
+			_choose([], false)
+			selected_building = target
+			source.center_camera(target.position)
+			sounds.select_structure(target)
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
+	if code in [KEY_F2, KEY_F3] and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty():
+		if event.shift_pressed:
+			if not source.paused and source.can_view(code - KEY_F1):
+				_switch(code - KEY_F1)
+		else:
+			_open_saves(code == KEY_F2)
+		get_viewport().set_input_as_handled()
+		return
+	if (code == KEY_G and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
+			and not _build_menu and _keys.find_key(code) == null
+			and source.can_control_gate(source.active_map)):
+		_select_gate()
+		get_viewport().set_input_as_handled()
+		return
+	if ((code == _keys.barracks or (code == KEY_U and _keys.find_key(code) == null))
+			and _binding.is_empty() and not _build_menu and not source.paused
+			and not source.finished and not event.alt_pressed and not event.ctrl_pressed):
+		_select_barracks(code != _keys.barracks)
+		get_viewport().set_input_as_handled()
+		return
+	if (code == KEY_I and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
+			and not _build_menu and _keys.find_key(code) == null and not source.paused and not source.finished):
+		_select_inn()
+		get_viewport().set_input_as_handled()
+		return
+	super._key(event)
+
+
+func _select_barracks(elite := false) -> void:
+	var halls := source.structures.filter(func(site):
+		var wanted: bool = site.kind == "elite_barracks" if elite else site.kind in source.TRAINING
+		return wanted and site.is_complete() and site.side == 0 and site.map_index == source.active_map)
+	if halls.is_empty():
+		if elite:
+			_announce("本城尚无精锐兵营。建成刀兵营并达到中级科技后，选民夫按 Z、U 建造。")
+		elif _has_workers() and source.active_map == 0:
+			_set_mode("barracks")
+		else:
+			_announce("本城尚无兵营。选中民夫按 Z、W 建造刀兵营。")
+		return
+	var site: RtsStructure = halls[(halls.find(selected_building) + 1) % halls.size()]
+	_set_mode("")
+	_choose([], false)
+	selected_building = site
+	# Frame the roof and courtyard between the top bar and the order panel.
+	var cam := source.camera()
+	var center := site.position + Vector3.UP * float(site.data.height) * 0.5
+	var ray := cam.project_ray_normal(play_rect().get_center())
+	var focus := center + ray * ((site.position.y - center.y) / ray.y)
+	var offset := source.ground_point(play_rect().get_center()) - source.ground_point(size * 0.5)
+	source.center_camera(focus - offset)
+	sounds.select_structure(site)
+	_refresh_text()
+
+
+func _select_inn() -> void:
+	var sites := source.structures.filter(func(b): return b.kind == "inn" and b.side == 0 and b.is_complete())
+	if sites.is_empty():
+		if source.structures.any(func(b): return b.kind == "inn" and b.side == 0 and not b.destroyed):
+			_announce("客栈正在建造中。")
+			return
+		var reason := source.ConstructionRules.blocked_reason(source, "inn")
+		if reason.is_empty():
+			_announce("尚未建成客栈。选中民夫按 Z、I 建造。")
+		else:
+			_explain_plan("inn", reason)
+		return
+	var index := sites.find(selected_building)
+	if index < 0:
+		index = sites.find_custom(func(b): return not b.inn_hired and not b.inn_guests.is_empty())
+		index = maxi(index, 0)
+	else:
+		index = (index + 1) % sites.size()
+	var site: RtsStructure = sites[index]
+	_set_mode("")
+	_choose([], false)
+	if source.active_map != site.map_index:
+		_switch(site.map_index)
+	selected_building = site
+	source.center_camera(site.position)
+	sounds.select_structure(site)
 	_refresh_text()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(save_dialog):
+		return
+	var academy := worker_hud.opening.academy
+	if academy.detail.visible:
+		if event is InputEventMouseButton and event.pressed:
+			academy.detail.hide()
+		get_viewport().set_input_as_handled()
+		return
+	if academy.visible and academy._back.visible and not source.paused and event.is_pressed():
+		if ((event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT)
+				or (event is InputEventKey and KEY_ESCAPE in [event.keycode, event.physical_keycode])):
+			academy._back.pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
 	if not worker_hud.opening.pending_jobs.is_empty() and not source.paused and event.is_pressed():
 		if event is InputEventKey and not event.echo and event.keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]:
 			worker_hud.opening.finish_jobs(event.keycode != KEY_ESCAPE)
@@ -165,13 +299,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			worker_hud.ledger.hide()
 			get_viewport().set_input_as_handled()
 			return
-	if _has_workers() and source.active_map == 0 and not _build_menu and not source.paused and not source.finished:
+	if _has_workers() and not _build_menu and not source.paused and not source.finished:
 		if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed:
-			if event.physical_keycode == KEY_Z:
+			if event.physical_keycode == KEY_Z and source.active_map == 0:
 				_open_build_menu()
 				get_viewport().set_input_as_handled()
 				return
-			if event.physical_keycode == KEY_R:
+			if ((event.physical_keycode == KEY_R or event.keycode == KEY_R)
+					and (source.active_map == 0 or source.can_control_gate(source.active_map))):
 				_set_mode("repair")
 				get_viewport().set_input_as_handled()
 				return
@@ -198,20 +333,30 @@ func _unhandled_input(event: InputEvent) -> void:
 	super._unhandled_input(event)
 
 
+func _explain_plan(kind: String, reason: String) -> void:
+	_announce("%s暂不可建。%s。" % [source.config.buildings[kind].label, reason])
+	var hint := source.ConstructionRules.research_hint(source, kind)
+	if not hint.is_empty():
+		_announce(hint)
+
+
 func _set_mode(mode: String) -> void:
-	if mode.is_empty() or mode == "rally":
+	if mode == "rally" and prop_id == GATE_ID:
+		if source.can_control_gate(source.active_map):
+			order_mode = mode
+			_announce("左键选择城门集结点，右键取消。")
+	elif mode.is_empty() or mode == "rally":
 		super._set_mode(mode)
 	elif mode in source.BUILD_KINDS and _has_workers() and source.active_map == 0:
-		var missing := source.ConstructionRules.requirement(source, mode)
-		if not missing.is_empty():
+		var reason := source.ConstructionRules.blocked_reason(source, mode)
+		if not reason.is_empty():
 			super._set_mode("")
 			sounds.reject()
-			_announce("%s尚未解锁。需要%s。" % [source.config.buildings[mode].label, missing])
+			_explain_plan(mode, reason)
 			return
 		sounds.click()
 		_build_menu = true
 		super._set_mode(mode)
-		_announce("选择建造地点。")
 	elif mode == "attack_move" and not _has_workers() and not source.skirmish.is_empty():
 		super._set_mode(mode)
 	elif mode in ["collect", "repair"] and _has_workers():
@@ -231,15 +376,49 @@ func _stop() -> void:
 		sounds.select_unit(selected_units[0], true)
 
 
-func _return_cargo() -> void:
+func _abandon_work() -> void:
+	if source.paused or source.finished:
+		return
+	var workers := 0
+	var discarded := 0
 	for unit in selected_units:
-		if unit.kind != "worker" or unit.cargo_material == 0:
+		if not _selectable(unit) or unit.kind != "worker":
+			continue
+		var carried := unit.cargo_material + unit.cargo_food
+		if source.abandon_work(unit):
+			workers += 1
+			discarded += carried
+	if workers == 0:
+		return
+	_set_mode("")
+	sounds.click()
+	var result := "%d 名民夫已放弃工作" % workers
+	if discarded > 0:
+		result += "，丢弃 %d 份货物" % discarded
+	_announce(result + "。")
+	_refresh_text()
+
+
+func _return_cargo() -> void:
+	if source.paused or source.finished:
+		return
+	var accepted := false
+	var missing := false
+	for unit in selected_units:
+		if not _selectable(unit) or unit.kind != "worker" or unit.cargo_material == 0:
 			continue
 		var trip := source.economy.return_order(unit)
-		if trip != null:
-			source.command(unit, trip)
-		else:
-			_announce("本城没有可交货的牌楼或仓库。")
+		if trip == null:
+			missing = true
+		elif source.command(unit, trip):
+			accepted = true
+	if accepted:
+		_set_mode("")
+		_refresh_text()
+	if missing:
+		_announce("本城没有可交货的牌楼或仓库。")
+	elif not accepted:
+		_announce("所选民夫没有可交回的货物。")
 
 
 func _switch(index: int) -> void:
@@ -253,9 +432,219 @@ func _switch(index: int) -> void:
 	super._switch(index)
 
 
+func _select_gate() -> void:
+	_set_mode("")
+	_choose([], false)
+	prop_id = GATE_ID
+	sounds.select_gate()
+
+
+func _gate_at(screen: Vector2) -> CityGate:
+	var gate := source.city_gate(source.active_map)
+	if gate == null or not source.maps[source.active_map].is_explored(gate.global_position):
+		return null
+	var camera := source.camera()
+	return gate if gate.hit_test(camera.project_ray_origin(screen), camera.project_ray_normal(screen)) else null
+
+
+func _order_gate_at(screen: Vector2, ground: Vector3) -> CityGate:
+	var gate := _gate_at(screen)
+	# The roof can project over a workplace. A healthy friendly gate has
+	# no worker command, so allow the same job in both hover and right-click.
+	if gate != null and gate.side == 0 and gate.health >= gate.MAX_HEALTH and order_mode.is_empty() \
+			and selected_units.all(func(u): return u.kind == "worker") and _work_at(screen, ground) is RtsStructure:
+		return null
+	return gate
+
+
+func _wall_at(screen: Vector2) -> Dictionary:
+	if not source.can_control_gate(source.active_map):
+		return {}
+	var wall := source._gate_posts[source.active_map].battlements
+	if not selected_units.any(wall.eligible):
+		return {}
+	var camera := source.camera()
+	return wall.pick(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
+
+
+func _order_wall(hit: Dictionary, screen: Vector2, queued: bool) -> void:
+	var count := 0
+	var entrance := str(hit.lane) if hit.ramp else ""
+	for unit in selected_units:
+		if source.command(unit, RtsOrder.new(RtsOrder.Kind.WALL, source.active_map, hit.point, null, entrance), queued):
+			count += 1
+	if count > 0:
+		hand.confirm_pointer(screen)
+		_mark_order(hit.surface)
+	else:
+		sounds.reject()
+		_announce("这段城墙没有空位，请选择另一侧。")
+
+
+func _city_link_at(screen: Vector2, point: Vector3) -> Dictionary:
+	var field := RtsMatch.CityConnections.FIELD
+	if source.active_map != field:
+		return {}
+	var link := source.city_entry_at(field, screen, point)
+	return source.exit_at(field, point) if link.is_empty() else link
+
+
+func _follow_entry(unit: RtsUnit) -> void:
+	if source.active_map != RtsMatch.CityConnections.FIELD or unit not in selected_units:
+		return
+	var party := selected_units.duplicate()
+	_switch(unit.map_index)
+	if selected_units.is_empty():
+		_choose(party, false)
+	source.center_camera(unit.position.lerp(source._gate_posts[unit.map_index].land_goal, 0.5))
+
+
+func _select_city(index: int, double_click: bool) -> void:
+	super._select_city(index, double_click)
+	if not double_click or source.active_map != index or source.paused or source.finished:
+		return
+	# The default camera looks at the office, which may still be under fog.
+	if not source.maps[index].can_see(source.camera_rig().position):
+		for unit in source.units:
+			if unit.side == 0 and unit.map_index == index and unit.alive and not unit.indoors and not unit.in_training:
+				source.center_camera(unit.position)
+				break
+
+
+func _enter_city(link: Dictionary, screen: Vector2, queued: bool) -> void:
+	var accepted := false
+	for i in selected_units.size():
+		var goal: Vector3 = link.exit + _formation(i, selected_units.size())
+		var move := RtsOrder.new(RtsOrder.Kind.MOVE, link.to, goal)
+		move.gate_key = link.key
+		if source.command(selected_units[i], move, queued):
+			accepted = true
+	if accepted:
+		work_order_accepted.emit(screen)
+
+
+func _gate_order(gate: CityGate, i: int, repair_only := false) -> RtsOrder:
+	var unit := selected_units[i]
+	if gate.side > 0 and gate.broken and not repair_only:
+		var goal := source._gate_posts[gate.map_index].inside + _formation(i, selected_units.size())
+		return RtsOrder.new(RtsOrder.Kind.MOVE, gate.map_index, goal)
+	var kind := RtsOrder.Kind.GARRISON
+	if unit.kind == "worker":
+		if gate.side != 0 or gate.health >= gate.MAX_HEALTH:
+			return null
+		kind = RtsOrder.Kind.REPAIR
+	elif repair_only:
+		return null
+	elif gate.side > 0:
+		kind = RtsOrder.Kind.ATTACK
+	return RtsOrder.new(kind, gate.map_index, gate.global_position, gate)
+
+
+func _gate_cursor_order(gate: CityGate, repair_only: bool) -> RtsOrder:
+	var post := source._gate_posts[gate.map_index]
+	var repair: RtsOrder
+	for i in selected_units.size():
+		var order := _gate_order(gate, i, repair_only)
+		if order == null or (order.kind != RtsOrder.Kind.MOVE and not post.accepts(selected_units[i], order)):
+			continue
+		# In a mixed group, show the garrison action even if a worker is first.
+		if order.kind != RtsOrder.Kind.REPAIR or repair_only:
+			return order
+		repair = order
+	return repair
+
+
+func _order_gate(gate: CityGate, screen: Vector2, queued: bool, repair_only := false) -> bool:
+	if source.paused or source.finished:
+		return false
+	var accepted := false
+	for i in selected_units.size():
+		var order := _gate_order(gate, i, repair_only)
+		if order != null and source.command(selected_units[i], order, queued):
+			accepted = true
+	if accepted:
+		if gate.side > 0 and not gate.broken:
+			attack_order_accepted.emit(screen)
+		else:
+			work_order_accepted.emit(screen)
+	else:
+		sounds.reject()
+		if gate.side > 0 and not repair_only:
+			_announce("请选择军士或武将攻打敌方城门。")
+		elif repair_only or selected_units.all(func(u): return u.kind == "worker"):
+			_announce("请选择己方受损的城门。")
+		elif gate.broken:
+			_announce("城门已被攻破，修复后才能驻守。")
+		elif gate.side == 0 and gate.garrison.size() >= SourceMatch.GatePost.CAPACITY:
+			_announce("城门驻军已满。")
+	return accepted
+
+
+func _set_gate_rally(index: int, point: Vector3) -> void:
+	if index != source.active_map or not source.can_control_gate(index):
+		return
+	if source.set_gate_rally(index, point):
+		_set_mode("")
+		_mark_order(source.city_gate(index).rally)
+	else:
+		sounds.reject()
+		_announce("请在本城内选择可通行的集结点。")
+
+
+func _create_minimap(index: int) -> RtsMinimap:
+	var minimap := super._create_minimap(index)
+	minimap.move_requested.connect(func(region: int, point: Vector3, _queued: bool):
+		if prop_id == GATE_ID:
+			_set_gate_rally(region, point)
+		elif selected_building != null and selected_building.kind in ["inn", "arsenal"] and selected_building.map_index == region:
+			_set_rally(selected_building, point))
+	return minimap
+
+
+func _can_attack_at(index: int, enemy: RtsUnit = null) -> bool:
+	return selected_units.any(func(u): return u.side == 0 and source.can_attack_at(u, index, enemy))
+
+
 func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void:
+	if prop_id == GATE_ID:
+		_set_gate_rally(index, point)
+		return
 	if not selected_units.is_empty():
+		var enemy := _unit_at(screen, 1)
+		if enemy != null and _can_attack_at(index, enemy):
+			super._context(screen, point, index, queued)
+			return
+		if index == RtsMatch.CityConnections.FIELD and enemy == null:
+			var link := _city_link_at(screen, point)
+			if not link.is_empty():
+				_enter_city(link, screen, queued)
+				return
+		elif index != RtsMatch.CityConnections.FIELD and enemy == null:
+			var gate := _order_gate_at(screen, point)
+			if gate != null and gate.side >= 0:
+				_order_gate(gate, screen, queued)
+				return
+			var wall := _wall_at(screen)
+			if not wall.is_empty():
+				_order_wall(wall, screen, queued)
+				return
 		var depot := _structure_at(screen, point, 0)
+		if depot != null and depot.is_complete() and depot.is_barracks():
+			var accepted := false
+			for unit in selected_units:
+				var order := RtsOrder.new(RtsOrder.Kind.TRAIN, index, depot.position, depot, source.barracks.course(depot, unit))
+				if source.command(unit, order, queued):
+					accepted = true
+			if accepted:
+				work_order_accepted.emit(screen)
+				if not queued:
+					_choose([], false)
+					selected_building = depot
+					_refresh_text()
+			else:
+				sounds.reject()
+				_announce("精锐兵营只接收本城的刀兵、枪兵或弓兵。" if depot.kind == "elite_barracks" else "请派本城民夫或军士入营。")
+			return
 		if depot != null and depot.is_complete() and depot.kind in ["farm", "workshop"] and _has_workers() and not queued:
 			super._context(screen, point, index, false)
 			if not source.skirmish.is_empty() and selected_units.any(func(unit): return unit.assigned == depot):
@@ -271,7 +660,8 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 			if accepted:
 				work_order_accepted.emit(screen)
 			return
-	elif selected_building == null or selected_building.kind != "arch" or selected_building.side != 0:
+	elif selected_building == null or selected_building.side != 0 or (
+			selected_building.kind not in ["arch", "inn", "arsenal"] and not selected_building.is_barracks()):
 		return
 	super._context(screen, point, index, queued)
 
@@ -295,15 +685,26 @@ func _use_mode(screen: Vector2, queued: bool) -> void:
 	if order_mode == "model_study":
 		show_study_at(source.maps[source.active_map].world_to_cell(source.ground_point(screen)))
 		order_mode = ""
+	elif order_mode == "rally" and prop_id == GATE_ID:
+		_set_gate_rally(source.active_map, source.ground_point(screen))
 	elif order_mode == "repair":
+		var gate := _gate_at(screen)
+		if gate != null:
+			if _order_gate(gate, screen, queued, true) and not queued:
+				_set_mode("")
+			return
 		var building := _structure_at(screen, source.ground_point(screen), 0)
 		if building == null or (building.is_complete() and building.health >= building.data.hp):
 			sounds.reject()
 			_announce("请选择己方受损建筑或工地。")
 			return
 		var kind := RtsOrder.Kind.REPAIR if building.is_complete() else RtsOrder.Kind.BUILD
+		var accepted := false
 		for unit in selected_units:
-			source.command(unit, RtsOrder.new(kind, building.map_index, building.position, building), queued)
+			if source.command(unit, RtsOrder.new(kind, building.map_index, building.position, building), queued):
+				accepted = true
+		if accepted:
+			work_order_accepted.emit(screen)
 		if not queued:
 			_set_mode("")
 	elif order_mode == "collect":
@@ -350,7 +751,9 @@ func _group(index: int, save: bool, center := false) -> void:
 
 
 func _choose(picked: Array[RtsUnit], additive: bool) -> void:
+	hand.invalidate_target()
 	selected_plot = {}
+	gate_members.clear()
 	worker_hud.commander.hide()
 	prop_id = ""
 	if order_mode in ["collect", "repair"]:
@@ -389,11 +792,8 @@ func _click_select(screen: Vector2, additive: bool, double_click := false) -> vo
 		sounds.select_resource(selected_resource)
 	if selected_units.is_empty() and selected_building == null and selected_resource == null:
 		var region := source.maps[source.active_map]
-		var gate := source.city_gate(source.active_map)
-		var camera := source.camera()
-		if gate != null and region.is_explored(gate.global_position) and gate.hit_test(camera.project_ray_origin(screen), camera.project_ray_normal(screen)):
-			prop_id = "MODEL-051"
-			sounds.select_gate()
+		if _gate_at(screen) != null:
+			_select_gate()
 			return
 		var point := source.ground_point(screen)
 		if not region.is_explored(point):
@@ -426,27 +826,29 @@ func _refresh_text() -> void:
 				_choose([arrived], false)
 		elif departing.orders.is_empty() or departing.orders[0].map_index != RtsMatch.CityConnections.FIELD:
 			departing = null
-	if _build_menu and order_mode in source.BUILD_KINDS and not source.worker_can_build(order_mode):
-		var lost := source.ConstructionRules.requirement(source, order_mode)
-		_set_mode("")
-		_announce("建造条件已变化。需要%s。" % lost)
+	if _build_menu and order_mode in source.BUILD_KINDS:
+		var reason := source.ConstructionRules.blocked_reason(source, order_mode)
+		if not reason.is_empty():
+			_set_mode("")
+			_announce("建造条件已变化。%s。" % reason)
 	var workers_only := selected_units.all(func(u): return u.kind == "worker")
 	var use_icons := workers_only and selected_building == null and selected_resource == null and prop_id.is_empty() and not show_debug_controls and not is_instance_valid(study)
-	var classic := not source.skirmish.is_empty() and not show_debug_controls and not is_instance_valid(study)
+	var panel_selected := selected_building != null and (selected_building.kind in ["inn", "arsenal", "village"] or selected_building.is_barracks())
+	var classic := not show_debug_controls and (prop_id == GATE_ID or panel_selected or (not source.skirmish.is_empty() and not is_instance_valid(study)))
 	_show_worker_hud(classic or use_icons or (_build_menu and _has_workers()))
 	group_bar.refresh()
+	worker_hud.commander.visible = not source.skirmish.is_empty() and use_icons and selected_units.is_empty() and selected_city < 0
 	if worker_hud.visible:
 		var farmers: Array[RtsUnit] = []
 		if workers_only:
 			farmers = selected_units
 		worker_hud.refresh(source, farmers, _build_menu, order_mode)
 		worker_hud.town_map.map_index = _city_minimap.map_index
+	if not editing_tax:
+		_tax_target = null
 	if not _office_selected():
-		editing_tax = false
 		office_panel.hide()
-	if not source.skirmish.is_empty():
-		worker_hud.commander.visible = use_icons and selected_units.is_empty() and selected_city < 0
-		worker_hud.opening.sync(classic, not use_icons)
+	worker_hud.opening.sync(classic, not use_icons)
 	var stock := source.stocks[0]
 	_map_name.text = source.config.maps[source.active_map].label
 	_map_name.tooltip_text = source.player_name
@@ -457,7 +859,7 @@ func _refresh_text() -> void:
 	_resource_values.time.text = "%02d:%02d" % [int(source.elapsed) / 60, int(source.elapsed) % 60]
 	for key: String in source.STORES:
 		_resource_values[key].text = str(stock.count(key))
-	_objective.text = "F1–F%d 切换城市和城外战场。%s可操作单位。" % [source.maps.size(), source.config.maps[0].label]
+	_objective.text = "F2 保存进度，F3 载入进度。\nShift + F1–F%d 切换地图。%s可操作单位。" % [source.maps.size(), source.config.maps[0].label]
 	if use_icons or (_build_menu and _has_workers()):
 		_state_key = ""
 		return
@@ -469,19 +871,26 @@ func _refresh_text() -> void:
 	_selection_meter.hide()
 	if selected_building != null:
 		var b := selected_building
-		var g: Dictionary = source.config.profiles[id].geometry
+		var cells := RtsStructure.footprint_count(b.areas)
 		_selection_title.text = b.data.label
-		_selection.text = "耐久 %d　外框 %d × %d 格　参与 %d 格" % [b.health, g.width, g.height, g.marked_cells]
+		_selection.text = "耐久 %d　占地 %d 格" % [b.health, cells]
 		_selection_icon.texture = _asset(_building_icon(b.kind))
 		_selection_icon.show()
 		if not b.is_complete():
-			_selection.text = "施工 %d%%　占地 %d × %d 格\n右键工地可增派民夫" % [int(b.progress * 100), b.occupied.size.x, b.occupied.size.y]
+			_selection.text = "施工 %d%%　占地 %d 格\n右键工地可增派民夫" % [int(b.progress * 100), cells]
 			_selection_meter.value = b.progress
 			_selection_meter.show()
-		elif b.kind in source.TRAINING:
-			_selection.text += "\n右键派民夫训练　队列 %d/8" % b.queue.size()
+		elif b.kind == "arsenal" and b.side == 0 and source.config.units.has("ballista"):
+			_selection.text += "\n弩车队列 %d/%d" % [b.queue.size(), worker_hud.opening.Arsenal.CAPACITY]
 			if not b.queue.is_empty():
 				_selection.text += "　剩余 %d 秒" % ceili(b.queue[0].remaining)
+				_selection_meter.value = worker_hud.opening.Arsenal.progress(b)
+				_selection_meter.show()
+		elif b.kind == "elite_barracks":
+			_selection.text += "\n精锐升级 %d/%d　右键派遣刀兵、枪兵或弓兵" % [b.queue.size(), source.barracks.CAPACITY]
+		elif b.kind in source.TRAINING:
+			_selection.text += "\n训练 %d/%d　驻营 %d/%d" % [source.barracks.count(b, false),
+					source.barracks.CAPACITY, source.barracks.count(b, true), source.barracks.CAPACITY]
 		elif b.kind in ["farm", "workshop"]:
 			_selection.text += "\n右键派工　工位 %d/%d" % [b.reserved_jobs.size(), source.config.facility_capacity]
 			if b.kind == "farm":
@@ -492,11 +901,17 @@ func _refresh_text() -> void:
 			_selection.text += "\n可交回采集物资"
 		elif b.kind == "office":
 			_selection.text += "\n民心 %d　税率 %d%%" % [source.morale, source.tax_rate]
+		elif b.kind == "village":
+			_selection.text += "\n税率 %d%%　人口 %d" % [b.tax_rate, b.villagers] if b.side == 0 else "\n无相关信息。"
 		elif b.kind == "arch":
 			_selection.text += "\n民夫队列 %d/10" % b.queue.size()
 			if not b.queue.is_empty():
 				_selection.text += "　进度 %d/250" % int(b.queue[0].progress) if b.queue[0].started else "　等待启动"
-		commands_key = "%s/%d/%s/%s" % [b.kind, b.queue.size(), b.is_complete(), b.repeat_recruit]
+		commands_key = "%s/%d/%s/%s/%d/%s" % [b.kind, b.queue.size(), b.is_complete(), b.repeat_recruit, b.side, editing_tax]
+		if b.kind == "inn":
+			commands_key += "/%s" % [b.inn_hired or b.inn_guests.is_empty()]
+		if b.kind in source.TRAINING:
+			commands_key += "/%d" % source.barracks.count(b, true)
 		for worker: RtsUnit in b.reserved_jobs:
 			commands_key += "/%d-%s-%s" % [worker.get_instance_id(), b.reserved_jobs[worker], worker.resting]
 	elif selected_units.size() == 1:
@@ -505,6 +920,11 @@ func _refresh_text() -> void:
 		_selection.text = "模型 %s　生命基数 %d" % [id, int(u.data.hp)]
 		if u.kind == "general":
 			_selection.text = "%s　%s" % [source.config.profiles[id].label, _selection.text]
+		if u.kind == "ballista":
+			_selection_icon.texture = _asset("worker/ballista")
+			_selection_icon.show()
+			_selection.text = "耐久 %d/%d　射程 %s–%s\n%s" % [u.health, u.data.hp, u.data.get("min_range", 0),
+					u.data.range, u.intent if not u.intent.is_empty() else "待命"]
 		if u.kind == "worker":
 			_selection_icon.texture = _asset("hud/worker")
 			_selection_icon.show()
@@ -523,23 +943,33 @@ func _refresh_text() -> void:
 		commands_key = "units"
 	elif is_instance_valid(selected_resource):
 		_selection.text = "资源余量 %d/%d" % [selected_resource.remaining, selected_resource.capacity]
-	elif id == "MODEL-051" and source.city_gate(source.active_map) != null:
+	elif prop_id == GATE_ID and source.city_gate(source.active_map) != null:
 		var gate := source.city_gate(source.active_map)
-		_selection.text = "城门开启" if gate.is_open else "城门关闭"
-		commands_key = _selection.text
+		var controlled := gate.side == 0
+		_selection_title.text = "城门"
+		_selection.text = "耐久 %d/%d" % [gate.health, gate.MAX_HEALTH]
+		if not controlled:
+			gate_members.clear()
+			if order_mode == "rally":
+				_set_mode("")
+		else:
+			for i in range(gate_members.size() - 1, -1, -1):
+				if not is_instance_valid(gate_members[i]) or gate_members[i] not in gate.garrison:
+					gate_members.remove_at(i)
+		commands_key = "gate/%s/%s/%s/%s/%s" % [controlled, gate.locked, gate.broken, gate.garrison.is_empty(), gate_members.is_empty()]
 	elif not id.is_empty():
 		_selection.text = id
-	office_panel.visible = _office_selected()
+	office_panel.visible = _office_selected() or (editing_tax and not classic)
 	if office_panel.visible:
 		_dossier.hide()
 		_recruits.hide()
 		_farm_panel.hide()
-		_selection_title.text = "州府"
+		var city := selected_building == source.home
+		_selection_title.text = "州府" if city else "村庄"
 		_selection_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		office_panel.refresh(selected_building, source.morale, source.public_order, source.tax_rate, editing_tax)
-		commands_key += "/office/" + str(editing_tax)
+		office_panel.refresh(selected_building, source.morale, source.public_order,
+				source.tax_rate if city else selected_building.tax_rate, editing_tax)
 	else:
-		editing_tax = false
 		_refresh_building_panels()
 	if _farm_panel.visible and is_instance_valid(_farm_panel.selected):
 		commands_key += "/slot/%d" % _farm_panel.selected.get_instance_id()
@@ -554,6 +984,8 @@ func _refresh_text() -> void:
 		_portrait_meters[member].value = member.health / float(member.data.hp)
 	_portrait_scroll.visible = selected_units.size() > 1
 	_refresh_city_tabs()
+	if _has_workers():
+		commands_key += "/abandon/" + str(selected_units.any(source.can_abandon_work))
 	var key := "%s-%s-%s-%d-%d" % [id, commands_key, is_instance_valid(study), selected_building.get_instance_id() if selected_building != null else 0, source.active_map]
 	if key != _state_key:
 		_state_key = key
@@ -583,6 +1015,42 @@ func _office_button(icon: String, tip: String, callback: Callable) -> void:
 	button.add_theme_stylebox_override("normal", _style(Color("#241611"), Color("#ba9156"), 3))
 
 
+func _gate_button(label: String, icon: String, action: Callable, enabled := true) -> void:
+	var button := _command(label, "", action)
+	button.icon = load("res://ui/assets/gate_commands/%s.svg" % icon)
+	button.expand_icon = true
+	button.disabled = not enabled
+
+
+func _release_gate(all: bool) -> void:
+	if prop_id != GATE_ID or not source.can_control_gate(source.active_map):
+		return
+	var members: Array[RtsUnit] = []
+	if not all:
+		if gate_members.is_empty():
+			return
+		members.assign(gate_members)
+	if source.release_gate(source.active_map, members):
+		gate_members.clear()
+		_refresh_text()
+
+
+func _gate_actions() -> void:
+	var index := source.active_map
+	var gate := source.city_gate(index)
+	if gate == null or gate.side != 0:
+		return
+	_gate_button("集结点", "rally", _set_mode.bind("rally"))
+	_gate_button("城门开锁" if gate.locked else "城门上锁", "unlock" if gate.locked else "lock",
+			source.toggle_city_gate.bind(index), not gate.broken)
+	_gate_button("离营", "release", _release_gate.bind(false), not gate_members.is_empty())
+	_gate_button("全体离营", "release_all", _release_gate.bind(true), not gate.garrison.is_empty())
+
+
+func _worker_exit_command(worker: RtsUnit) -> void:
+	_command("撤出", "hud/cancel", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
+
+
 func _refresh_actions() -> void:
 	for child in _command_row.get_children():
 		_command_row.remove_child(child)
@@ -595,13 +1063,11 @@ func _refresh_actions() -> void:
 	var id := _selected_profile()
 	if show_debug_controls:
 		_command("模型图鉴", "orders/book", catalog.open_for.bind(id if not id.is_empty() else "MODEL-007"))
-	if is_instance_valid(study):
+	if is_instance_valid(study) and (prop_id != GATE_ID or show_debug_controls):
 		_command("移除预览", "hud/cancel", func(): study.free(); _state_key = "")
-	if id == "MODEL-051":
-		var gate := source.city_gate(source.active_map)
-		if gate != null:
-			_command("关闭城门" if gate.is_open else "打开城门", "orders/door",
-				source.toggle_city_gate.bind(source.active_map))
+	if prop_id == GATE_ID:
+		_gate_actions()
+		return
 	if selected_building != null:
 		var b := selected_building
 		if not b.is_complete():
@@ -627,12 +1093,29 @@ func _refresh_actions() -> void:
 								"3 谷物和 1 生肉制成 4 食物" if food else "1 谷物酿成 1 酒")
 				if not job.is_empty():
 					_command("复工" if worker.resting else "休工", "hud/hourglass", source.economy.toggle_rest.bind(b, worker))
-				_command("撤出", "hud/cancel", worker.clear_orders)
+				_worker_exit_command(worker)
 			if worker_hud.visible and b.reserved_jobs.values().any(func(value): return value != ""):
 				_command("全部休工", "", _rest_farm.bind(b, true))
 				_command("全部复工", "", _rest_farm.bind(b, false))
-		elif b.kind in source.TRAINING and not b.queue.is_empty():
-			_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+		elif b.is_barracks() and b.side == 0:
+			_gate_button("集结点", "rally", _set_mode.bind("rally"))
+			if b.kind in source.TRAINING:
+				_gate_button("全体军士离营", "release_all", source.barracks.release.bind(b), source.barracks.count(b, true) > 0)
+			elif not b.queue.is_empty():
+				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+			if show_debug_controls and b.kind in source.TRAINING and not b.queue.is_empty():
+				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+		elif b.kind == "arsenal" and b.side == 0 and source.config.units.has("ballista"):
+			var stats: Dictionary = source.config.units.ballista
+			var make := _command("制造弩车", "worker/ballista", worker_hud.opening.order_ballista.bind(b),
+					"%s，耗时 %s 秒。下单时扣费，取消全额退回。" % [_cost_text(stats.cost), stats.seconds])
+			make.disabled = b.queue.size() >= worker_hud.opening.Arsenal.CAPACITY
+			if make.disabled:
+				make.tooltip_text = "弩车制造队列已满"
+			_command("集结点", "orders/muster", _set_mode.bind("rally"), "弩车出厂后前往这里，也可右键地面设置。")
+			if not b.queue.is_empty():
+				_command("撤销末项", "hud/cancel", worker_hud.opening.cancel_ballista.bind(b),
+						"退回这辆弩车的全部费用。也可点击队列中的任一辆撤销。")
 		elif b.kind == "market":
 			for kind: String in ["wood", "iron", "grain"]:
 				_command("出售", "hud/" + kind, source.trade.bind(kind, b), "20 %s 换 10 金钱" % RESOURCE_NAMES[kind])
@@ -641,10 +1124,16 @@ func _refresh_actions() -> void:
 				study_id = b.data.model_id
 				study_stage = -2
 				show_study_at(source.maps[source.active_map].world_to_cell(b.position)))
-		if _office_selected():
+		if _can_edit_tax():
 			_office_button("hud/tax", "调整赋税", _edit_tax)
-			if show_debug_controls:
+			if show_debug_controls and b == source.home:
 				_command("人口更新", "hud/worker", source.step_population, "执行一次人口更新")
+		elif b.kind == "inn" and b.side == 0:
+			_command("集结点", "orders/muster", _set_mode.bind("rally"), "新招募的武将将在此集结，也可右键地面设置。")
+			if worker_hud.opening.inn.visible and not b.inn_hired and not b.inn_guests.is_empty():
+				var panel := worker_hud.opening.inn
+				var button := _command("招募", "orders/recruit", panel.hire)
+				button.button_down.connect(panel.press_recruit)
 		elif b.kind == "arch":
 			_arch_actions(b)
 			if not b.queue.is_empty() and (not worker_hud.visible or show_debug_controls):
@@ -659,13 +1148,15 @@ func _refresh_actions() -> void:
 	elif not selected_units.is_empty():
 		if not source.skirmish.is_empty() and not _has_workers():
 			_command("停止", "orders/stop", _stop)
+			if selected_units.any(func(member): return member.kind == "ballista"):
+				_command("攻击移动", "hud/attack", _set_mode.bind("attack_move"), _key_name("attack_move"))
 			var leader := _general()
 			if leader != null and selected_units.size() > 1:
 				var linked := selected_units.all(func(member): return member == leader or member.commander == leader)
 				_command("解散" if linked else "结队", "orders/door", _link_troops.bind(leader, not linked))
-			if source.active_map == 0:
+			if source.active_map != RtsMatch.CityConnections.FIELD:
 				_command("出城", "orders/door", _depart_city)
-			elif source.active_map == 1:
+			else:
 				_command("返回本城", "orders/return", _return_home)
 			return
 		if source.active_map != RtsMatch.CityConnections.FIELD:
@@ -674,6 +1165,10 @@ func _refresh_actions() -> void:
 		if _has_workers() and source.active_map == 0:
 			_command("建造", "orders/build", _open_build_menu)
 			_command("采集", "orders/collect", _set_mode.bind("collect"), "自动采集并交回")
+		if _has_workers():
+			# Mixed selections use this panel instead of the worker-only grid.
+			var abandon := _command("放弃工作", "worker/return", _abandon_work, "丢弃所选民夫的货物，货物不会入库")
+			abandon.disabled = not selected_units.any(source.can_abandon_work)
 			_command("交回", "orders/return", _return_cargo, "交回最近的仓库或牌楼")
 		if show_debug_controls and selected_units.size() == 1 and selected_units[0].intent == "采集步进":
 			_command("采集一步", "hud/gather_1", source.step_harvest.bind(selected_units[0]))
@@ -712,8 +1207,33 @@ func _depart_city() -> void:
 					if not is_instance_valid(departing):
 						departing = unit
 			if accepted:
-				_announce("部队正前往城门，抵达后转到城外。")
+				_announce("部队正前往地图边缘，抵达后返回大地图。")
 			return
+
+
+func _open_saves(saving: bool) -> void:
+	if source.loading or source.finished or is_instance_valid(save_dialog):
+		return
+	var was_paused := source.paused
+	if not was_paused:
+		_toggle_pause()
+	if is_instance_valid(_pause_overlay):
+		_pause_overlay.hide()
+	save_dialog = SaveDialog.new()
+	save_dialog.saving = saving
+	save_dialog.dismissed.connect(_return_from_saves.bind(was_paused))
+	add_child(save_dialog)
+
+
+func _return_from_saves(saved_name: String, was_paused: bool) -> void:
+	save_dialog = null
+	if not saved_name.is_empty() or not was_paused:
+		if source.paused:
+			_toggle_pause()
+	elif is_instance_valid(_pause_overlay):
+		_pause_overlay.show()
+	if not saved_name.is_empty():
+		_announce("已保存进度「%s」。" % saved_name)
 
 
 func _show_pause_menu() -> void:
@@ -734,7 +1254,7 @@ func _show_pause_menu() -> void:
 		var levels := preload("res://ui/rts/skirmish_lobby.gd").LEVELS
 		_label(body, "%s　%d 城　%d 名对手　难度%s" % [
 			source.config.scenario_name, rules.cities, rules.ai, levels[rules.difficulty]], 15, INK)
-		_label(body, "科技%s　外交%s　%s灾祸　%s黑雾" % [levels[rules.tech], "可变" if rules.diplomacy else "固定",
+		_label(body, "当前科技%s　外交%s　%s灾祸　%s黑雾" % [levels[source.research.level], "可变" if rules.diplomacy else "固定",
 				"有" if rules.disasters else "无", "有" if rules.fog else "无"], 14, MUTED)
 	var reveal := CheckButton.new()
 	reveal.text = "显示被建筑遮挡的人物"
@@ -757,5 +1277,13 @@ func _show_pause_menu() -> void:
 		_state_key = ""
 		_refresh_text())
 	body.add_child(debug_btn)
-	_button(body, "继续", _toggle_pause)
+	var progress := HBoxContainer.new()
+	body.add_child(progress)
+	for saving in [true, false]:
+		var title := "保存进度" if saving else "载入进度"
+		var button := _button(progress, title, _open_saves.bind(saving))
+		button.name = title
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.tooltip_text = title + (" · F2" if saving else " · F3")
+	_button(body, "回到游戏", _toggle_pause)
 	_button(body, "返回主菜单", func(): get_tree().change_scene_to_file("res://scenes/mvp/game_setup.tscn"))

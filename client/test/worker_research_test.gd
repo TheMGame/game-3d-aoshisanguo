@@ -51,7 +51,7 @@ func _run() -> void:
 	worker.refresh_research()
 	check(worker.data.hp == 290 and worker.health == 143.0 and stats.hp == 250, "Refresh wounded worker without changing shared stats")
 	worker.refresh_research()
-	check(worker.health == 143.0 and worker.pace() == 4 and worker.walk_pixels(false) == 2, "Idempotent refresh and improved movement")
+	check(worker.health == 143.0 and worker.pace() == 4 and worker.walk_pixels(false, 32.0) == 2, "Idempotent refresh and improved movement")
 	worker.cargo_material = 1
 	check(worker.pace() == 3 and worker.carry_capacity() == 30, "Loaded movement and carrying capacity")
 	worker.cargo_material = 0

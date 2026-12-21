@@ -82,16 +82,28 @@ def cords(name, paths, radius, mat):
 
 def horse_weights(p, _):
     x, y, z = p - OFFSET
-    # The left hind hoof extends behind the lowest part of the tail.
-    tail = smooth(.755, .814, y) * smooth(1.14, .85, z) if z > .30 else 0
+    # Below the rump there is a narrow gap between the long tail and the
+    # left hock. Do not interpolate across that gap when the hock swings.
+    if z < .57:
+        tail = float(z > .33 and y > .812)
+    else:
+        tail = smooth(.755, .814, y) * smooth(1.14, .85, z)
     if tail:
         return {"Tail": tail, "Saddle": 1 - tail}
-    if z > 1 or y < -.52:
+    if z >= .98:
         neck = smooth(.98, 1.28, z) * smooth(-.08, -.39, y)
         head = smooth(-.52, -.74, y)
         return {"Muzzle": head, "Mane": neck * (1 - head), "Saddle": (1 - neck) * (1 - head)}
-    leg = ("Fore" if y < .1 else "Hind") + ("L" if x > 0 else "R")
-    amount = smooth(.94, .57, z) * smooth(.05, .17, abs(y - .04))
+    # Keep the barrel on the saddle. Fade into the limbs at the actual
+    # shoulder and haunch, with a rigid sternum between the two forelegs.
+    fore = y < .1
+    leg = ("Fore" if fore else "Hind") + ("L" if x > 0 else "R")
+    if fore:
+        socket = smooth(-.13, -.245, y) * (1 - smooth(.54, .70, z) * smooth(-.41, -.56, y))
+    else:
+        socket = smooth(.285, .445, y) * (1 - smooth(.60, .76, z) * smooth(.62, .79, y))
+    side = smooth(.006, .134 if fore else .067, abs(x))
+    amount = smooth(.90, .53, z) * socket * (1 - smooth(.50, .596, z) * (1 - side))
     lower = smooth(.54, .32, z)
     hoof = smooth(.18, .075, z)
     return {"Saddle": 1 - amount, leg: amount * (1 - lower),

@@ -7,22 +7,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HANDOFF = ROOT / "sanguo-three-kingdoms-research/handoff"
 OUTPUT = ROOT / "client/data/mvp/multi03_buildings.json"
-# Local GLB yaw at the city's 0° yaw / 30° pitch. The model masks stay in map space.
+# At the city's 0° yaw and 30° pitch, diagonal walls project at the
+# original sprites' slopes of +0.5 and -0.5.
+CITY_YAW = 45
 BUILDINGS = {
-    "office": (7, "county_office", 61), "arch": (37, "recruitment_arch", 62),
-    "house": (8, "house", 45), "house_alt": (217, "house_alt", 45),
-    "barracks": (1, "sword_hall", 45), "spear_barracks": (2, "spear_hall", 45),
-    "bow_barracks": (3, "bow_hall", 45), "market": (16, "market_square", 43),
-    "farm": (35, "farm", 45), "workshop": (34, "workshop_yard", 45),
-    "warehouse": (5, "warehouse", 45), "inn": (0, "inn", 45),
-    "stable": (38, "stable", 49), "arsenal": (6, "arsenal", 45),
-    "academy": (43, "academy", 44), "temple": (4, "temple", 45),
-    "elite_barracks": (181, "elite_barracks", 45), "shipyard": (136, "shipyard", 45),
+    "office": (7, "county_office"), "arch": (37, "recruitment_arch"),
+    "house": (8, "house"), "house_alt": (217, "house_alt"),
+    "barracks": (1, "sword_hall"), "spear_barracks": (2, "spear_hall"),
+    "bow_barracks": (3, "bow_hall"), "market": (16, "market_square"),
+    "farm": (35, "farm"), "workshop": (34, "workshop_yard"),
+    "warehouse": (5, "warehouse"), "inn": (0, "inn"),
+    "stable": (38, "stable"), "arsenal": (6, "arsenal"),
+    "academy": (43, "academy"), "temple": (4, "temple"),
+    "elite_barracks": (181, "elite_barracks"), "shipyard": (136, "shipyard"),
 }
 UNITS = {
     "worker": (17, "farmer_work_rig"), "swordsman": (20, "swordsman"),
     "archer": (21, "archer"), "spearman": (22, "spearman"),
+    "axeman": (186, "axeman"), "gold_spearman": (238, "gold_spearman"),
+    "crossbowman": (237, "crossbowman"),
 }
+# The six infantry meshes use the same human rig. Keep the scale of the
+# incoming soldier until the three veteran sprite heights have been calibrated.
+INFANTRY_SCALE = {186: 20, 238: 22, 237: 21}
 GENERAL_ART = {23: "strategist", 24: "defender", 25: "mystic", 184: "warrior"}
 RESOURCES = {"RES-09": "gold", "RES-00": "grain", "RES-04": "food", "RES-02": "wood", "RES-03": "iron"}
 
@@ -59,27 +66,33 @@ def project():
         }
         measured = calibration["models"].get(model_id)
         if measured:
-            # Preserve the authored mesh aspect. Match its screen height to the original sprite.
-            source_height = measured["source_pixels"][1] / calibration["source_pixels_per_cell"]
-            mesh_height = measured["glb_pixels_at_base_scale"][1] / pixels_per_world_unit
-            profile["display_scale"] = source_height / mesh_height
+            # Sprite bounds exclude transparent padding and dark shadows
+            # (alpha >= 128 and at least one RGB channel >= 60).
             profile["sprite_reference_size"] = measured["source_pixels"]
+            if "glb_pixels_at_base_scale" in measured:
+                source_height = measured["source_pixels"][1] / calibration["source_pixels_per_cell"]
+                mesh_height = measured["glb_pixels_at_base_scale"][1] / pixels_per_world_unit
+                profile["display_scale"] = source_height / mesh_height
         profiles[model_id] = profile
+    for veteran, recruit in INFANTRY_SCALE.items():
+        profiles[f"MODEL-{veteran:03}"].setdefault("display_scale", profiles[f"MODEL-{recruit:03}"]["display_scale"])
     for model_id, rule_id in re.findall(r"\((MODEL-\d+)\)[^\n]*?\[([A-Z]+-R\d+)\]", table):
         rule = read(f"rules/{rule_id}.json")
         profiles[model_id]["manual"] = {"id": rule_id, "effect": rule["documented_effect"]}
     catalogs = {}
     for group, entries in (("buildings", BUILDINGS), ("units", UNITS)):
         catalogs[group] = {}
-        for key, entry in entries.items():
-            index, asset = entry[:2]
+        for key, (index, asset) in entries.items():
             profile = profiles[f"MODEL-{index:03}"]
             record = {k: profile[k] for k in ("model_id", "label", "hp", "cost")}
             if "display_scale" in profile:
                 record["display_scale"] = profile["display_scale"]
             if group == "buildings":
                 g = profile["geometry"]
-                record.update(asset=asset, footprint=[g["width"], g["height"]], yaw_degrees=entry[2])
+                record.update(asset=asset, footprint=[g["width"], g["height"]], yaw_degrees=CITY_YAW)
+                # Fit actual vertices to the sprite height. A sprite's cast shadow can
+                # add width, so using both dimensions would distort the model.
+                record["city_height"] = profile["sprite_reference_size"][1] / calibration["source_pixels_per_cell"]
                 # At 45 degrees, use one scale for the three reference image widths.
                 # The tightest stage sets the limit so every mesh fits the footprint.
                 if asset in calibration["construction_widths_cells"]:

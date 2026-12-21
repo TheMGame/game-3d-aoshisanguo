@@ -13,6 +13,9 @@
     "swordsman": {"label": "刀兵", "model": "swordsman", "hp": 200, "speed": 4.6, "damage": 17.5, "min_damage": 15, "max_damage": 20, "range": 1.35, "period": 1.2, "seconds": 20, "cost": {"gold": 40, "wood": 30}},
     "spearman": {"label": "枪兵", "model": "spearman", "hp": 230, "speed": 4.4, "damage": 12, "range": 2.0, "period": 1.4, "seconds": 25, "cost": {"gold": 20, "wood": 10, "iron": 40}},
     "archer": {"label": "弓兵", "model": "archer", "hp": 170, "speed": 4.5, "damage": 8.5, "min_damage": 6, "max_damage": 11, "range": 5.5, "period": 1.5, "seconds": 25, "cost": {"gold": 30, "wood": 60, "iron": 20}},
+    "axeman": {"label": "斧头兵", "model": "axeman", "hp": 250, "speed": 5, "damage": 30, "min_damage": 25, "max_damage": 35, "range": 1.0, "period": 1.2, "shield": 7, "armour": 20},
+    "gold_spearman": {"label": "金枪兵", "model": "gold_spearman", "hp": 270, "speed": 5, "damage": 35, "min_damage": 30, "max_damage": 40, "range": 2.0, "period": 1.4, "shield": 10, "armour": 10},
+    "crossbowman": {"label": "弩兵", "model": "crossbowman", "hp": 200, "speed": 3, "damage": 6, "min_damage": 4, "max_damage": 8, "range": 10.0, "min_range": 3.0, "period": 1.1, "shield": 6, "armour": 4},
     "commander": {"label": "校尉沈衡", "model": "strategist", "hp": 470, "speed": 4.8, "damage": 35, "min_damage": 31, "max_damage": 40, "range": 1.65, "period": 1.2, "seconds": 0}
   },
   "buildings": {

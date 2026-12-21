@@ -30,11 +30,21 @@ def mission(index, title):
     source = read('missions/' + code + '.json')
     slots = [s['scene'] for s in source['slots'] if s['scene']]
     field = slots.pop()
+    # MODEL-048 carries the city slot and shipyard permission in the field
+    # record. The same interior scene can have different rights per mission.
+    markers = read('scenes/' + field + '.json')['objects']
+    shipyards = {}
+    for obj in markers:
+        if obj['model'] == 'MODEL-048':
+            slot, enabled = struct.unpack('<II', bytes.fromhex(obj['tail']))
+            assert slot == obj['words'][5] and slot not in shipyards and enabled in (0, 1)
+            shipyards[slot] = bool(enabled)
+    assert set(shipyards) == set(range(len(slots)))
     cities = []
     for slot, scene in enumerate(slots):
         start = {obj['model']: obj['origin'] for obj in source['objects'] if obj['slot'] == slot}
         cities.append(dict(scene=scene, label=CITIES[int(scene[5:7])],
-                           office=start['MODEL-007'], arch=start['MODEL-037']))
+                           office=start['MODEL-007'], arch=start['MODEL-037'], allows_shipyard=shipyards[slot]))
     return dict(title=title, field=field, cities=cities)
 
 

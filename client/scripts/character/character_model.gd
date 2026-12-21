@@ -13,6 +13,9 @@ var anim: AnimationPlayer
 var skeleton: Skeleton3D
 var props: Dictionary = {}  # 配件名 -> Node3D
 var current_action := ""
+var horse: Node3D
+var _horse_anim: AnimationPlayer
+var _horse_path := ""
 var _prop_mounts: Dictionary = {}  # 配件名 -> [挂载父节点, 局部变换]，掉落后恢复用
 var _drop_serial := 0
 
@@ -26,12 +29,24 @@ func setup(dir: String) -> bool:
 		push_error("角色元数据读取失败: %s" % dir)
 		return false
 	meta = parsed
+	if meta.has("mount"):
+		_horse_path = dir.path_join(meta.mount).simplify_path()
 	var scene := load(dir.path_join(meta.get("model", id + ".glb"))) as PackedScene
 	if scene == null:
 		push_error("角色模型加载失败: %s" % dir)
 		return false
 	var inst := scene.instantiate()
 	add_child(inst)
+	if id == "defender":
+		# 导入的刀光网格带有顶点颜色，需显式启用顶点透明度才能显示渐隐。
+		var arc := inst.find_child("BladeArc", true, false) as MeshInstance3D
+		if arc:
+			arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var light := arc.get_active_material(0) as StandardMaterial3D
+			light.vertex_color_use_as_albedo = true
+			light.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			light.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			light.emission_enabled = false
 	anim = inst.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	skeleton = inst.find_child("Skeleton3D", true, false) as Skeleton3D
 	var extra_paths: Array = meta.get("extra_animation_libraries", [])
@@ -125,14 +140,19 @@ func action_info(action: String) -> Dictionary:
 	return {}
 
 
-func play(action: String, speed := 1.0, offset := 0.0) -> void:
-	if anim == null or not anim.has_animation(action):
+func play(action: String, speed := 1.0, offset := 0.0, variant := "") -> void:
+	# The RTS still treats a fast march as "walk" for orders and combat.
+	var clip := action if variant.is_empty() else variant
+	if anim == null or not anim.has_animation(clip):
 		return
+	var change_mount := current_action.begins_with("mounted_") != clip.begins_with("mounted_")
 	current_action = action
-	anim.play(action, BLEND_TIME, speed)
+	if not _horse_path.is_empty() and (change_mount or clip.begins_with("mounted_")):
+		_set_mount(clip)
+	anim.play(clip, 0.0 if change_mount else BLEND_TIME, speed)
 	if offset > 0.0:
 		anim.seek(offset, true)
-	var info := action_info(action)
+	var info := action_info(clip)
 	var shown: Array = info.get("props", [])
 	if info.get("prop"):
 		shown = [info["prop"]]
@@ -143,6 +163,33 @@ func play(action: String, speed := 1.0, offset := 0.0) -> void:
 	for k in drops:
 		if props.has(k):
 			_drop_later(k, float(drops[k]) / maxf(speed, 0.01))
+
+
+func _set_mount(clip: String) -> void:
+	if not clip.begins_with("mounted_"):
+		if horse != null:
+			horse.hide()
+		return
+	# Ordinary RTS foot troops never instantiate the extra meshes or skeleton.
+	if horse == null:
+		var packed := load(_horse_path) as PackedScene
+		if packed == null:
+			return
+		horse = packed.instantiate() as Node3D
+		horse.name = "Warhorse"
+		add_child(horse)
+		_horse_anim = horse.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_horse_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		anim.mixer_applied.connect(_sync_mount)
+	horse.show()
+	_horse_anim.play("march" if clip == "mounted_walk" else "stand", 0.0)
+	_horse_anim.seek(0.0, true)
+
+
+func _sync_mount() -> void:
+	# The rider's clock drives both rigs, including pause, replay and scrubbing.
+	if horse.visible and not anim.assigned_animation.is_empty():
+		_horse_anim.seek(fmod(anim.current_animation_position, _horse_anim.current_animation_length), true)
 
 
 func action_props(action: String) -> Array:

@@ -20,6 +20,7 @@ const ARCH_FLOOR := [
 	Vector4(-0.061, 0.247, 0.166, 0.022)
 ]
 const ARCH_END_HEIGHTS := [0.022, 0.022, 0.022]
+const ARCH_PAVING := Rect2(-0.638, -0.12, 0.492, 0.253)
 const ARCH_WALLS := [
 	Rect2(-0.626, -0.232, 0.163, 0.140), Rect2(-0.626, 0.092, 0.163, 0.140),
 	Rect2(-0.136, -0.274, 0.461, 0.548),
