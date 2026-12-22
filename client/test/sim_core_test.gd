@@ -16,6 +16,12 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
+	for path in ["res://data/original/catalog.json", "res://data/original/handoff/persons.json",
+			"res://data/original/handoff/skills.json", "res://data/original/handoff/technology.json"]:
+		if not FileAccess.file_exists(path):
+			print("sim_core_test: SKIP — missing %s (run tools/original/import_all.py <install>)" % path)
+			quit(0)
+			return
 	var world := SimWorld.new()
 	check(world.init_catalog(), "init_catalog loads original catalog + handoff tables")
 

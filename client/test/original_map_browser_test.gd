@@ -21,6 +21,10 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	if not FileAccess.file_exists("res://data/original/catalog.json"):
+		print("original_map_browser_test: SKIP — missing client/data/original (run tools/original/import_all.py <install>)")
+		quit(0)
+		return
 	var browser := BROWSER_SCENE.instantiate() as MapBrowser
 	root.add_child(browser)
 	await process_frame
