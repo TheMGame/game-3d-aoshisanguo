@@ -151,6 +151,10 @@ func _target_at(game: SourceMatch, screen: Vector2, ground: Vector3) -> Node3D:
 				return null
 			_gate_action = order.kind
 			return gate
+		if _mode.is_empty() and enemy == null and controller._can_attack_at(game.active_map):
+			var site: RtsStructure = controller._structure_at(screen, ground, 1)
+			if site != null and (site.kind == "office" or (site.side > 0 and controller.selected_units.any(func(u): return u.kind in RtsUnit.ARTILLERY))):
+				return site
 		if _mode.is_empty() and enemy == null:
 			var wall: Dictionary = controller._wall_at(screen)
 			if not wall.is_empty():
@@ -205,6 +209,9 @@ func icon() -> Texture2D:
 			return SWORD if target.visible and target.alive and target.side > 0 else POINT
 		if target is CityGate and target.side > 0 and not target.broken:
 			return SWORD
+		if target is RtsStructure and target.side != 0 and target.kind != "village":
+			if target.kind != "office" or not RtsCombat._court_is_ready(target):
+				return SWORD
 		if target is RtsStructure and target.kind == "village":
 			if target.side == 0 or target.destroyed:
 				return POINT
@@ -227,7 +234,11 @@ func _draw() -> void:
 	var hand := icon()
 	var caption := gate_caption()
 	var anchor := _point
-	if target is WoodSource and _arch == null and _click_left == 0.0:
+	if is_instance_valid(target) and target.has_meta("statue_key"):
+		caption = "拾取佛头" if target.get_meta("is_head") else "修复佛像"
+	elif target is RtsStructure and target.kind == "office" and target.side != 0:
+		caption = "攻打县衙" if hand == SWORD else "占领县衙 %d%%" % int(target.capture * 100.0 / controller.source.config.capture_seconds)
+	elif target is WoodSource and _arch == null and _click_left == 0.0:
 		caption = "树木" if target.resource_kind == "wood" else "铁矿"
 	elif target is RtsUnit and hand == SWORD:
 		caption = target.data.label

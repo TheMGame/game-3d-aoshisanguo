@@ -13,9 +13,12 @@ const Motion := preload("res://scripts/rts/units/worker_motion.gd")
 const TOOL_IMPACT := {"chop_tree_2": Motion.CONTACT / float(Motion.AXE), "kneel_hammer": 15.0 / 27.0, "shovel_swing": 0.675}
 const REGULARS := ["swordsman", "spearman", "archer"]
 const ELITES := ["axeman", "gold_spearman", "crossbowman"]
-const RANGED := ["archer", "crossbowman", "ballista"]
+const ARTILLERY := ["ballista", "catapult", "thunder_cart"]
+const UTILITY := ["supply_cart", "ladder", "lantern_cart", "kite_cart"]
+const ENGINES := ARTILLERY + UTILITY
+const RANGED := ["archer", "crossbowman"] + ARTILLERY
 const SOLDIERS := REGULARS + ELITES
-const MILITARY := SOLDIERS + ["general", "commander", "ballista"]
+const MILITARY := SOLDIERS + ["general", "commander"] + ARTILLERY
 # The last visual layer is drawn once as a translucent group on the ramp.
 const RAMP_LAYER := 1 << 19
 # Contact poses in the 30 fps melee clips. The axe's second swing ends the attack.
@@ -24,6 +27,16 @@ const CONTACT_FRAME := {"swordsman": 17, "spearman": 25, "axeman": 13, "gold_spe
 
 enum Walk { BLOCKED, MOVING, ARRIVED }
 
+const HorseModel := preload("res://scripts/rts/units/horse_model.gd")
+const ShipModel := preload("res://scripts/rts/units/ship_model.gd")
+var deployed := false
+var flight := 0.0
+var flight_goal := Vector3.ZERO
+var passengers: Array[RtsUnit] = []
+var aboard: RtsUnit
+var warhorse := false
+var mount: RtsUnit
+var _pack: CharacterModel
 var kind: String
 var side: int
 var map_index: int
@@ -66,6 +79,7 @@ var _station_slot := -1
 var resting := false
 var farm_working := false
 var cargo_food := 0
+var cargo_wine := 0
 var work_time := 0.0
 var harvest_clock := 0.0
 var swing_steps := 0
@@ -130,8 +144,50 @@ var _subpixel := 0
 var _previous_pace := 0
 
 
+func set_warhorse(profile: Dictionary) -> void:
+	warhorse = true
+	data = _base_stats.duplicate()
+	data.model_id = profile.model_id
+	data.label = "战马"
+	data.hp = profile.hp
+	health = float(data.hp)
+	HorseModel.coat(_model, true)
+
+
+func set_mount(animal: RtsUnit) -> void:
+	mount = animal
+	if kind == "worker":
+		if mount != null and _pack == null:
+			_pack = HorseModel.new()
+			_model.add_child(_pack)
+			_pack.setup("")
+			_pack.position = Vector3(0.74, 0, 0.58)
+		if _pack != null:
+			_pack.visible = mount != null
+			if mount != null:
+				HorseModel.coat(_pack, mount.warhorse)
+	else:
+		_shot_clip = "attack" if kind == "crossbowman" else "shoot"
+		if mount != null:
+			_shot_clip = "mounted_" + _shot_clip
+		if kind in RANGED:
+			var frames: Array = _model.action_info(_shot_clip).get("frame_times", [])
+			if not frames.is_empty():
+				_release_time = float(frames[mini(3, frames.size() - 1)] if kind == "crossbowman" else frames.back())
+		cancel_bow()
+		_model.play("mounted_idle" if mount != null else "idle")
+		if mount != null and _model.horse != null:
+			HorseModel.coat(_model.horse, mount.warhorse)
+	if data.get("multi03_occlusion", false):
+		_capture_meshes = _model.find_children("*", "MeshInstance3D", true, false)
+		for mesh: MeshInstance3D in _capture_meshes:
+			mesh.layers |= _capture_layers
+
+
 func collision_radius() -> float:
-	if kind == "ballista":
+	if kind == "horse" or mount != null:
+		return 0.48
+	if kind in ENGINES:
 		return 0.70
 	if _model != null and _model.horse != null and _model.horse.visible:
 		return 0.48
@@ -152,8 +208,16 @@ func comfort_radius() -> float:
 		_: return 0.90
 
 
+func supply_limit() -> int:
+	return 150 + (research.modifier(22) if research != null else 0)
+
+
+func is_ship() -> bool:
+	return kind in ["reed_ship", "tower_ship"]
+
+
 func on_ground() -> bool:
-	return alive and not in_training and not indoors and garrison_gate == null and wall_lane < 0 and _shaft == null
+	return not is_ship() and alive and not in_training and not indoors and garrison_gate == null and wall_lane < 0 and _shaft == null
 
 
 func configure(unit_kind: String, team: int, region: int, stats: Dictionary) -> void:
@@ -187,15 +251,26 @@ func change_role(unit_kind: String, stats: Dictionary) -> void:
 	if _model != null:
 		remove_child(_model)
 		_model.queue_free()
-	_model = Ballista.new() if kind == "ballista" else CharacterModel.new()
+	_pack = null
+	match kind:
+		"reed_ship", "tower_ship": _model = ShipModel.new()
+		"horse": _model = HorseModel.new()
+		"ballista": _model = Ballista.new()
+		_: _model = preload("res://scripts/rts/units/siege_model.gd").new() if kind in ENGINES else CharacterModel.new()
 	add_child(_model)
 	display_scale = float(stats.get("display_scale", 1.0))
 	_model.scale = Vector3.ONE * (1.30 if kind == "commander" else 1.16) * display_scale
 	var asset := String(stats.model)
 	var directory := "res://assets/characters/" + asset
-	if _model is Ballista:
+	if is_ship():
+		_model.build(kind == "tower_ship", stats.team_color)
+	elif kind == "horse":
+		_model.setup(directory)
+	elif _model is Ballista:
 		_model.scale = Vector3.ONE * display_scale
 		_model.setup(directory)
+	elif kind in ENGINES:
+		_model.assemble(kind, stats.team_color)
 	elif asset.is_empty() or not FileAccess.file_exists(directory.path_join(asset + ".json")) or not _model.setup(directory):
 		_model.add_child(preload("res://scripts/rts/map/source_placeholder.gd").make(stats.label))
 	if kind == "worker" and stats.get("worker_hud", false) and _model.anim != null:
@@ -229,7 +304,7 @@ func change_role(unit_kind: String, stats: Dictionary) -> void:
 		Occlusion.reveal_character(_model)
 	if _ring == null:
 		_ring = _make_ring()
-	_ring.scale = Vector3.ONE * display_scale * (1.65 if kind == "ballista" else 1.0)
+	_ring.scale = Vector3.ONE * display_scale * (1.65 if kind in ENGINES else 1.0)
 	if stats.has("team_color"):
 		_ring.material_override.albedo_color = stats.team_color
 
@@ -296,17 +371,19 @@ func on_wall() -> bool:
 
 func sight_radius() -> int:
 	# 443b80 / 5e8490. Workers also benefit from the archery sight bonus.
-	var base := 10 if kind == "worker" else 12
-	if research != null and (kind == "worker" or kind in MILITARY):
-		base += research.modifier(20 if kind == "ballista" else 15)
+	if is_ship():
+		return int(data.range)
+	var base := int(data.get("sight", 10 if kind == "worker" else 12))
+	if research != null and (kind == "worker" or kind in MILITARY or kind in UTILITY):
+		base += research.modifier(20 if kind in ENGINES else 15)
 	return base
 
 
 func research_defense(ranged: bool) -> int:
 	# 5E8E40 / 4F0AC0 use shield for ranged attacks and armour for melee.
-	if research == null or kind not in MILITARY:
+	if research == null or (kind not in MILITARY and kind not in UTILITY and not is_ship()):
 		return 0
-	if kind == "ballista":
+	if kind in ENGINES or is_ship():
 		return research.modifier(18 if ranged else 19)
 	return research.modifier(13 if ranged else 14)
 
@@ -314,16 +391,22 @@ func research_defense(ranged: bool) -> int:
 func refresh_research() -> void:
 	if not alive or _base_stats.is_empty():
 		return
-	if kind in MILITARY:
+	if is_ship():
+		data = _base_stats.duplicate()
+		if research != null:
+			data.speed += research.modifier(16)
+			data.range += research.modifier(20)
+		return
+	if kind in MILITARY or kind in UTILITY:
 		# 5E9350 / 5E90D0 for troops, 4FD220 / 4F0A60 / 4FD260 for ballistas.
 		# Both start from the shared, unmodified definition on each refresh.
 		data = _base_stats
 		if research != null:
 			data = _base_stats.duplicate()
-			var vehicle := kind == "ballista"
+			var vehicle := kind in ENGINES
 			var attack: int = research.modifier(17 if vehicle else 12)
 			for key in ["damage", "min_damage", "max_damage"]:
-				if data.has(key):
+				if data.has(key) and kind not in UTILITY:
 					data[key] += attack
 			if data.has("speed"):
 				data.speed += research.modifier(16 if vehicle else 11)
@@ -347,7 +430,7 @@ func refresh_research() -> void:
 
 
 func carry_capacity(faction_carry_bonus := 0) -> int:
-	return SimRules.worker_carry_capacity(labor_level, faction_carry_bonus + worker_modifier(1))
+	return (2 if mount != null else 1) * SimRules.worker_carry_capacity(labor_level, faction_carry_bonus + worker_modifier(1))
 
 
 func set_occlusion_capture_layers(bits: int) -> void:
@@ -452,7 +535,11 @@ func pace() -> int:
 
 func travel_speed(diagonal := false) -> float:
 	if not data.get("worker_hud", false):
-		return float(data.get("speed", 3.0))
+		# 5E9350 gives both stable breeds the same mounted speed bonus.
+		var bonus := 0.0
+		if mount != null and kind != "worker":
+			bonus = 2.0 if kind == "axeman" else 1.0
+		return float(data.get("speed", 3.0)) + bonus
 	# 444420 and 6131d0. One tile is 32 pixels of 256 subunits each.
 	var stride := 90.0 * sqrt(2.0) if diagonal else 128.0
 	return float(pace()) * stride / (8192.0 * Motion.STEP)
@@ -612,9 +699,16 @@ func play(action: String, period := 0.0, offset := 0.0) -> void:
 	var name_to_play := action
 	if _model.anim == null:
 		return
+	if mount != null:
+		if kind == "worker":
+			var gait := "walk" if action in ["walk", "carry_walk"] else "idle"
+			if _pack.current_action != gait:
+				_pack.play(gait)
+		elif _model.anim.has_animation("mounted_" + action):
+			name_to_play = "mounted_" + action
 	if not _model.anim.has_animation(name_to_play):
 		name_to_play = "idle"
-	if name_to_play == "idle" and _model.current_action == "attack" and kind not in RANGED \
+	if name_to_play in ["idle", "mounted_idle"] and _model.current_action in ["attack", "mounted_attack"] and kind not in RANGED \
 			and _model.anim.is_playing() and cooldown > 0.0 \
 			and _model.anim.current_animation_position >= CONTACT_FRAME.get(data.model, 0) / 30.0:
 		# A defeated target leaves no next order. Let the weapon finish its follow-through.
@@ -808,8 +902,23 @@ func gather_impact(wood: bool) -> void:
 	_chips.restart()
 
 
+func return_to_map(region: RtsRegion, index: int, point: Vector3) -> void:
+	map_index = index
+	if get_parent() != region:
+		reparent(region, false)
+	position = point
+	alive = true
+	show()
+	play("idle")
+
+
 func fall(region: RtsRegion, now: float, damage: float) -> void:
 	var mounted := _model.horse != null and _model.horse.visible
+	# 5ED43E. A surviving horse stays at the place where the rider fell.
+	if mount != null:
+		var survivor := mount
+		set_mount(null)
+		survivor.return_to_map(region, map_index, position)
 	alive = false
 	health = 0.0
 	clear_orders()
@@ -860,9 +969,10 @@ func strike(lead := 0.0) -> void:
 		return
 	# Wind up during the cooldown. A first strike after closing distance can
 	# already be due. Damage, weapon contact and audio share that same step.
-	if _model.current_action != "attack" or not player.is_playing() or player.current_animation_position > contact + 0.08:
+	var clip := "mounted_attack" if mount != null else "attack"
+	if _model.current_action != clip or not player.is_playing() or player.current_animation_position > contact + 0.08:
 		player.stop()
-		_model.play("attack")
+		_model.play(clip)
 	player.seek(contact - lead, true)
 
 

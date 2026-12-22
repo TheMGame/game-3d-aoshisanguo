@@ -2,13 +2,14 @@ class_name RtsCombat
 extends RefCounted
 
 signal gate_hit(index: int, damage: float)
-signal general_fallen(person_id: int)
+signal general_fallen(person_id: int, side: int)
 signal sound_requested(event: int, map_index: int, point: Vector3)
 signal melee_struck(unit: RtsUnit, target: Node3D, point: Vector3)
 signal arrow_fired(map_index: int, origin: Vector3)
 signal bolt_fired(map_index: int, origin: Vector3)
 signal projectile_hit(map_index: int, point: Vector3, timber: bool)
 
+const MerchantVisit := preload("res://scripts/rts/map/merchant_visit.gd")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
 const CityWall := preload("res://scripts/rts/map/city_wall.gd")
 const COURT_THRESHOLD := 0.25
@@ -43,6 +44,9 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	if not _is_enemy(unit, order.target):
 		unit.finish_order()
 		return
+	if order.target is MerchantVisit:
+		_fight(unit, order.target, delta, true, order.target.location() + Vector3.UP)
+		return
 	var structure := order.target as RtsStructure
 	if structure != null and structure.kind == "village":
 		if village_requires_attack(structure):
@@ -56,10 +60,14 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 			unit.finish_order()
 		return
 	if structure != null and structure.kind == "office" and _court_is_ready(structure):
-		if game.approach(unit, structure.occupied, delta):
+		if not can_take_village(unit) or unit.on_wall():
+			unit.finish_order()
+			return
+		unit.cancel_bow()
+		if game.approach(unit, structure.occupied, delta, structure.areas):
 			unit.intent = "占领县衙"
 			unit.play("idle")
-			claimants[structure] = unit.side
+			claimants[structure] = unit.side if claimants.get(structure, unit.side) == unit.side else -1
 		return
 	_fight(unit, order.target, delta, true)
 
@@ -141,7 +149,7 @@ func _wall_target(unit: RtsUnit, target: RtsUnit) -> bool:
 		return false
 	var distance := game._flat_distance(unit.position, target.position)
 	var maximum := float(unit.data.range) if unit.kind in RtsUnit.RANGED or target.on_wall() else STONE_RANGE
-	if distance > maximum or (unit.kind == "ballista" and distance < float(unit.data.min_range)):
+	if distance > maximum or (unit.kind in RtsUnit.ARTILLERY and distance < float(unit.data.min_range)):
 		return false
 	return game.can_target_unit(unit, target) and (target.on_wall() or _clear_to_wall(target.position, unit))
 
@@ -272,7 +280,9 @@ func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool, aim := 
 	if melee:
 		# Short weapons can touch the hull of a ballista without entering it.
 		reach = maxf(reach, unit.collision_radius() + target.collision_radius() + 0.04)
-	var clear := region.clear_shot(unit.position, aim, Rect2i(contact, Vector2i.ONE))
+	var clear := region.clear_shot(unit.position, aim, Rect2i(contact, Vector2i.ONE), [], target is RtsUnit and target.is_ship())
+	if target is RtsStructure and unit.kind in RtsUnit.ARTILLERY:
+		clear = region.clear_shot(unit.position, aim, target.occupied, target.areas)
 	if distance > reach or not clear:
 		unit.cancel_bow()
 		var step := region.nearest_open(aim, unit.position)
@@ -321,7 +331,10 @@ func _attack(unit: RtsUnit, target: Node3D, aim: Vector3, delta: float, stone :=
 			unit.strike(unit.cooldown)
 		return
 	unit.cooldown = float(unit.data.period)
-	if unit.kind in RtsUnit.RANGED:
+	if unit.kind in ["catapult", "thunder_cart"]:
+		unit._model.throw_stone()
+		_shoot(unit, target, unit.position + Vector3.UP * 2.3, aim, true)
+	elif unit.kind in RtsUnit.RANGED:
 		if not unit.ready_bow(target, aim):
 			_shoot(unit, target, unit.position + Vector3.UP * 1.28, aim)
 	elif stone:
@@ -335,8 +348,8 @@ func _attack(unit: RtsUnit, target: Node3D, aim: Vector3, delta: float, stone :=
 			if not target is RtsUnit:
 				sound_requested.emit(51, unit.map_index, aim)
 			elif target.kind != "worker":
-				sound_requested.emit(59 if target.kind == "ballista" else 52, unit.map_index, aim)
-			_hit(target, damage, false, unit.side)
+				sound_requested.emit(59 if target.kind in RtsUnit.ENGINES else 52, unit.map_index, aim)
+			_hit(target, damage, false, unit.side, Vector3.INF, unit.kind)
 
 
 func _open_distance(unit: RtsUnit, aim: Vector3, delta: float) -> void:
@@ -385,14 +398,14 @@ func _shoot(unit: RtsUnit, target: Node3D, origin: Vector3, aim: Vector3, stone 
 	var flight := _flight_time(origin, aim, stone)
 	var bolt := unit.kind in ["crossbowman", "ballista"]
 	var high_target: bool = target is RtsUnit and target.on_wall()
-	var rise := 0.0
+	var rise := maxf(1.6, origin.distance_to(aim) * 0.3) if stone and unit.kind in RtsUnit.ARTILLERY else 0.0
 	if high_target or unit.on_wall() or unit.garrison_gate != null:
 		rise = wall_arc(origin, aim)
 	# Only handheld crossbows use a burst. Ballistas fire one heavy bolt,
 	# and a stone replaces the melee hit entirely until it lands.
 	for i in (3 if unit.kind == "crossbowman" else 1):
 		var arrow := {
-			"target": target, "map": unit.map_index, "side": unit.side,
+			"target": target, "map": unit.map_index, "side": unit.side, "weapon": unit.kind,
 			"remaining": flight, "damage": _damage(unit, target), "aim": aim,
 			"bolt": bolt, "origin": origin, "delay": BOLT_INTERVAL * i,
 		}
@@ -444,7 +457,7 @@ func _show_projectile(arrow: Dictionary) -> void:
 	var rise: float = arrow.get("rise", 0.0)
 	point.y += 4.0 * rise * left * (1.0 - left)
 	if stone:
-		game.stone(arrow.map, point, arrow.aim, arrow.remaining, rise * left * left)
+		game.stone(arrow.map, point, arrow.aim, arrow.remaining, rise * left * left, arrow.get("weapon") == "thunder_cart")
 	else:
 		game.arrow(arrow.map, point, arrow.aim, arrow.remaining, arrow.get("bolt", false),
 				arrow.get("heavy", false), rise * left * left)
@@ -472,15 +485,22 @@ func tick_arrows(delta: float) -> void:
 		_arrows.remove_at(i)
 		if arrow.get("stone", false):
 			sound_requested.emit(69, arrow.map, arrow.aim)
+			if arrow.get("weapon") == "thunder_cart":
+				game.flash(arrow.map, arrow.aim, Color("#ff6a19"), 0.54)
 		var target: Node3D = arrow.target
 		if not is_instance_valid(target) or target.side == arrow.side or target.map_index != arrow.map:
 			continue
 		if arrow.get("high_target", false) and (not target is RtsUnit or not target.on_wall()):
 			continue
+		if target is MerchantVisit:
+			if target.attackable():
+				projectile_hit.emit(arrow.map, arrow.aim, false)
+				_hit(target, arrow.damage, false, arrow.side)
+			continue
 		if target is CityGate:
 			if not target.broken:
 				projectile_hit.emit(arrow.map, arrow.aim, true)
-				_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side)
+				_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, Vector3.INF, arrow.get("weapon", ""))
 				if arrow.get("bolt", false):
 					game.bolt_impact(arrow.map, arrow.aim)
 				else:
@@ -492,12 +512,14 @@ func tick_arrows(delta: float) -> void:
 			# same surface the projectile flew to, not at the map anchor.
 			var impact: Vector3 = arrow.aim if target is RtsStructure else target.position + Vector3.UP * 0.8
 			projectile_hit.emit(arrow.map, impact, target is RtsStructure)
-			_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, impact)
+			_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, impact, arrow.get("weapon", ""))
 
 
 func _is_enemy(unit: RtsUnit, target: Node3D) -> bool:
 	if not is_instance_valid(target):
 		return false
+	if target is MerchantVisit:
+		return target.map_index == unit.map_index and target.attackable()
 	if target is RtsUnit:
 		return target.map_index == unit.map_index and game.can_target_unit(unit, target)
 	if target is RtsStructure:
@@ -512,15 +534,31 @@ static func village_requires_attack(item: RtsStructure) -> bool:
 
 static func can_take_village(unit: RtsUnit) -> bool:
 	return (unit.kind in RtsUnit.SOLDIERS or unit.kind in ["general", "commander"]) \
-			and unit.alive and not unit.in_training and not unit.indoors and unit.garrison_gate == null
+			and unit.alive and not unit.in_training and not unit.indoors and unit.aboard == null and unit.garrison_gate == null
 
 
 static func _court_is_ready(item: RtsStructure) -> bool:
-	return item.health <= float(item.data.hp) * COURT_THRESHOLD
+	return item.side < 0 or item.health <= float(item.data.hp) * COURT_THRESHOLD
 
 
-func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact := Vector3.INF) -> void:
+# 5ED728. Small hits fall back to a half share when integer division gives zero.
+static func _horse_damage(damage: float, weapon: String) -> float:
+	if weapon == "spearman":
+		return damage
+	var share := 0.0
+	if weapon in RtsUnit.SOLDIERS:
+		share = floorf(damage / (10.0 if weapon in RtsUnit.RANGED else 40.0))
+	return share if share > 0 else floorf(damage * 0.5)
+
+
+func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact := Vector3.INF, weapon := "") -> void:
 	if damage <= 0.0:
+		return
+	if target is MerchantVisit:
+		if target.attackable():
+			target.health = maxf(0.0, target.health - damage)
+			if target.health <= 0.0:
+				game.exchange.lose_caravan(game, target)
 		return
 	if target is CityGate:
 		if target.broken:
@@ -532,26 +570,45 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 	elif target is RtsUnit:
 		if not target.alive:
 			return
+		if target.mount != null and target.kind != "worker" and damage > 1:
+			var share := _horse_damage(damage, weapon)
+			target.mount.health -= share
+			damage = maxf(1.0, damage - share)
+			if target.mount.health <= 0.0:
+				target.set_mount(null)
+				sound_requested.emit(71, target.map_index, target.position)
 		target.health -= damage
 		if target.health <= 0.0:
 			var voice := 65
-			if target.kind == "worker":
-				voice = 70
-			elif target.kind == "ballista":
+			if target.is_ship():
 				voice = 50
+				for passenger: RtsUnit in target.passengers:
+					passenger.aboard = null
+					passenger.indoors = false
+					_hit(passenger, 100000.0, false, attacker)
+				target.passengers.clear()
+			elif target.kind == "horse":
+				voice = 71
+			elif target.kind == "worker":
+				voice = 70
+			elif target.kind in RtsUnit.ENGINES:
+				voice = 50
+				target.flight = 0.0
+				RtsMatch.Siege.unload(game, target)
 			elif target.kind in ["commander", "general"]:
 				voice = GENERAL_VOICES.get(target.data.model, 66)
 			target.fall(game.maps[target.map_index], game.elapsed, damage)
 			sound_requested.emit(voice, target.map_index, target.position)
 			if target.kind == "general" and target.has_meta("person_id"):
-				general_fallen.emit(target.get_meta("person_id"))
+				general_fallen.emit(target.get_meta("person_id"), target.side)
 			return
 	elif target is RtsStructure:
 		if target.kind == "village":
 			target.village_hits += 1
 			target.health = maxf(20.0, target.health - damage)
-		elif target.kind == "office":
-			target.health = maxf(float(target.data.hp) * COURT_THRESHOLD, target.health - damage)
+		elif target.kind in ["office", "arch"]:
+			var floor_hp := float(target.data.hp) * COURT_THRESHOLD if target.kind == "office" else 1.0
+			target.health = maxf(floor_hp, target.health - damage)
 		else:
 			target.health -= damage
 			if target.health <= 0.0:
@@ -571,24 +628,18 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 
 
 func tick_capture(item: RtsStructure, delta: float) -> void:
-	if not claimants.has(item):
+	if not _court_is_ready(item) or claimants.get(item, -1) < 0:
 		item.capture = maxf(0.0, item.capture - delta)
 		return
 	for unit in game.units:
-		if unit.alive and not unit.in_training and unit.side == item.side and unit.kind != "worker" and unit.map_index == item.map_index:
+		if unit.side == item.side and unit.map_index == item.map_index and can_take_village(unit) and unit.on_ground():
 			if item.occupied.grow(2).has_point(game.maps[item.map_index].world_to_cell(unit.position)):
 				item.capture = 0.0
 				return
 	item.capture += delta
 	if item.capture >= float(game.config.capture_seconds):
-		item.side = claimants[item]
-		if item == game.home and item.side != 0:
-			game.end_match(false)
-		elif item.side == 0:
-			for court in game.structures:
-				if court.kind == "office" and court.side != 0 and not court.destroyed:
-					return
-			game.end_match(true)
+		item.capture = 0.0
+		game.take_city(item, claimants[item])
 
 
 func _village_in_range(unit: RtsUnit, site: RtsStructure, start: Vector3, aim: Vector3) -> bool:

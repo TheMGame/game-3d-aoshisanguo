@@ -180,7 +180,9 @@ func travel(unit: RtsUnit, order: RtsOrder, delta: float, speed: float) -> void:
 # Keep the original destination while waiting for the leaves. The next step
 # resumes movement, hauling or garrison duty once the doorway is clear.
 func approach_gate(unit: RtsUnit, order: RtsOrder, delta: float) -> bool:
-	if order.kind == RtsOrder.Kind.ATTACK:
+	# A neutral office uses the ordinary right-click attack order, but its
+	# unowned gate must admit the claimant before the office can be reached.
+	if order.kind == RtsOrder.Kind.ATTACK and not (gate.side < 0 and order.target is RtsStructure and order.target.kind == "office"):
 		return false
 	var exterior := wall.is_exterior(unit.position)
 	var heading_out := order.kind != RtsOrder.Kind.WALL and not order.target is CityGate and wall.is_exterior(order.point)

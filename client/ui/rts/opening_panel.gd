@@ -10,7 +10,7 @@ const INK := Color("#651e0f")
 const GOLD := Color("#ffdf50")
 const ROLES := {"general": "warrior", "spearman": "spear", "archer": "bow", "swordsman": "blade",
 		"axeman": "axeman_card", "gold_spearman": "gold_spearman_card", "crossbowman": "crossbowman_card",
-		"ballista": "ballista"}
+		"ballista": "ballista", "horse": "stable/horse"}
 # The two 70 x 110 source portraits have transposed filenames.
 const PORTRAIT_FILES := {"gate": "market", "market": "gate"}
 # Original cards 30030, 30032 and 30033. The existing 30032 texture shows
@@ -36,6 +36,8 @@ var _legacy_parent: Control
 var _orders: GridContainer
 var _selected: RtsStructure
 var workshop_member: RtsUnit
+var temple := preload("res://ui/rts/temple_panel.gd").new()
+var market := preload("res://ui/rts/market_panel.gd").new()
 var academy: AcademyPanel
 var inn: InnPanel
 var barracks: BarracksPanel
@@ -72,9 +74,13 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 	_grid.position = Vector2(166, 24)
 	_grid.size = Vector2(350, 130)
 	_grid.mouse_filter = MOUSE_FILTER_STOP
+	add_child(market)
+	market.configure(ui)
 	academy = AcademyPanel.new()
 	add_child(academy)
 	academy.configure(game, hud)
+	add_child(temple)
+	temple.configure(game)
 	inn = InnPanel.new()
 	add_child(inn)
 	inn.configure(game)
@@ -115,6 +121,7 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 func layout() -> void:
 	size = hud.bar.size
 	academy.layout(hud.commands.position)
+	temple.layout(hud.commands.position)
 	inn.layout(hud.commands.position.x)
 	barracks.layout(hud.commands.position.x)
 	_stock.position = Vector2(hud.size.x - 80, 20)
@@ -158,24 +165,24 @@ func art(id: String) -> Texture2D:
 	if not _art.has(id):
 		var path := DIR + str(PORTRAIT_FILES.get(id, id)) + ".png"
 		if id == "ballista":
-			path = "res://ui/assets/worker/ballista.svg"
+			path = "res://ui/assets/arsenal/ballista.png"
 		elif id == "guard":
 			path = "res://ui/assets/skirmish/guard.png"
-		elif id.begins_with("inn/"):
+		elif id.begins_with("inn/") or id.begins_with("stable/") or id.begins_with("shipyard/") or id.begins_with("arsenal/"):
 			path = "res://ui/assets/%s.png" % id
 		_art[id] = load(path) if ResourceLoader.exists(path) else Art.texture(id)
 	return _art[id]
 
 
 func _draw_stock() -> void:
-	if not is_instance_valid(game) or not stock_open or game.active_map != 0:
+	if not is_instance_valid(game) or not stock_open or not game.owns_city(game.active_map):
 		return
 	for i in game.STORES.size():
 		var key: String = game.STORES[i]
 		var y: int = 22 * i
 		_stock.draw_texture_rect(_drawer, Rect2(0, y, 80, 22), false)
 		_stock.draw_texture_rect(art(MATERIAL.get(key, key)), Rect2(3, y + 3, 16, 16), false)
-		var count := str(game.stocks[0].count(key))
+		var count := str(game.stocks[game.local_city()].count(key))
 		_stock.draw_string(get_theme_default_font(), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color.BLACK)
 		_stock.draw_string(get_theme_default_font(), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, GOLD)
 
@@ -226,7 +233,7 @@ func sync(enabled: bool, show_orders: bool) -> void:
 		_orders.reset_size()
 		layout()
 	_orders.visible = not enabled or show_orders
-	_stock.visible = enabled and stock_open and game.active_map == 0
+	_stock.visible = enabled and stock_open and game.owns_city(game.active_map)
 	if _stock.visible:
 		_stock.queue_redraw()
 	_notices.visible = enabled
@@ -238,6 +245,8 @@ func sync(enabled: bool, show_orders: bool) -> void:
 	visible = enabled and (show_orders or units.size() == 1) and not hud.commander.visible
 	var building: RtsStructure = controller.selected_building
 	var operational := visible and building != null and building.side == 0 and building.is_complete()
+	market.sync(building if operational and building.kind == "market" else null)
+	temple.sync(building if operational and building.kind == "temple" else null)
 	academy.sync(building if operational and building.kind == "academy" else null)
 	inn.sync(building if operational and building.kind == "inn" else null)
 	barracks.sync(building if operational and building.is_barracks() else null)
@@ -253,30 +262,48 @@ func sync(enabled: bool, show_orders: bool) -> void:
 	var site := _selected
 	var recruiting := site != null and site.kind == "arch" and site.is_complete()
 	var manufacturing: bool = operational and site.kind == "arsenal" and game.config.units.has("ballista")
+	var breeding := operational and site.kind in ["stable", "shipyard"]
 	for i in _queue.size():
 		var card := _queue[i]
-		card.visible = (recruiting or manufacturing) and i < site.queue.size()
+		card.visible = (recruiting or manufacturing or breeding) and i < site.queue.size()
 		if not card.visible:
 			continue
-		card.texture = art("ballista" if manufacturing else "portrait")
-		card.tooltip_text = "点击撤销这辆弩车，退回全部制造费用。" if manufacturing else "左键撤销末项并停止循环，右键取消全部招募。"
+		if breeding:
+			var job := site.queue[i]
+			if site.kind == "shipyard":
+				card.texture = art("shipyard/" + job.kind)
+				card.tooltip_text = "点击撤销%s，已扣费用全退" % game.config.units[job.kind].label
+			else:
+				card.texture = art("stable/warhorse" if job.war else "stable/horse")
+				card.tooltip_text = "点击撤销%s，已扣费用全退" % ("战马" if job.war else "普通马")
+			card.material.set_shader_parameter("looping", site.repeat_recruit)
+			card.material.set_shader_parameter("progress", float(job.work) / RtsMatch.Stable.WORK)
+			continue
+		card.texture = art("arsenal/" + site.queue[i].kind if manufacturing else "portrait")
+		card.tooltip_text = "点击撤销%s，已扣费用全退" % game.config.units[site.queue[i].kind].label if manufacturing else "左键撤销末项并停止循环，右键取消全部招募。"
 		card.material.set_shader_parameter("looping", recruiting and site.repeat_recruit)
-		if i == 0:
+		if i > 0:
+			card.material.set_shader_parameter("progress", 0.0)
+		else:
 			var progress := Arsenal.progress(site) if manufacturing else float(site.queue[0].progress) / 250.0
 			card.material.set_shader_parameter("progress", progress)
-	_grid.visible = not controller._build_menu and not academy.visible and not inn.visible and not barracks.visible
+	_grid.visible = not market.visible and not controller._build_menu and not temple.visible and not academy.visible and not inn.visible and not barracks.visible
 	_grid.size.x = hud.commands.position.x - _grid.position.x - 9 if controller.prop_id == controller.GATE_ID else 350
 	_jobs.clear()
 	if not controller.selected_plot.is_empty() and (site == null or controller.selected_plot not in site.plots):
 		controller.selected_plot = {}
 	if not controller.selected_plot.is_empty():
 		pending_jobs.clear()
-	elif site != null and site.kind in ["farm", "workshop"]:
+	elif site != null and site.kind in ["farm", "workshop", "stable", "shipyard", "arsenal"]:
 		_jobs.assign(site.reserved_jobs.keys())
 		for worker: RtsUnit in pending_jobs.keys():
 			if worker not in _jobs:
 				pending_jobs.erase(worker)
 	_grid.tooltip_text = "左键换工，勾选确认。右键撤出并丢弃货物。\nShift＋左键休工或复工，Ctrl＋左键应用到全体。" if not _jobs.is_empty() else ""
+	if breeding or manufacturing:
+		_grid.tooltip_text = "右键头像让民夫离岗"
+	if units.size() == 1 and units[0].is_ship():
+		_grid.tooltip_text = "靠岸后点击乘员头像下船"
 	if workshop_member not in _jobs:
 		workshop_member = _jobs[0] if not _jobs.is_empty() else null
 	_people.assign(units)
@@ -285,16 +312,16 @@ func sync(enabled: bool, show_orders: bool) -> void:
 	queue_redraw()
 
 
-func order_ballista(site: RtsStructure) -> void:
+func order_vehicle(site: RtsStructure, kind: String) -> void:
 	if controller.selected_building != site:
 		return
-	if not Arsenal.enqueue(game, site):
+	if not Arsenal.enqueue(game, site, kind):
 		controller.sounds.reject()
 		return
 	controller._refresh_text()
 
 
-func cancel_ballista(site: RtsStructure, index := -1) -> void:
+func cancel_vehicle(site: RtsStructure, index := -1) -> void:
 	if controller.selected_building == site and Arsenal.cancel(game, site, index):
 		controller._refresh_text()
 
@@ -303,8 +330,12 @@ func _cancel_recruit(event: InputEvent, index: int) -> void:
 	if not event is InputEventMouseButton or not event.pressed or not is_instance_valid(_selected):
 		return
 	if event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
-		if _selected.kind == "arsenal":
-			cancel_ballista(_selected, index)
+		if _selected.kind == "shipyard":
+			game.navy.cancel(_selected, index)
+		elif _selected.kind == "stable":
+			RtsMatch.Stable.cancel(game, _selected, index)
+		elif _selected.kind == "arsenal":
+			cancel_vehicle(_selected, index)
 		elif _selected.kind == "arch":
 			for i in (_selected.queue.size() if event.button_index == MOUSE_BUTTON_RIGHT else 1):
 				game.cancel_job(_selected)
@@ -327,6 +358,10 @@ func _click(event: InputEvent) -> void:
 	for i in _hotspots.size():
 		if not _hotspots[i].has_point(at):
 			continue
+		if _people.size() == 1 and _people[0].is_ship():
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				game.navy.unload(_people[0], i)
+			return
 		if controller.prop_id == controller.GATE_ID and i < _garrison.size():
 			if event.button_index != MOUSE_BUTTON_LEFT or not game.can_control_gate(game.active_map):
 				return
@@ -347,6 +382,8 @@ func _click(event: InputEvent) -> void:
 				if not game.abandon_work(worker):
 					return
 				pending_jobs.erase(worker)
+			elif _selected.kind in ["stable", "shipyard", "arsenal"]:
+				return
 			elif event.button_index == MOUSE_BUTTON_LEFT and (event.shift_pressed or event.ctrl_pressed):
 				if event.ctrl_pressed:
 					controller._rest_farm(_selected, _jobs.any(func(u): return not u.resting))
@@ -393,7 +430,7 @@ func _portrait(id: String, hp: float, maximum: float, background := "") -> void:
 	var box := Rect2(178, 27, 70, 110)
 	if not background.is_empty():
 		draw_texture_rect(art(background), box, false)
-	if id == "ballista":
+	if id == "ballista" or id.begins_with("stable/") or id.begins_with("shipyard/") or id.begins_with("arsenal/"):
 		box = Rect2(178, 47, 70, 70)
 	draw_texture_rect(art(id), box, false)
 	if id == "elite_barracks":
@@ -442,6 +479,8 @@ func _gate() -> void:
 func _draw() -> void:
 	_hotspots.clear()
 	_garrison.clear()
+	if hud.transport.visible:
+		return
 	if is_instance_valid(_selected) and not _selected.destroyed:
 		_building(_selected)
 	elif not _people.is_empty():
@@ -456,19 +495,53 @@ func _draw() -> void:
 			_gate()
 			return
 		_heading(game.config.profiles.get(id, {}).get("label", ""))
-		if id in ["MODEL-141", "MODEL-142", "MODEL-143"]:
+		if id in ["MODEL-141", "MODEL-142", "MODEL-143", "MODEL-144"]:
 			draw_texture_rect(art("buddha"), Rect2(178, 27, 70, 110), false)
+			_text("选中空手民夫，右键佛头或残缺的佛像", 260, 55, 264)
+			_text("民夫会拾取佛头，修复佛像后获得奖励", 260, 82, 264)
 
 
 func _units() -> void:
 	var u := _people[0]
 	if _people.size() == 1:
-		_heading(u.data.label)
+		_heading("战马" if u.warhorse else u.data.label)
+		if u.is_ship():
+			_portrait("shipyard/" + u.kind, u.health, u.data.hp, "sky")
+			_text("乘员 %d/%d    %s" % [u.passengers.size(), u.data.berths, u.intent], 260, 39, 270)
+			if u.passengers.is_empty():
+				_text("靠岸后选中部队，右键登船", 260, 75, 250)
+				_text("搭载弓弩兵可从船上射击", 260, 102, 250)
+			for i in u.passengers.size():
+				var passenger := u.passengers[i]
+				_card(ROLES.get(passenger.kind, "portrait"), 260 + (i%8)*31, 51 + floori(i/8.0)*32,
+						passenger.health / passenger.data.hp, false, 29)
+			return
+		if u.kind == "horse":
+			_portrait("stable/warhorse" if u.warhorse else "stable/horse", u.health, u.data.hp, "dusk")
+			_text("生命 %d/%d" % [u.health, u.data.hp], 262, 43, 200)
+			_text("选中军士或武将，右键马匹上马", 262, 77, 249)
+			_text("民夫可牵马增加运量", 262, 106, 249)
+			return
+		if u.kind in RtsUnit.UTILITY:
+			_portrait("arsenal/" + u.kind, u.health, u.data.hp, "dusk")
+			_text(u.data.label, 262, 43, 240)
+			match u.kind:
+				"supply_cart": _text("粮 %d/%d 酒 %d/%d 驻军 %d/10" % [u.cargo_food, u.supply_limit(), u.cargo_wine, u.supply_limit(), u.passengers.size()], 262, 133, 246)
+				"kite_cart": _text("步兵右键登车  %d/2" % u.passengers.size(), 262, 133, 246)
+				"ladder": _text("敌墙外架梯，步兵右键登城", 262, 133, 246)
+				"lantern_cart": _text("放飞孔明灯侦察目标", 262, 133, 246)
+			_text("生命 %d/%d" % [u.health, u.data.hp], 262, 73, 240)
+			_text(u.intent if not u.intent.is_empty() else "待命", 262, 103, 240)
+			return
 		var card := "huangfu" if u.data.label == "皇甫嵩" else u.kind
-		if card == "general":
+		if u.kind in RtsUnit.ARTILLERY:
+			card = "arsenal/" + u.kind
+		elif card == "general":
 			card = "inn/" + str(u.data.model)
 		_portrait(card, u.health, u.data.hp, "sky" if u.kind == "worker" else "dusk")
-		if u.kind == "ballista":
+		if u.mount != null:
+			_text("%s  %d/%d" % ["战马" if u.mount.warhorse else "普通马", u.mount.health, u.mount.data.hp], 262, 135, 235)
+		if u.kind in RtsUnit.ARTILLERY:
 			_text("远程器械", 262, 43, 105)
 			_text(u.intent if not u.intent.is_empty() else "待命", 372, 43, 136)
 			_text("攻击 %d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 73, 115)
@@ -481,7 +554,18 @@ func _units() -> void:
 				return
 			_card(hud._portrait(u), 260, 27, u.health / float(u.data.hp))
 			_stat("gold", str(u.labor_level), 307, 29)
-			_stat("wood", str(u.carry_capacity()), 367, 29)
+			if u.has_meta("plague_city") or u.has_meta("riot_city"):
+				var status := "感染瘟疫" if u.has_meta("plague_city") else ""
+				if u.has_meta("riot_city"):
+					status += "  参与暴乱"
+				_text(status, 260, 61, 220)
+			var hauling := not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.HAUL
+			_stat("wood", str(100 if hauling and u.mount != null else u.carry_capacity()), 367, 29)
+			if not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.STATUE:
+				_text(u.intent, 260, 118, 235)
+			if hauling:
+				var service := "持续运输" if u.orders[0].option == "repeat" else "运输"
+				_text("%s　%s" % [service, u.intent], 260, 118, 235)
 			_stat("labor", str(u.pace()), 434, 29)
 			if u.cargo_material > 0:
 				_stat(MATERIAL.get(u.material_kind, u.material_kind), str(u.cargo_material), 260, 80)
@@ -493,10 +577,12 @@ func _units() -> void:
 				_text("智力 %d　武力 %d　统帅 %d" % [u.data.intelligence, u.data.strength, u.data.leadership], 310, 45, 240)
 			_stat("troops", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 62)
 			_stat("health", "%d/%d" % [u.health, u.data.hp], 262, 92)
-			_stat("labor", str(u.data.speed), 365, 62)
+			_stat("labor", str(u.travel_speed()), 365, 62)
 			_stat("officer", str(u.data.range), 449, 62)
 			if u.kind in RtsUnit.SOLDIERS:
 				_text("体力 %d　训练度 %d" % [u.stamina, u.training], 365, 105, 188)
+				if u.mount != null:
+					return
 				if u.kind in RtsUnit.ELITES:
 					_text("可回普通兵营休整，精锐不能解职", 262, 135, 248)
 				else:
@@ -517,7 +603,7 @@ func _units() -> void:
 			_text(member.data.label, 218, 41, 165)
 			_stat("gold", "1", 218, 48)
 		if y < 119:
-			_card(ROLES.get(member.kind, "portrait"), x, y, member.health / float(member.data.hp))
+			_card("arsenal/" + member.kind if member.kind in Arsenal.TYPES else ROLES.get(member.kind, "portrait"), x, y, member.health / float(member.data.hp))
 
 
 func _building(b: RtsStructure) -> void:
@@ -536,37 +622,46 @@ func _building(b: RtsStructure) -> void:
 	if b.kind != "arch":
 		_portrait(b.kind, b.health, b.data.hp)
 	match b.kind:
-		"arsenal":
-			if b.side != 0 or not game.config.units.has("ballista"):
-				return
-			var stats: Dictionary = game.config.units.ballista
-			_text("弩车  %d/%d" % [b.queue.size(), Arsenal.CAPACITY], 260, 39, 108)
-			var status := "每辆 %s 秒" % stats.seconds
-			if not b.queue.is_empty():
-				var remaining: float = b.queue[0].remaining
-				status = "等待出口腾空" if remaining <= 0 else "%d%%   剩余 %d 秒" % [
-						floori(Arsenal.progress(b) * 100), ceili(remaining)]
-			_text(status, 368, 39, 150)
-			_stat("gold", str(int(stats.cost.get("gold", 0))), 260, 45)
-			_stat("wood", str(int(stats.cost.get("wood", 0))), 330, 45)
-			_stat("iron", str(int(stats.cost.get("iron", 0))), 400, 45)
-			if b.queue.is_empty():
-				_text("点击右侧弩车图标开始制造", 260, 96, 244)
-				_text("右键地面可设置出厂集结点", 260, 123, 244)
-			for i in b.queue.size():
-				draw_rect(Rect2(_queue[i].position + Vector2(3, 3), _queue[i].size), Color.BLACK)
+		"market":
+			return
+		"stable", "shipyard", "arsenal":
+			_jobs.assign(b.reserved_jobs.keys())
+			for i in _jobs.size():
+				var worker := _jobs[i]
+				_card(hud._portrait(worker), 260 + i * 45, 26, worker.health / worker.data.hp, worker.indoors, 36)
+			if _jobs.is_empty():
+				_text("选中民夫右键派工，最多五人", 260, 45, 243)
+			if b.kind == "shipyard" and b.dock_cell == game.navy.NONE:
+				_text("派工后点击码头，选择城外岸边", 260, 94, 260)
+			elif b.queue.is_empty():
+				_text({"arsenal": "点击右侧器械图标开始制造", "shipyard": "点击右侧船型开始造船", "stable": "点击右侧马匹图标开始饲养"}[b.kind], 260, 94, 249)
+			else:
+				var head := b.queue[0]
+				var status := "%d%%" % (100 * Arsenal.progress(b) if b.kind == "arsenal" else head.work / 100.0)
+				if not _jobs.any(func(u): return u.indoors):
+					status = "等待民夫"
+				elif b.kind == "shipyard" and game.navy.berth_blocked(b):
+					status = "泊位被占"
+					_text("驶离码头后继续造船", 495, 86, 150)
+				elif not head.get("paid", true):
+					status = "等待扣费"
+				elif head.get("work", 0) == RtsMatch.Stable.WORK or head.get("remaining", 1) == 0:
+					status = "等待空地"
+				_text("%d/10  %s" % [b.queue.size(), status], 495, 48, 115)
 		"arch":
 			draw_texture_rect(art("arch"), Rect2(178, 27, 70, 110), false)
-			_stat("house", "%d/%d" % [game.worker_count(), game.population_limit()], 260, 26)
+			_stat("house", "%d/%d" % [game.worker_count(0, b.map_index), game.population_limit(0, b.map_index)], 260, 26)
 			for i in b.queue.size():
 				draw_rect(Rect2(_queue[i].position + Vector2(3, 3), _queue[i].size), Color.BLACK)
 		"house", "house_alt":
-			_stat("residents", "%d/%d" % [game.population_limit() - game.worker_count(), game.population_limit()], 260, 28)
-			_stat("house", "%d/%d" % [game.worker_count(), game.population_limit()], 260, 60)
+			var capacity: int = game.population_limit(0, b.map_index)
+			var used: int = game.worker_count(0, b.map_index)
+			_stat("residents", "%d/%d" % [maxi(capacity - used, 0), capacity], 260, 28)
+			_stat("house", "%d/%d" % [used, capacity], 260, 60)
 		"office":
-			_stat("residents", str(game.morale), 260, 28)
-			_stat("guard", str(game.public_order), 350, 28)
-			_stat("gold", "%d%%" % [int(_tax.value) if _tax.visible else game.tax_rate], 442, 28)
+			_stat("residents", str(game.city_morale(b.map_index)), 260, 28)
+			_stat("guard", str(game.public_order if b == game.home else b.local_order), 350, 28)
+			_stat("gold", "%d%%" % [int(_tax.value) if _tax.visible else (game.tax_rate if b == game.home else b.tax_rate)], 442, 28)
 		"village":
 			if b.side == 0:
 				# res00 08384 and 08371 are the village's 20-pixel stat icons.
@@ -575,6 +670,7 @@ func _building(b: RtsStructure) -> void:
 			else:
 				_text("无相关信息。", 260, 42, 190)
 		"warehouse":
+			_text("选民夫右键仓库运载", 365, 45, 145)
 			for i in game.STORES.size():
 				var key: String = game.STORES[i]
 				_stat(MATERIAL.get(key, key), str(game.stocks[b.map_index].count(key)), 260, 25 + 21 * i)

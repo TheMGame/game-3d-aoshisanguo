@@ -681,6 +681,10 @@ func refresh_overview() -> void:
 		overview_changed = false
 
 
+func is_water(cell: Vector2i) -> bool:
+	return playable_cells.has_point(cell) and layout.has("ground") and layout.ground[cell.y][cell.x] == "~"
+
+
 func _ground_is_walkable(cell: Vector2i) -> bool:
 	if source_map:
 		# Imported ground-mask preview. Startup and pathfinding in the original use live flags.

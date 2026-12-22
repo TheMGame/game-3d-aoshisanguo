@@ -45,6 +45,10 @@ func _run() -> void:
 	game._tick_structures(game.STEP_SECONDS, true)
 	check(market.is_complete() and market.has_node("MerchantVisit"), "Visit on completion")
 	var visit := market.get_node("MerchantVisit") as Visit
+	check(not visit.visible, "No instant arrival at construction")
+	game.elapsed = (Match.Market.WEEK - 1) * game.STEP_SECONDS
+	game._advance_step(game.STEP_SECONDS)
+	check(visit.visible, "Dispatch at week two")
 	check(game.units.size() == count, "Civilian visitors do not use population")
 	check(visit.merchant.current_action == "lead_horse" and visit.porter.current_action == "walk", "Approach")
 	var origin := visit.merchant.position
@@ -57,9 +61,9 @@ func _run() -> void:
 	game.paused = false
 	var stock := game.stocks[0]
 	var gold := game.treasury
-	stock.amounts.wood = 80
-	game.trade("wood", market)
-	check(game.treasury == gold + 10 and stock.count("wood") == 60, "Settlement on approach")
+	stock.amounts.wood = 380
+	game.exchange.submit(game, market, false, [0, 0, 100, 0, 0, 0])
+	check(game.treasury == gold and stock.count("wood") == 380, "No settlement on approach")
 	var traded := false
 	for i in 170:
 		game.advance(0.1)
@@ -67,14 +71,14 @@ func _run() -> void:
 	check(traded, "Early sale plays on arrival")
 	check(visit.merchant.current_action == "lead_idle" and visit.porter.current_action == "idle", "Wait for customers")
 	stock.amounts.iron = 19
-	game.trade("iron", market)
-	check(visit.merchant.current_action == "lead_idle" and game.treasury == gold + 10, "No trade on shortfall")
-	game.trade("wood", market)
+	game.exchange.submit(game, market, false, [0, 0, 0, 100, 0, 0])
+	check(visit.merchant.current_action == "lead_idle" and game.treasury == gold + 48, "No trade on shortfall")
+	game.exchange.submit(game, market, false, [0, 0, 100, 0, 0, 0])
 	game.advance(1.0)
 	check(visit.merchant.current_action == "trade" and visit.porter.current_action == "put_down", "Hand over and unload")
 	check(visit.merchant.props.Payment.visible and not visit.merchant.props.Parcel.visible, "Merchant pays seller")
-	game.trade("wood", market)
-	check(visit.merchant.anim.current_animation_position < 0.01 and game.treasury == gold + 30, "Repeat sale")
+	game.exchange.submit(game, market, false, [0, 0, 100, 0, 0, 0])
+	check(visit.merchant.anim.current_animation_position < 0.01 and game.treasury == gold + 144, "Repeat sale")
 	game.advance(1.1)
 	check(visit.porter.current_action == "rest", "Set load down")
 	for i in 50:

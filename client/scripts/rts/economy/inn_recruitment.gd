@@ -106,6 +106,19 @@ func _spawn_cell(site: RtsStructure) -> Vector2i:
 	return cell if cell == Search.MISSING else cell + origin
 
 
+func computer_recruit(site: RtsStructure, morale: int, draw: Callable) -> void:
+	if site.side <= 0 or site.inn_hired or not site.is_complete():
+		return
+	var funds := _game.stocks[site.map_index].count("gold")
+	for id: int in site.inn_guests:
+		var price := fee(_game.config.generals[id], morale)
+		var candidate := {"fee": price, "draw": draw.call(), "available": pool.get(id, -1) == 0}
+		var choice := RtsStructure.SimRules.ai_recruit_choose(_game.config.skirmish.difficulty, funds, [candidate])
+		if choice.selected != null:
+			_hire(site, id, price)
+			return
+
+
 func recruit(site: RtsStructure, person_id: int) -> bool:
 	if _game.finished or _game.paused or not is_instance_valid(site) or site.kind != "inn" \
 			or site.side != 0 or site.map_index == RtsMatch.CityConnections.FIELD \
@@ -117,14 +130,19 @@ func recruit(site: RtsStructure, person_id: int) -> bool:
 	if person_id not in site.inn_guests or pool.get(person_id, -1) != 0:
 		_game.notice.emit("这位武将已离开客栈。")
 		return false
+	return _hire(site, person_id, fee(_game.config.generals[person_id], _game.city_morale(site.map_index)))
+
+
+func _hire(site: RtsStructure, person_id: int, price: int) -> bool:
 	var stats: Dictionary = _game.config.generals[person_id]
-	var price := fee(stats, _game.morale)
 	var cell := _spawn_cell(site)
 	if cell == Search.MISSING:
-		_game.notice.emit("客栈附近没有可供武将出场的空地。")
+		if site.side == 0:
+			_game.notice.emit("客栈附近没有可供武将出场的空地。")
 		return false
 	if not _game.pay(site.map_index, {"gold": price}):
-		_game.notice.emit("金钱不足。招募%s还差 %d。" % [stats.label, price - _game.treasury])
+		if site.side == 0:
+			_game.notice.emit("金钱不足。招募%s还差 %d。" % [stats.label, price - _game.treasury])
 		return false
 	site.inn_guests.erase(person_id)
 	site.inn_hired = true
@@ -135,7 +153,9 @@ func recruit(site: RtsStructure, person_id: int) -> bool:
 	unit.set_meta("spawn_search_cell", cell)
 	if not _game.config.has("skirmish"):
 		unit.add_general_nameplate()
-	_game.unit_ready.emit(unit)
+	if site.side == 0:
+		_game.unit_ready.emit(unit)
 	_game._send_to_rally(site, unit)
-	_game.notice.emit("%s已加入麾下，花费 %d 金钱。" % [stats.label, price])
+	if site.side == 0:
+		_game.notice.emit("%s已加入麾下，花费 %d 金钱。" % [stats.label, price])
 	return true

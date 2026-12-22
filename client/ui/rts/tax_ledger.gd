@@ -76,7 +76,7 @@ func _draw() -> void:
 		var y := 100 + (i - first) * 22
 		if Rect2(28, y, 360, 22).has_point(get_local_mouse_position()):
 			draw_rect(Rect2(28, y, 360, 22), Color(0.6, 0.27, 0.1, 0.14))
-		draw_texture_rect(_town if i == 0 else _village, Rect2(42, y, 20, 20), false)
+		draw_texture_rect(_town if entries[i].item.kind == "office" else _village, Rect2(42, y, 20, 20), false)
 		draw_string(font, Vector2(68, y + 15), row.name, HORIZONTAL_ALIGNMENT_LEFT, 170, 13, INK)
 		for j in 3:
 			var text := str([row.population, row.rate, row.amount][j])

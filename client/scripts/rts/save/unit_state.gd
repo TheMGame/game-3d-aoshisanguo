@@ -2,6 +2,7 @@ extends RefCounted
 ## Store the simulation state of a unit. Models and shared unit definitions
 ## are rebuilt from this match's configuration, never read from a save file.
 
+const Haul := preload("res://scripts/rts/economy/warehouse_transport.gd")
 const VALUES := {
 	TYPE_STRING: ["kind", "material_kind", "intent", "field_action"],
 	TYPE_VECTOR3: ["position", "rotation", "_shaft_platform"],
@@ -18,11 +19,23 @@ const VALUES := {
 }
 const LINKS := ["garrison_gate", "interior", "cutting_tree", "delivery_target", "_shaft",
 		"bow_target", "commander", "assigned", "transient_target", "clearing_site"]
-const META := {"person_id": TYPE_INT, "spawn_search_cell": TYPE_VECTOR2I}
+const META := {"plague_city": TYPE_INT, "riot_city": TYPE_INT, "person_id": TYPE_INT, "spawn_search_cell": TYPE_VECTOR2I}
 
 
 static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 	var state := {}
+	if unit.kind in RtsUnit.UTILITY:
+		state.deployed = unit.deployed
+		state.flight = unit.flight
+		state.destination = unit.flight_goal
+	if unit.is_ship() or unit.kind in ["kite_cart", "supply_cart"]:
+		state.passengers = []
+		for passenger in unit.passengers:
+			state.passengers.append(ref_id.call(passenger))
+	if unit.kind == "horse":
+		state.warhorse = unit.warhorse
+	if unit.mount != null:
+		state.mount = ref_id.call(unit.mount)
 	for fields: Array in VALUES.values():
 		for key: String in fields:
 			state[key] = unit.get(key)
@@ -37,6 +50,7 @@ static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 		state.wall_lane = unit.wall_lane
 		state.wall_offset = unit.wall_offset
 	state.lane = unit._station_lane.duplicate()
+	state.cargo_wine = unit.cargo_wine
 	state.orders = []
 	for order in unit.orders:
 		state.orders.append({
@@ -45,6 +59,12 @@ static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 			"option": order.option, "gate_key": order.gate_key, "passing_gate": order.passing_gate,
 			"travel_key": order.travel_link.get("key", ""),
 		})
+		if order.kind == RtsOrder.Kind.HAUL:
+			var row: Dictionary = state.orders.back()
+			row.pickup = ref_id.call(order.pickup) if is_instance_valid(order.pickup) else -1
+			row.recipient = ref_id.call(order.recipient) if is_instance_valid(order.recipient) else -1
+			row.manifest = order.manifest.duplicate()
+			row.remaining = order.remaining.duplicate()
 	var model := unit._model
 	state.model_position = model.position
 	state.model_rotation = model.rotation
@@ -90,9 +110,33 @@ static func valid(state: Dictionary, map_count: int) -> bool:
 	for key: String in META:
 		if state.has(key) and typeof(state[key]) != META[key]:
 			return false
-	if state.kind != "worker" and state.kind not in RtsUnit.MILITARY:
+	for key in ["plague_city", "riot_city"]:
+		if state.has(key) and (state.kind != "worker" or state[key] < 0 or state[key] >= map_count):
+			return false
+	if state.kind == "horse" and not state.get("warhorse") is bool:
+		return false
+	if state.has("mount") and (not state.mount is int or state.mount < 0 or state.kind == "horse" or state.kind in RtsUnit.ENGINES):
+		return false
+	if state.kind in RtsUnit.UTILITY:
+		if not state.get("deployed") is bool or not state.get("flight") is float or not is_finite(state.flight) \
+				or state.flight < 0 or not state.get("destination") is Vector3 or not state.destination.is_finite():
+			return false
+		if state.deployed and state.kind not in ["ladder", "supply_cart"]:
+			return false
+		if state.flight > 0 and (state.kind not in ["kite_cart", "lantern_cart"] or state.flight > 20 \
+				or state.position.distance_to(state.destination) > 38 or state.indoors or not state.alive):
+			return false
+	if state.kind in ["reed_ship", "tower_ship", "kite_cart", "supply_cart"]:
+		if (state.kind in ["reed_ship", "tower_ship"] and state.map_index != 1) or not state.get("passengers") is Array or state.has("mount"):
+			return false
+		for ref in state.passengers:
+			if not ref is int or ref < 0:
+				return false
+	elif state.kind not in ["worker", "horse"] and state.kind not in RtsUnit.MILITARY and state.kind not in RtsUnit.UTILITY:
 		return false
 	if state.map_index < 0 or state.map_index >= map_count or state.home_city < 0 or state.home_city >= map_count:
+		return false
+	if not state.get("cargo_wine", 0) is int or state.get("cargo_wine", 0) < 0 or state.get("cargo_wine", 0) > 65535:
 		return false
 	if state.side < 0 or state.side >= map_count or state.cargo_material < 0 or state.cargo_food < 0:
 		return false
@@ -124,6 +168,14 @@ static func valid(state: Dictionary, map_count: int) -> bool:
 				or not order.get("target") is int or order.target < -1 or not order.get("option") is String \
 				or not order.get("gate_key") is String or not order.get("travel_key") is String or not order.get("passing_gate") is bool:
 			return false
+		if order.kind == RtsOrder.Kind.HAUL:
+			if state.kind != "worker" or order.option not in ["once", "repeat"] or not order.get("pickup") is int \
+					or not order.get("recipient") is int or not Haul.valid_counts(order.get("manifest")) \
+					or not Haul.valid_counts(order.get("remaining")) or order.manifest.max() == 0:
+				return false
+			for i in Haul.GOODS.size():
+				if order.remaining[i] > order.manifest[i]:
+					return false
 	return true
 
 
@@ -134,6 +186,8 @@ static func spawn(game: RtsMatch, state: Dictionary) -> RtsUnit:
 	if state.kind == "general" and state.has("person_id") and not game.config.generals.has(person_id):
 		return null
 	var unit := game.spawn_unit(state.kind, state.side, state.map_index, state.position, person_id)
+	if state.get("warhorse", false):
+		unit.set_warhorse(game.config.profiles["MODEL-185"])
 	# Spawn avoids occupied cells. A saved position can be mid-stride or
 	# inside a foundation that the unit was in the process of leaving.
 	for fields: Array in VALUES.values():
@@ -146,11 +200,20 @@ static func spawn(game: RtsMatch, state: Dictionary) -> RtsUnit:
 	if not game.config.has("skirmish"):
 		unit.add_general_nameplate()
 	elif unit.side > 0 and unit.map_index != unit.home_city:
-		unit.set_team_color(game.city_color(unit.home_city))
+		unit.set_team_color(game.faction_color(unit.side))
 	return unit
 
 
 static func restore(game: RtsMatch, unit: RtsUnit, state: Dictionary, resolve: Callable) -> void:
+	if unit.kind in RtsUnit.UTILITY:
+		unit.deployed = state.deployed
+		unit.flight = state.flight
+		unit.flight_goal = state.destination
+		if unit.deployed:
+			unit._model.deploy(true)
+		if unit.flight > 0:
+			RtsMatch.Siege.advance(game, unit, 0.0)
+	unit.cargo_wine = state.get("cargo_wine", 0)
 	unit._route.assign(state.route)
 	unit.wall_lane = state.get("wall_lane", -1)
 	unit.wall_offset = state.get("wall_offset", 0.0)
@@ -175,6 +238,11 @@ static func restore(game: RtsMatch, unit: RtsUnit, state: Dictionary, resolve: C
 	# Do not reissue orders. Doing so clears progress and may debit a job twice.
 	for row: Dictionary in state.orders:
 		var order := RtsOrder.new(row.kind, row.map_index, row.point, resolve.call(row.target), row.option)
+		if order.kind == RtsOrder.Kind.HAUL:
+			order.pickup = resolve.call(row.pickup) as RtsStructure
+			order.recipient = resolve.call(row.recipient) as Node3D
+			order.manifest = row.manifest.duplicate()
+			order.remaining = row.remaining.duplicate()
 		order.gate_key = row.gate_key
 		# The unit may be crossing the wall after already leaving the field.
 		order.passing_gate = row.passing_gate

@@ -14,6 +14,8 @@ var study_id := ""
 var study_stage := -1
 var study_seed := 1
 var office_panel := preload("res://ui/rts/office_panel.gd").new()
+var _dock_site: RtsStructure
+var _dock_preview: Node3D
 var worker_hud := preload("res://ui/rts/worker_hud.gd").new()
 var construction_panel := worker_hud.plans
 var group_bar := preload("res://ui/rts/control_groups.gd").new()
@@ -145,12 +147,12 @@ func _undo_worker_order() -> void:
 
 func _can_edit_tax() -> bool:
 	var site := selected_building
-	return (is_instance_valid(site) and (site == source.home or site.kind == "village")
+	return (is_instance_valid(site) and site.kind in ["office", "village"]
 			and site.side == 0 and site.is_complete() and not site.destroyed)
 
 
 func _office_selected() -> bool:
-	return _can_edit_tax() and selected_building == source.home
+	return _can_edit_tax() and selected_building.kind == "office"
 
 
 func _edit_tax() -> void:
@@ -221,7 +223,7 @@ func _select_barracks(elite := false) -> void:
 	if halls.is_empty():
 		if elite:
 			_announce("本城尚无精锐兵营。建成刀兵营并达到中级科技后，选民夫按 Z、U 建造。")
-		elif _has_workers() and source.active_map == 0:
+		elif _has_workers() and source.owns_city(source.active_map):
 			_set_mode("barracks")
 		else:
 			_announce("本城尚无兵营。选中民夫按 Z、W 建造刀兵营。")
@@ -279,10 +281,27 @@ func _unhandled_input(event: InputEvent) -> void:
 			academy.detail.hide()
 		get_viewport().set_input_as_handled()
 		return
+	var temple := worker_hud.opening.temple
+	if temple.visible and temple.back.visible and not source.paused and event.is_pressed():
+		if ((event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT)
+				or (event is InputEventKey and KEY_ESCAPE in [event.keycode, event.physical_keycode])):
+			temple.back.pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
 	if academy.visible and academy._back.visible and not source.paused and event.is_pressed():
 		if ((event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT)
 				or (event is InputEventKey and KEY_ESCAPE in [event.keycode, event.physical_keycode])):
 			academy._back.pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
+	var trade_panel := worker_hud.opening.market
+	if trade_panel.is_visible_in_tree() and trade_panel.mode != trade_panel.OVERVIEW and not source.paused and event.is_pressed():
+		if event is InputEventKey and not event.echo and event.keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER]:
+			trade_panel.finish(event.keycode != KEY_ESCAPE)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+			trade_panel.finish(false)
 			get_viewport().set_input_as_handled()
 			return
 	if not worker_hud.opening.pending_jobs.is_empty() and not source.paused and event.is_pressed():
@@ -301,12 +320,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if _has_workers() and not _build_menu and not source.paused and not source.finished:
 		if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed:
-			if event.physical_keycode == KEY_Z and source.active_map == 0:
+			if event.physical_keycode == KEY_Z and source.owns_city(source.active_map):
 				_open_build_menu()
 				get_viewport().set_input_as_handled()
 				return
 			if ((event.physical_keycode == KEY_R or event.keycode == KEY_R)
-					and (source.active_map == 0 or source.can_control_gate(source.active_map))):
+					and (source.owns_city(source.active_map) or source.can_control_gate(source.active_map))):
 				_set_mode("repair")
 				get_viewport().set_input_as_handled()
 				return
@@ -340,14 +359,84 @@ func _explain_plan(kind: String, reason: String) -> void:
 		_announce(hint)
 
 
+func _choose_dock(site: RtsStructure, rally := false) -> void:
+	if not source.navy.ready(site):
+		return
+	var at := site.dock_cell
+	if at == source.navy.NONE:
+		at = source.navy.shore(site, source.navy.home(site.map_index), 32)
+	if at == source.navy.NONE:
+		_announce("本城附近没有合适的岸边。")
+		return
+	_switch(1)
+	_dock_site = site
+	var field := source.maps[1]
+	source.center_camera(field.cell_center(at))
+	order_mode = "sea_rally" if rally else "dock"
+	if rally:
+		_announce("左键选择船只集结的水面，右键取消。")
+	else:
+		_dock_preview = source.navy.Model.new()
+		_dock_preview.pier(Color.GOLD)
+		_dock_preview.position = field.cell_center(at)
+		var d := source.navy.direction(at)
+		_dock_preview.rotation.y = atan2(d.x, d.y)
+		field.add_child(_dock_preview)
+		_announce("金旗标示推荐码头。左键选择本城岸边，右键取消。")
+	_refresh_text()
+
+
+func _return_to_yard(site: RtsStructure) -> void:
+	_switch(site.map_index)
+	_choose([], false)
+	selected_building = site
+	source.center_camera(site.position)
+	_refresh_text()
+
+
+func _open_haul(site: RtsStructure = null) -> void:
+	if selected_units.size() != 1 or not _has_workers() or source.paused or source.finished:
+		return
+	var worker := selected_units[0]
+	if worker.cargo_material > 0:
+		_announce("请先交回携带的物资。")
+		return
+	if site == null:
+		site = source.first_building("warehouse", worker.map_index, worker.side)
+	if not is_instance_valid(site) or not site.is_complete():
+		return
+	var panel = worker_hud.transport
+	panel.worker = worker
+	panel.depot = site
+	panel.draft = [0, 0, 0, 0, 0, 0]
+	_set_mode("manifest")
+	_refresh_text()
+
+
 func _set_mode(mode: String) -> void:
+	if mode in ["manifest", "haul"]:
+		super._set_mode(mode)
+		worker_hud.transport.queue_redraw()
+		return
+	if order_mode in ["manifest", "haul"]:
+		worker_hud.transport.hide()
+		worker_hud.transport.worker = null
+		worker_hud.transport.depot = null
+	if order_mode in ["dock", "sea_rally"]:
+		if is_instance_valid(_dock_preview):
+			_dock_preview.queue_free()
+		_dock_preview = null
+		_dock_site = null
 	if mode == "rally" and prop_id == GATE_ID:
 		if source.can_control_gate(source.active_map):
 			order_mode = mode
 			_announce("左键选择城门集结点，右键取消。")
+	elif mode == "sortie":
+		order_mode = mode
+		_announce("左键选择放飞目标，右键取消。")
 	elif mode.is_empty() or mode == "rally":
 		super._set_mode(mode)
-	elif mode in source.BUILD_KINDS and _has_workers() and source.active_map == 0:
+	elif mode in source.BUILD_KINDS and _has_workers() and source.owns_city(source.active_map):
 		var reason := source.ConstructionRules.blocked_reason(source, mode)
 		if not reason.is_empty():
 			super._set_mode("")
@@ -367,7 +456,7 @@ func _set_mode(mode: String) -> void:
 		else:
 			_report_left = 0.0
 	else:
-		_announce("请在%s选中民夫后操作。" % source.config.maps[0].label)
+		_announce("请在%s选中民夫后操作。" % source.config.maps[source.local_city()].label)
 
 
 func _stop() -> void:
@@ -424,6 +513,9 @@ func _return_cargo() -> void:
 func _switch(index: int) -> void:
 	if source.can_view(index) and index != source.active_map:
 		sounds.stop_world()
+		if order_mode == "haul":
+			super._switch(index)
+			return
 		if source.skirmish.is_empty() or selected_units.is_empty() or _has_workers():
 			_choose([], false)
 		_set_mode("")
@@ -596,7 +688,7 @@ func _create_minimap(index: int) -> RtsMinimap:
 	minimap.move_requested.connect(func(region: int, point: Vector3, _queued: bool):
 		if prop_id == GATE_ID:
 			_set_gate_rally(region, point)
-		elif selected_building != null and selected_building.kind in ["inn", "arsenal"] and selected_building.map_index == region:
+		elif selected_building != null and selected_building.kind in ["inn", "arsenal", "stable"] and selected_building.map_index == region:
 			_set_rally(selected_building, point))
 	return minimap
 
@@ -605,15 +697,66 @@ func _can_attack_at(index: int, enemy: RtsUnit = null) -> bool:
 	return selected_units.any(func(u): return u.side == 0 and source.can_attack_at(u, index, enemy))
 
 
+func _can_open_haul(site: RtsStructure) -> bool:
+	return site != null and site.kind == "warehouse" and site.side == 0 and site.is_complete() \
+			and selected_units.size() == 1 and selected_units[0].kind == "worker" and selected_units[0].cargo_material == 0
+
+
+func _work_at(screen: Vector2, point: Vector3, arch: RtsStructure = null) -> Node3D:
+	if arch == null and order_mode.is_empty() and _has_workers():
+		var statue := source.statues.pick(screen)
+		if statue != null:
+			return statue
+		var depot := _structure_at(screen, point, 0)
+		if _can_open_haul(depot):
+			return depot
+	return super._work_at(screen, point, arch)
+
+
 func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void:
 	if prop_id == GATE_ID:
 		_set_gate_rally(index, point)
 		return
 	if not selected_units.is_empty():
+		var friendly := _unit_at(screen, 0)
+		if friendly != null and (friendly.is_ship() or friendly.deployed or friendly.kind == "kite_cart") and friendly not in selected_units:
+			var boarded := false
+			for person in selected_units:
+				if source.command(person, RtsOrder.new(RtsOrder.Kind.BOARD, index, friendly.position, friendly), queued):
+					boarded = true
+			if boarded and not queued:
+				_choose([friendly], false)
+				_refresh_text()
+			return
+		if selected_units.all(func(u): return u.is_ship()):
+			for ship in selected_units:
+				var enemy_ship := _unit_at(screen, 1)
+				var action := RtsOrder.Kind.MOVE if enemy_ship == null else RtsOrder.Kind.ATTACK
+				source.command(ship, RtsOrder.new(action, index, point, enemy_ship), queued)
+			return
+		if friendly != null and friendly.kind == "horse" and friendly not in selected_units:
+			for rider in selected_units:
+				if source.command(rider, RtsOrder.new(RtsOrder.Kind.MOUNT, index, friendly.position, friendly), queued):
+					work_order_accepted.emit(screen)
+					return
+			_announce("请选择未骑乘的军士、武将或民夫。")
+			return
 		var enemy := _unit_at(screen, 1)
 		if enemy != null and _can_attack_at(index, enemy):
 			super._context(screen, point, index, queued)
 			return
+		if enemy == null and friendly == null and _can_attack_at(index):
+			for visit in source._visits.values():
+				if visit.map_index != index or not visit.attackable():
+					continue
+				var feet := source.camera().unproject_position(visit.location())
+				var head := source.camera().unproject_position(visit.location() + Vector3.UP * 1.65)
+				if screen.distance_to(Geometry2D.get_closest_point_to_segment(screen, feet, head)) > 10:
+					continue
+				for member in selected_units:
+					source.command(member, RtsOrder.new(RtsOrder.Kind.ATTACK, index, visit.location(), visit), queued)
+				attack_order_accepted.emit(screen)
+				return
 		if index == RtsMatch.CityConnections.FIELD and enemy == null:
 			var link := _city_link_at(screen, point)
 			if not link.is_empty():
@@ -628,7 +771,27 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 			if not wall.is_empty():
 				_order_wall(wall, screen, queued)
 				return
+		if _has_workers():
+			var statue := source.statues.pick(screen)
+			if statue != null:
+				for worker in selected_units:
+					if worker.kind == "worker" and source.statues.assign(worker, statue):
+						work_order_accepted.emit(screen)
+						break
+				return
 		var depot := _structure_at(screen, point, 0)
+		if depot != null and depot.kind in ["stable", "shipyard", "arsenal"] and depot.is_complete() and _has_workers():
+			var accepted := false
+			for worker in selected_units:
+				if source.command(worker, RtsOrder.new(RtsOrder.Kind.WORKSHOP, index, depot.position, depot), queued):
+					accepted = true
+			if accepted:
+				work_order_accepted.emit(screen)
+				if not queued:
+					_choose([], false)
+					selected_building = depot
+					_refresh_text()
+			return
 		if depot != null and depot.is_complete() and depot.is_barracks():
 			var accepted := false
 			for unit in selected_units:
@@ -652,6 +815,9 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 				selected_building = depot
 				_refresh_text()
 			return
+		if not queued and _can_open_haul(depot):
+			_open_haul(depot)
+			return
 		if _is_delivery_target(depot):
 			var accepted := false
 			for unit in selected_units:
@@ -661,7 +827,7 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 				work_order_accepted.emit(screen)
 			return
 	elif selected_building == null or selected_building.side != 0 or (
-			selected_building.kind not in ["arch", "inn", "arsenal"] and not selected_building.is_barracks()):
+			selected_building.kind not in ["arch", "inn", "arsenal", "stable"] and not selected_building.is_barracks()):
 		return
 	super._context(screen, point, index, queued)
 
@@ -682,6 +848,46 @@ func _study_label() -> String:
 
 
 func _use_mode(screen: Vector2, queued: bool) -> void:
+	if order_mode == "manifest":
+		_announce("请点击运输或持续运输。")
+		return
+	if order_mode == "haul":
+		var panel = worker_hud.transport
+		if not is_instance_valid(panel.worker) or not panel.worker.alive or not is_instance_valid(panel.depot) or panel.depot.destroyed:
+			_set_mode("")
+			return
+		var dest: Node3D = _unit_at(screen, 0)
+		if dest == null or dest.kind != "supply_cart":
+			dest = _structure_at(screen, source.ground_point(screen), 0)
+		if source.Haul.dispatch(source, panel.worker, panel.depot, dest, panel.draft, panel.continuous):
+			_set_mode("")
+			work_order_accepted.emit(screen)
+			_refresh_text()
+		return
+	if order_mode == "sortie":
+		if selected_units.size() == 1 and selected_units[0].map_index == source.active_map:
+			if not RtsMatch.Siege.launch(source, selected_units[0], source.ground_point(screen)):
+				return
+		_set_mode("")
+		return
+	if order_mode in ["dock", "sea_rally"]:
+		var site := _dock_site
+		var point := source.ground_point(screen)
+		if not source.navy.ready(site) or not point.is_finite() or source.active_map != 1:
+			_set_mode("")
+			return
+		var cell := source.maps[1].world_to_cell(point)
+		if order_mode == "sea_rally":
+			var berth := site.dock_cell + source.navy.direction(site.dock_cell)*3
+			if source.navy.route(berth, cell).is_empty():
+				_announce("集结点须与码头水域相连。")
+				return
+			site.rally = source.maps[1].cell_center(cell)
+		elif not source.navy.place(site, cell):
+			return
+		_set_mode("")
+		_return_to_yard(site)
+		return
 	if order_mode == "model_study":
 		show_study_at(source.maps[source.active_map].world_to_cell(source.ground_point(screen)))
 		order_mode = ""
@@ -756,7 +962,7 @@ func _choose(picked: Array[RtsUnit], additive: bool) -> void:
 	gate_members.clear()
 	worker_hud.commander.hide()
 	prop_id = ""
-	if order_mode in ["collect", "repair"]:
+	if order_mode in ["collect", "repair", "manifest", "haul"]:
 		_set_mode("")
 	super._choose(picked, additive)
 	if not picked.is_empty():
@@ -764,6 +970,12 @@ func _choose(picked: Array[RtsUnit], additive: bool) -> void:
 
 
 func _click_select(screen: Vector2, additive: bool, double_click := false) -> void:
+	if source.active_map == 1 and _unit_at(screen, 0) == null:
+		var point := source.ground_point(screen)
+		for site in source.structures:
+			if site.kind == "shipyard" and is_instance_valid(site.pier) and point.distance_to(site.pier.position) < 1.7:
+				_return_to_yard(site)
+				return
 	super._click_select(screen, additive, double_click)
 	if selected_building != null and selected_building.kind == "farm":
 		var camera := source.camera()
@@ -798,6 +1010,10 @@ func _click_select(screen: Vector2, additive: bool, double_click := false) -> vo
 		var point := source.ground_point(screen)
 		if not region.is_explored(point):
 			return
+		var statue := source.statues.pick(screen)
+		if statue != null:
+			prop_id = "MODEL-144" if statue.get_meta("is_head") else statue.get_meta("model_id")
+			return
 		var cell := region.world_to_cell(point)
 		for row: Dictionary in region.layout.source_objects.objects:
 			if cell == Vector2i(floori(row.at[0]), floori(row.at[1])):
@@ -816,6 +1032,10 @@ func _selected_profile() -> String:
 
 
 func _refresh_text() -> void:
+	if order_mode in ["manifest", "haul"]:
+		var panel = worker_hud.transport
+		if not _selectable(panel.worker) or not is_instance_valid(panel.depot) or panel.depot.destroyed:
+			_set_mode("")
 	if is_instance_valid(departing):
 		if departing.map_index == RtsMatch.CityConnections.FIELD:
 			var arrived := departing
@@ -833,7 +1053,7 @@ func _refresh_text() -> void:
 			_announce("建造条件已变化。%s。" % reason)
 	var workers_only := selected_units.all(func(u): return u.kind == "worker")
 	var use_icons := workers_only and selected_building == null and selected_resource == null and prop_id.is_empty() and not show_debug_controls and not is_instance_valid(study)
-	var panel_selected := selected_building != null and (selected_building.kind in ["inn", "arsenal", "village"] or selected_building.is_barracks())
+	var panel_selected := selected_building != null and (selected_building.kind in ["inn", "arsenal", "village", "temple", "market"] or selected_building.is_barracks())
 	var classic := not show_debug_controls and (prop_id == GATE_ID or panel_selected or (not source.skirmish.is_empty() and not is_instance_valid(study)))
 	_show_worker_hud(classic or use_icons or (_build_menu and _has_workers()))
 	group_bar.refresh()
@@ -849,7 +1069,7 @@ func _refresh_text() -> void:
 	if not _office_selected():
 		office_panel.hide()
 	worker_hud.opening.sync(classic, not use_icons)
-	var stock := source.stocks[0]
+	var stock := source.stocks[source.local_city()]
 	_map_name.text = source.config.maps[source.active_map].label
 	_map_name.tooltip_text = source.player_name
 	_map_name.add_theme_color_override("font_color", source.team_color.lightened(0.35))
@@ -859,7 +1079,7 @@ func _refresh_text() -> void:
 	_resource_values.time.text = "%02d:%02d" % [int(source.elapsed) / 60, int(source.elapsed) % 60]
 	for key: String in source.STORES:
 		_resource_values[key].text = str(stock.count(key))
-	_objective.text = "F2 保存进度，F3 载入进度。\nShift + F1–F%d 切换地图。%s可操作单位。" % [source.maps.size(), source.config.maps[0].label]
+	_objective.text = "F2 保存进度，F3 载入进度。\nShift + F1–F%d 切换地图。%s可操作单位。" % [source.maps.size(), source.config.maps[source.local_city()].label]
 	if use_icons or (_build_menu and _has_workers()):
 		_state_key = ""
 		return
@@ -881,7 +1101,7 @@ func _refresh_text() -> void:
 			_selection_meter.value = b.progress
 			_selection_meter.show()
 		elif b.kind == "arsenal" and b.side == 0 and source.config.units.has("ballista"):
-			_selection.text += "\n弩车队列 %d/%d" % [b.queue.size(), worker_hud.opening.Arsenal.CAPACITY]
+			_selection.text += "\n制造队列 %d/%d" % [b.queue.size(), worker_hud.opening.Arsenal.CAPACITY]
 			if not b.queue.is_empty():
 				_selection.text += "　剩余 %d 秒" % ceili(b.queue[0].remaining)
 				_selection_meter.value = worker_hud.opening.Arsenal.progress(b)
@@ -900,7 +1120,7 @@ func _refresh_text() -> void:
 		elif b.kind == "warehouse":
 			_selection.text += "\n可交回采集物资"
 		elif b.kind == "office":
-			_selection.text += "\n民心 %d　税率 %d%%" % [source.morale, source.tax_rate]
+			_selection.text += "\n民心 %d　税率 %d%%" % [source.city_morale(b.map_index), source.tax_rate if b == source.home else b.tax_rate]
 		elif b.kind == "village":
 			_selection.text += "\n税率 %d%%　人口 %d" % [b.tax_rate, b.villagers] if b.side == 0 else "\n无相关信息。"
 		elif b.kind == "arch":
@@ -908,6 +1128,14 @@ func _refresh_text() -> void:
 			if not b.queue.is_empty():
 				_selection.text += "　进度 %d/250" % int(b.queue[0].progress) if b.queue[0].started else "　等待启动"
 		commands_key = "%s/%d/%s/%s/%d/%s" % [b.kind, b.queue.size(), b.is_complete(), b.repeat_recruit, b.side, editing_tax]
+		if b.kind == "market":
+			commands_key += "/%d" % worker_hud.opening.market.mode
+		if b.kind == "arsenal" and source.research != null:
+			commands_key += "/%s/%s" % [source.research.revision, RtsMatch.Arsenal.staffed(b)]
+		if b.kind == "shipyard":
+			commands_key += "/%s/%s" % [b.dock_cell, source.research.has_tower_ship()]
+		if b.kind == "stable":
+			commands_key += "/%s" % source.research.has_horse_manual()
 		if b.kind == "inn":
 			commands_key += "/%s" % [b.inn_hired or b.inn_guests.is_empty()]
 		if b.kind in source.TRAINING:
@@ -920,8 +1148,8 @@ func _refresh_text() -> void:
 		_selection.text = "模型 %s　生命基数 %d" % [id, int(u.data.hp)]
 		if u.kind == "general":
 			_selection.text = "%s　%s" % [source.config.profiles[id].label, _selection.text]
-		if u.kind == "ballista":
-			_selection_icon.texture = _asset("worker/ballista")
+		if u.kind in RtsUnit.ENGINES:
+			_selection_icon.texture = _asset("arsenal/" + u.kind)
 			_selection_icon.show()
 			_selection.text = "耐久 %d/%d　射程 %s–%s\n%s" % [u.health, u.data.hp, u.data.get("min_range", 0),
 					u.data.range, u.intent if not u.intent.is_empty() else "待命"]
@@ -937,10 +1165,10 @@ func _refresh_text() -> void:
 					_selection_meter.show()
 			if u.intent == "采集步进":
 				_selection.text += "　采集进度 %d/1000" % int(u.work_time)
-		commands_key = "unit-" + u.intent
+		commands_key = "unit-" + u.intent + str(u.mount != null) + str(u.passengers.size()) + str(u.deployed) + str(u.flight > 0)
 	elif selected_units.size() > 1:
 		_selection_title.text = "已选 %d 人" % selected_units.size()
-		commands_key = "units"
+		commands_key = "units" + str(selected_units.any(func(u): return u.mount != null))
 	elif is_instance_valid(selected_resource):
 		_selection.text = "资源余量 %d/%d" % [selected_resource.remaining, selected_resource.capacity]
 	elif prop_id == GATE_ID and source.city_gate(source.active_map) != null:
@@ -964,11 +1192,12 @@ func _refresh_text() -> void:
 		_dossier.hide()
 		_recruits.hide()
 		_farm_panel.hide()
-		var city := selected_building == source.home
+		var city := selected_building.kind == "office"
 		_selection_title.text = "州府" if city else "村庄"
 		_selection_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		office_panel.refresh(selected_building, source.morale, source.public_order,
-				source.tax_rate if city else selected_building.tax_rate, editing_tax)
+		office_panel.refresh(selected_building, source.city_morale(selected_building.map_index),
+				source.public_order if selected_building == source.home else selected_building.local_order,
+				source.tax_rate if selected_building == source.home else selected_building.tax_rate, editing_tax)
 	else:
 		_refresh_building_panels()
 	if _farm_panel.visible and is_instance_valid(_farm_panel.selected):
@@ -1051,6 +1280,18 @@ func _worker_exit_command(worker: RtsUnit) -> void:
 	_command("撤出", "hud/cancel", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
 
 
+func _release_mounts() -> void:
+	for rider in selected_units:
+		RtsMatch.Stable.release(source, rider)
+	_refresh_text()
+
+
+func _toggle_breeding(site: RtsStructure) -> void:
+	if not source.paused and not source.finished:
+		site.repeat_recruit = not site.repeat_recruit
+		_refresh_text()
+
+
 func _refresh_actions() -> void:
 	for child in _command_row.get_children():
 		_command_row.remove_child(child)
@@ -1105,20 +1346,44 @@ func _refresh_actions() -> void:
 				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
 			if show_debug_controls and b.kind in source.TRAINING and not b.queue.is_empty():
 				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+		elif b.kind == "shipyard" and b.side == 0 and source.config.units.has("reed_ship"):
+			var docked := b.dock_cell != source.navy.NONE
+			var staffed := not b.reserved_jobs.is_empty()
+			_command("移动码头" if docked else "建造码头", "shipyard/dock", _choose_dock.bind(b),
+					"请先派遣民夫" if not staffed else ("选择新岸边" if docked else _cost_text(source.navy.DOCK_COST))).disabled = not staffed
+			_command("集结点", "stable/rally", _choose_dock.bind(b, true)).disabled = not docked
+			for kind: String in source.navy.TYPES:
+				var stats: Dictionary = source.config.units[kind]
+				var locked := kind == "tower_ship" and not source.research.has_tower_ship()
+				_command("生产" + str(stats.label), "shipyard/" + kind, source.navy.enqueue.bind(b, kind),
+						"需要翰林院研究楼船" if locked else _cost_text(stats.cost)).disabled = locked or not staffed or not docked or b.queue.size() >= 10
+		elif b.kind == "stable" and b.side == 0 and source.config.units.has("horse"):
+			var full := b.queue.size() >= RtsMatch.Stable.LIMIT
+			var unlocked := source.research.has_horse_manual()
+			_command("饲养普通马匹", "stable/breed", RtsMatch.Stable.enqueue.bind(source, b, false),
+					_cost_text(RtsMatch.Stable.COST)).disabled = full
+			_command("饲养战马", "stable/train", RtsMatch.Stable.enqueue.bind(source, b, true),
+					_cost_text(RtsMatch.Stable.WAR_COST) if unlocked else "需要翰林院研究马经").disabled = full or not unlocked
+			_command("集结点", "stable/rally", _set_mode.bind("rally"), "设置马匹出栏后的集结地点")
+			_command("停止循环" if b.repeat_recruit else "循环饲养", "worker/repeat", _toggle_breeding.bind(b))
 		elif b.kind == "arsenal" and b.side == 0 and source.config.units.has("ballista"):
-			var stats: Dictionary = source.config.units.ballista
-			var make := _command("制造弩车", "worker/ballista", worker_hud.opening.order_ballista.bind(b),
-					"%s，耗时 %s 秒。下单时扣费，取消全额退回。" % [_cost_text(stats.cost), stats.seconds])
-			make.disabled = b.queue.size() >= worker_hud.opening.Arsenal.CAPACITY
-			if make.disabled:
-				make.tooltip_text = "弩车制造队列已满"
-			_command("集结点", "orders/muster", _set_mode.bind("rally"), "弩车出厂后前往这里，也可右键地面设置。")
-			if not b.queue.is_empty():
-				_command("撤销末项", "hud/cancel", worker_hud.opening.cancel_ballista.bind(b),
-						"退回这辆弩车的全部费用。也可点击队列中的任一辆撤销。")
-		elif b.kind == "market":
-			for kind: String in ["wood", "iron", "grain"]:
-				_command("出售", "hud/" + kind, source.trade.bind(kind, b), "20 %s 换 10 金钱" % RESOURCE_NAMES[kind])
+			for kind: String in RtsMatch.Arsenal.TYPES:
+				var stats: Dictionary = source.config.units[kind]
+				var reason := RtsMatch.Arsenal.requirement(source, b, kind)
+				var detail := "%s，基础工时 %s 秒。%s" % [_cost_text(stats.cost), stats.seconds,
+						reason if reason else "轮到制造时扣费，点击队列撤销"]
+				var make := _command("制造" + stats.label, "arsenal/" + kind,
+						worker_hud.opening.order_vehicle.bind(b, kind), detail)
+				make.disabled = not reason.is_empty()
+			_command("集结点", "stable/rally", _set_mode.bind("rally"), "也可右键地面设置出厂集结点")
+		elif b.kind == "market" and b.side == 0:
+			var panel := worker_hud.opening.market
+			if panel.mode == panel.OVERVIEW:
+				_command("买入", "market/buy", panel.open.bind(true), "用金钱购买物资")
+				_command("卖出", "market/sell", panel.open.bind(false), "出售库存换取金钱")
+			else:
+				_command("确定", "market/confirm", panel.finish.bind(true), "登记六项数量（Enter）")
+				_command("取消", "market/cancel", panel.finish.bind(false), "放弃本次修改（Esc）")
 		if show_debug_controls:
 			_command("查看占地", "hud/rally", func():
 				study_id = b.data.model_id
@@ -1148,7 +1413,33 @@ func _refresh_actions() -> void:
 	elif not selected_units.is_empty():
 		if not source.skirmish.is_empty() and not _has_workers():
 			_command("停止", "orders/stop", _stop)
-			if selected_units.any(func(member): return member.kind == "ballista"):
+			if selected_units.size() == 1 and selected_units[0].kind in RtsUnit.UTILITY:
+				var cart := selected_units[0]
+				match cart.kind:
+					"supply_cart":
+						_command("拔营" if cart.deployed else "扎营", "arsenal/pack" if cart.deployed else "arsenal/camp",
+								RtsMatch.Siege.deploy.bind(source, cart), "扎营后选中步兵右键入营恢复体力")
+						_command("装粮", "hud/food", RtsMatch.Siege.load_food.bind(source, cart), "在己方城内补充食物").disabled = not source.owns_city(cart.map_index)
+					"ladder":
+						_command("收梯" if cart.deployed else "架梯", "arsenal/ladder", RtsMatch.Siege.deploy.bind(source, cart),
+								"靠近敌城外墙架梯，选中步兵右键云梯登城")
+					"lantern_cart":
+						_command("放飞孔明灯", "arsenal/lantern", _set_mode.bind("sortie"), "照亮沿途和目标区域").disabled = cart.flight > 0
+					"kite_cart":
+						_command("放飞天神鸢", "arsenal/kite", _set_mode.bind("sortie"), "步兵右键登车，最多两人").disabled = cart.flight > 0 or cart.passengers.is_empty()
+				if not cart.passengers.is_empty() and cart.flight == 0:
+					_command("离开", "arsenal/leave", RtsMatch.Siege.unload.bind(source, cart, 0))
+					_command("全部离开", "arsenal/leave_all", RtsMatch.Siege.unload.bind(source, cart))
+				if cart.deployed or cart.flight > 0:
+					return
+			if selected_units.size() == 1 and selected_units[0].is_ship():
+				var ship := selected_units[0]
+				_command("下船", "shipyard/land", source.navy.unload.bind(ship, 0)).disabled = ship.passengers.is_empty()
+				_command("全部下船", "shipyard/land_all", source.navy.unload.bind(ship)).disabled = ship.passengers.is_empty()
+				return
+			if selected_units.any(func(u): return u.mount != null):
+				_command("下马", "stable/dismount", _release_mounts)
+			if selected_units.any(func(member): return member.kind in RtsUnit.ARTILLERY):
 				_command("攻击移动", "hud/attack", _set_mode.bind("attack_move"), _key_name("attack_move"))
 			var leader := _general()
 			if leader != null and selected_units.size() > 1:
@@ -1162,7 +1453,7 @@ func _refresh_actions() -> void:
 		if source.active_map != RtsMatch.CityConnections.FIELD:
 			_command("出城", "orders/door", _depart_city)
 		_command("停止", "orders/stop", _stop)
-		if _has_workers() and source.active_map == 0:
+		if _has_workers() and source.owns_city(source.active_map):
 			_command("建造", "orders/build", _open_build_menu)
 			_command("采集", "orders/collect", _set_mode.bind("collect"), "自动采集并交回")
 		if _has_workers():

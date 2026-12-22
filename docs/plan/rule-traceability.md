@@ -2,7 +2,7 @@
 
 目标版本：`dt-5f31d5ac6080a546`（交接包 `0.1.0`）  
 验收命令：`python sanguo-three-kingdoms-research/handoff/tests/run.py --adapter tools/original/godot_sim_adapter.py`  
-当前结果：**89 / 89 场景通过，739 / 739 观察点一致，29 条有场景规则全绿**（通过 Godot 4.7 headless 直接执行 `client/scripts/sim/`）。
+Godot 4.7 无窗口运行 `client/scripts/sim/`，**93 / 93 场景通过，976 / 976 观察点一致**，共覆盖 33 条规则。其中 AI 有 5 个场景、246 个观察点。
 
 ## 已接入模拟核心的规则
 
@@ -36,6 +36,10 @@
 | `TECH-R102` | TECH | PARTIAL | [sim_rules.gd](../../client/scripts/sim/sim_rules.gd) `tech_cost_quote` | 科技报价与势力折扣。 |
 | `TECH-R103` | TECH | PARTIAL | [sim_rules.gd](../../client/scripts/sim/sim_rules.gd) `tech_accumulate_modifier` | 科技修正 u32 累加。 |
 | `AI-R001` | AI | PARTIAL | [sim_rules.gd](../../client/scripts/sim/sim_rules.gd) `ai_recruit_choose` | 电脑招募难度除数与资金门槛。 |
+| `AI-R002` | AI | PARTIAL | [skirmish_ai_rules.gd](../../client/scripts/sim/skirmish_ai_rules.gd) | 普通遭遇战开局物资与正向入库。 |
+| `AI-R003` | AI | PARTIAL | [skirmish_ai_rules.gd](../../client/scripts/sim/skirmish_ai_rules.gd) | 建设请求累加、排除在办项和优先级选择。 |
+| `AI-R004` | AI | PARTIAL | [skirmish_ai_rules.gd](../../client/scripts/sim/skirmish_ai_rules.gd) | 富裕等级和练兵需求门槛。 |
+| `AI-R005` | AI | PARTIAL | [skirmish_ai_rules.gd](../../client/scripts/sim/skirmish_ai_rules.gd) | 村庄区域评分和派队门槛。 |
 | `SAVE-R101` | SAVE | PARTIAL | [sim_math.gd](../../client/scripts/sim/sim_math.gd) `save_header_valid` | 存档头校验。 |
 
 ## 已接入 3D 正式对局（`multi03_opening.tscn`）的规则
@@ -47,6 +51,7 @@
 - `UNIT-R101`、`UNIT-R102` → [rts_unit.gd](../../client/scripts/rts/units/rts_unit.gd)
 - `BUILD-R301` → [rts_structure.gd](../../client/scripts/rts/buildings/rts_structure.gd)
 - `COMBAT-R002` → [rts_combat.gd](../../client/scripts/rts/combat/rts_combat.gd)
+- `AI-R001..005` → [skirmish_opponents.gd](../../client/scripts/rts/match/skirmish_opponents.gd)，范围及 3D 适配见[电脑决策](../rts-reference/skirmish-ai.md)。
 
 ## 未实现 / 待补实机证据的规则
 

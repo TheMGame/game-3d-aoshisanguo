@@ -23,7 +23,9 @@ const PLANS := {
 const LEVELS := ["初级", "中级", "高级"]
 
 
-static func requirement(game: RtsMatch, kind: String) -> String:
+static func requirement(game: RtsMatch, kind: String, index := -1) -> String:
+	if index < 0:
+		index = game.active_map
 	if game.research == null:
 		return "" # The standalone model inspection scene can exercise all meshes.
 	if not PLANS.has(kind):
@@ -31,8 +33,8 @@ static func requirement(game: RtsMatch, kind: String) -> String:
 	var row: Array = PLANS[kind]
 	var needed: String = row[1]
 	var missing := PackedStringArray()
-	if not needed.is_empty() and game.first_building(needed, 0, 0) == null:
-		if needed != "house" or game.first_building("house_alt", 0, 0) == null:
+	if not needed.is_empty() and game.first_building(needed, index, 0) == null:
+		if needed != "house" or game.first_building("house_alt", index, 0) == null:
 			missing.append("本城建成" + str(game.config.buildings[needed].label))
 	if game.research.level < row[2]:
 		missing.append("势力科技达到" + LEVELS[row[2]])
@@ -41,29 +43,33 @@ static func requirement(game: RtsMatch, kind: String) -> String:
 
 # 0x5910C1 / 0x59111D. Disabled commands retain their slot in the menu.
 # Site searches can still inspect an empty plot before the stores are full.
-static func restriction(game: RtsMatch, kind: String, check_cost := true) -> String:
-	if kind == "shipyard" and game.research != null and not game.maps[0].layout.allows_shipyard:
+static func restriction(game: RtsMatch, kind: String, check_cost := true, index := -1) -> String:
+	if index < 0:
+		index = game.active_map
+	if kind == "shipyard" and game.research != null and (index >= game.maps.size() or not game.maps[index].layout.get("allows_shipyard", false)):
 		return "本城不支持造船"
 	if check_cost:
 		var cost: Dictionary = game.config.buildings[kind].cost
-		if not game.can_pay(0, cost):
-			return game._missing_materials(0, cost)
+		if not game.can_pay(index, cost):
+			return game._missing_materials(index, cost)
 	return ""
 
 
-static func blocked_reason(game: RtsMatch, kind: String, check_cost := true) -> String:
-	var missing := requirement(game, kind)
-	return explain(game, kind, missing, check_cost)
+static func blocked_reason(game: RtsMatch, kind: String, check_cost := true, index := -1) -> String:
+	var missing := requirement(game, kind, index)
+	return explain(game, kind, missing, check_cost, index)
 
 
-static func explain(game: RtsMatch, kind: String, missing: String, check_cost := true) -> String:
+static func explain(game: RtsMatch, kind: String, missing: String, check_cost := true, index := -1) -> String:
+	if index < 0:
+		index = game.active_map
 	if missing.is_empty():
-		return restriction(game, kind, check_cost)
+		return restriction(game, kind, check_cost, index)
 	var reason := "需要" + missing
 	if check_cost and PLANS.has(kind):
 		var cost: Dictionary = game.config.buildings[kind].cost
-		if not game.can_pay(0, cost):
-			reason += "，建造费" + game._missing_materials(0, cost)
+		if not game.can_pay(index, cost):
+			reason += "，建造费" + game._missing_materials(index, cost)
 	return reason
 
 
@@ -78,7 +84,7 @@ static func research_hint(game: RtsMatch, kind := "") -> String:
 	if left == 0 and not lab.can_upgrade():
 		return "势力科技正在升至%s。" % target
 	var steps := PackedStringArray()
-	if game.first_building("academy", 0, 0) == null:
+	if not game.structures.any(func(site): return site.side == 0 and site.kind == "academy" and site.is_complete()):
 		steps.append("先建翰林院（Z、A）")
 	if left > 0:
 		if lab.level > 0 and not lab.has_officer():

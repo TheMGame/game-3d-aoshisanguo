@@ -26,14 +26,20 @@ var queue: Array[Dictionary] = []
 var repeat_recruit := false
 var inn_guests: Array[int] = []
 var inn_hired := false
+var incense := 90
+var dock_cell := Vector2i(-1, -1)
+var pier: Node3D
 var rally := Vector3.INF
 var default_rally := Vector3.INF
 var rally_target: Node3D
 var food_stock := 0
+var wine_stock := 0
 var reserved_jobs: Dictionary = {}
 var facility_started := false
 var capture := 0.0
 var villagers := 500
+var local_morale := 90
+var local_order := 77
 var village_hits := 0
 var tax_rate := 30
 var plots: Array[Dictionary] = []
@@ -43,6 +49,7 @@ var _attack_edges: Array[Rect2] = []
 var _village_aims: Dictionary[Vector2i, Vector3] = {}
 var _inn_lights: Node3D
 var _academy_lights: Node3D
+var _temple_lights: Array[OmniLight3D] = []
 var farm_water: FarmWater
 var chimney: Kiln
 var drills: Drills
@@ -231,6 +238,22 @@ func advance_kiln(delta: float, running: bool) -> void:
 func set_inn_lit(lit: bool) -> void:
 	if _inn_lights != null:
 		_inn_lights.visible = lit and is_complete()
+
+
+func set_temple_stage(stage: int) -> void:
+	# 4239E0 adds one illuminated storey per quarter. Local positions follow temple.glb.
+	if stage > 0 and _temple_lights.is_empty() and is_instance_valid(_model):
+		for i in 4:
+			var light := OmniLight3D.new()
+			light.position = Vector3(-0.025 + 0.006 * i, 0.19 + 0.093 * i, 0.062 - 0.007 * i)
+			light.light_color = Color("#ffbe53")
+			light.light_energy = 1.4
+			light.omni_range = _model.scale.x * 0.125
+			light.omni_attenuation = 0.65
+			_model.add_child(light)
+			_temple_lights.append(light)
+	for i in _temple_lights.size():
+		_temple_lights[i].visible = i < stage and is_complete()
 
 
 func set_academy_working(working: bool) -> void:

@@ -1,5 +1,5 @@
 extends Control
-## The ruler appoints the science officer for every academy in the faction.
+## Both appointments use the same roster and confirmation controls.
 signal closed
 
 const Art := preload("res://ui/rts/worker_art.gd")
@@ -14,6 +14,8 @@ var confirm: Button
 var cancel: Button
 var previous_page: Button
 var next_page: Button
+var ritual := false
+var switch_role: Button
 var _page := 0
 var _roster: Array[RtsUnit] = []
 var _selected: RtsUnit
@@ -30,6 +32,13 @@ func configure(match_game: RtsMatch) -> void:
 	size = Vector2(298, 131)
 	hide()
 	add_child(_actions)
+	switch_role = Button.new()
+	switch_role.focus_mode = FOCUS_NONE
+	switch_role.add_theme_font_size_override("font_size", 12)
+	switch_role.position = Vector2(140, -2)
+	switch_role.size = Vector2(79, 25)
+	switch_role.pressed.connect(_switch_role)
+	add_child(switch_role)
 	confirm = command(_actions, "confirm", Vector2.ZERO, _appoint, "确认任命科技官")
 	cancel = Art.button(_actions, "back", Vector2(37, 0), Vector2(35, 35), closed.emit, "取消任命并返回", true)
 	previous_page = command(_actions, "prev", Vector2(0, 37), _turn.bind(-1), "上一页")
@@ -53,7 +62,14 @@ func layout(commands: Vector2) -> void:
 	_actions.position = commands - position
 
 
+func _switch_role() -> void:
+	ritual = not ritual
+	_selected = null
+	refresh()
+
+
 func open() -> void:
+	ritual = false
 	_page = 0
 	_selected = null
 	show()
@@ -80,7 +96,9 @@ func refresh() -> void:
 	next_page.visible = previous_page.visible
 	previous_page.disabled = _page == 0
 	next_page.disabled = first + PER_PAGE >= _roster.size()
-	confirm.disabled = game.paused or _selected == null or _selected == game.research.officer
+	switch_role.text = "选科技官" if ritual else "选祭祀官"
+	confirm.tooltip_text = "确认任命祭祀官" if ritual else "确认任命科技官"
+	confirm.disabled = game.paused or _selected == null or _selected == (game.temples.officer if ritual else game.research.officer)
 	for b in [previous_page, next_page, confirm]:
 		b.material = Art.gray() if b.disabled else null
 	queue_redraw()
@@ -103,16 +121,22 @@ func _appoint() -> void:
 	refresh()
 	if confirm.disabled:
 		return
-	game.research.officer = _selected
-	game.notice.emit("%s已出任科技官。" % _selected.data.label)
+	if ritual:
+		game.temples.officer = _selected
+		game.notice.emit("%s已出任祭祀官。" % _selected.data.label)
+	else:
+		game.research.officer = _selected
+		game.notice.emit("%s已出任科技官。" % _selected.data.label)
 	closed.emit()
 
 
 func _draw() -> void:
 	var font := get_theme_default_font()
 	var current := str(game.research.officer.data.label) if game.research.has_officer() else "未任命"
+	if ritual:
+		current = str(game.temples.officer.data.label) if game.temples.has_officer() else "未任命"
 	draw_texture(preload("res://ui/assets/academy/officer.png"), Vector2.ZERO)
-	draw_string(font, Vector2(24, 16), "科技官员　" + current, HORIZONTAL_ALIGNMENT_LEFT, 196, 13, INK)
+	draw_string(font, Vector2(24, 16), ("祭祀官员 " if ritual else "科技官员 ") + current, HORIZONTAL_ALIGNMENT_LEFT, 114, 13, INK)
 	if next_page.visible:
 		var pages := ceili(_roster.size() / float(PER_PAGE))
 		draw_string(font, Vector2(222, 16), "%d / %d" % [_page + 1, pages], HORIZONTAL_ALIGNMENT_RIGHT, 72, 12, INK)

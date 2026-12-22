@@ -72,7 +72,14 @@ func update_readiness() -> void:
 	for unit in _game.units:
 		if not unit.alive or unit.kind not in RtsUnit.SOLDIERS or unit.in_training:
 			continue
-		var supplied := unit.map_index == unit.home_city and _game.stocks[unit.map_index].count("food") > 0
+		# Garrison supply follows the office, including after a change of owner.
+		var local := _game.first_building("office", unit.map_index, unit.side) != null
+		var supplied := local and (unit.aboard == null or unit.home_city == unit.map_index) and _game.stocks[unit.map_index].count("food") > 0
+		if not supplied and unit.aboard != null and unit.aboard.kind == "supply_cart" and unit.aboard.deployed:
+			if unit.aboard.cargo_food > 0:
+				supplied = true
+				if unit.stamina < 100:
+					unit.aboard.cargo_food -= 1
 		if not supplied:
 			var camp := _game.first_building("camp", unit.map_index, unit.side)
 			supplied = camp != null and camp.food_stock > 0 and unit.position.distance_to(camp.position) <= 26.0

@@ -7,6 +7,9 @@ signal gate_toggled(index: int)
 signal city_entered(unit: RtsUnit)
 signal initialized
 
+const Opponents := preload("res://scripts/rts/match/skirmish_opponents.gd")
+var opponents := Opponents.new()
+var statues := preload("res://scripts/rts/economy/statue_repair.gd").new()
 var skirmish: Dictionary = {}
 var loading := false
 
@@ -22,7 +25,9 @@ const BuildingOcclusion := preload("res://scripts/rts/map/multi03_occlusion.gd")
 const ConstructionRules := preload("res://scripts/rts/buildings/construction_rules.gd")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
 const GatePost := preload("res://scripts/rts/map/city_gate_post.gd")
+const Market := preload("res://scripts/rts/economy/market.gd")
 const MerchantVisit := preload("res://scripts/rts/map/merchant_visit.gd")
+const TempleDisasters := preload("res://scripts/rts/economy/temple_disasters.gd")
 const InnRecruitment := preload("res://scripts/rts/economy/inn_recruitment.gd")
 const SimMath := preload("res://scripts/sim/sim_math.gd")
 const MineReserves := preload("res://scripts/rts/map/mine_reserves.gd")
@@ -35,7 +40,8 @@ const BUILD_KINDS := ["barracks", "spear_barracks", "bow_barracks", "warehouse",
 		"academy", "house", "inn", "stable", "market", "workshop", "temple", "farm",
 		"elite_barracks", "arsenal", "shipyard", "house_alt"]
 const TRAINING := {"barracks": "swordsman", "spear_barracks": "spearman", "bow_barracks": "archer"}
-const STORES := ["grain", "meat", "wood", "iron", "food", "wine"]
+const Haul := preload("res://scripts/rts/economy/warehouse_transport.gd")
+const STORES := Market.GOODS
 # Keep one projected tile between rows at the opening camera's 30° pitch.
 const WORKER_SLOTS := [Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, 3), Vector2i(-1, -1), Vector2i(-1, 1)]
 
@@ -61,6 +67,7 @@ var mask_origins: Dictionary
 			_occlusion.enabled = value
 var _occlusion: BuildingOcclusion
 var _gate_posts: Dictionary[int, GatePost] = {}
+var exchange := Market.new()
 var _visits: Dictionary[RtsStructure, MerchantVisit] = {}
 var inns := InnRecruitment.new(self)
 var _opening_requests: Dictionary[String, PackedStringArray] = {}
@@ -69,12 +76,16 @@ var _opening_assets: Array[Resource] = []
 
 
 func _ready() -> void:
+	temples.inns = inns
 	structure_completed.connect(_welcome_merchants)
 	structure_completed.connect(inns.on_completed)
 	loading = true
 	await super._ready()
 	_prepare_opening_buildings()
 	_connect_gates()
+	if not skirmish.is_empty():
+		statues.setup(self)
+		opponents.setup(self)
 	_occlusion = BuildingOcclusion.new()
 	_occlusion.enabled = occlusion_reveal_enabled
 	add_child(_occlusion)
@@ -163,13 +174,10 @@ func _load_layouts() -> Array:
 		research = AcademyResearch.new(self, int(skirmish.get("tech", 0)))
 		_request_opening_buildings()
 		var layouts := preload("res://scripts/rts/map/skirmish_maps.gd").configure(config, skirmish)
-		# The vehicle profile supplies the hull and price. Motion and combat
-		# timing follow the four-wheel model's firing cycle.
-		var vehicle: Dictionary = config.profiles["MODEL-055"].duplicate(true)
-		vehicle.merge({"model": "ballista", "speed": 2.6, "damage": 40, "range": 12.0,
-				"min_range": 2.5, "seconds": 24.0, "period": 2.3, "display_scale": 1.0,
-				"multi03_occlusion": true, "team_color": team_color})
-		config.units.ballista = vehicle
+		Arsenal.configure(self, team_color)
+		navy.configure()
+		config.units.horse = {"label": "马匹", "model_id": "MODEL-027", "hp": 90, "model": "warhorse", "speed": 3.0,
+				"damage": 0, "period": 1.0, "range": 0.0, "multi03_occlusion": true}
 		return layouts
 	return _fixture_layouts()
 
@@ -237,6 +245,31 @@ func _load_map(index: int, definition: Dictionary, layout: Dictionary) -> void:
 		sun.shadow_blur = 0.45
 
 
+func _field_exit(field: RtsRegion, center: Vector3, outer: Vector3) -> Vector3:
+	# On the southern map edge the open strip below a city can be a dead end.
+	# Keep the usual exit when it connects to any village, otherwise try the
+	# other faces of the same marker. Never cross water to reach an objective.
+	if skirmish.is_empty():
+		return outer
+	var destinations: Array[Vector2i] = []
+	for site in structures:
+		if site.kind == "village" and site.map_index == CityConnections.FIELD:
+			for offset: Vector2i in site.data.contacts:
+				var cell := field.world_to_cell(site.position) + offset
+				if field.is_open(cell):
+					destinations.append(cell)
+					break
+	for axis in [Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD]:
+		var point := outer
+		if axis != Vector3.ZERO:
+			var edge: Vector3 = center + axis * (CityConnections.CITY_RADIUS + 1)
+			point = field.cell_center(field.nearest_open(edge, center))
+		for destination in destinations:
+			if not field.route(point, destination).is_empty():
+				return point
+	return outer
+
+
 func _connect_gates() -> void:
 	combat.gate_hit.connect(damage_gate)
 	var field := maps[CityConnections.FIELD]
@@ -253,6 +286,7 @@ func _connect_gates() -> void:
 		var model: Dictionary = field.layout.source_objects.models["MODEL-048"]
 		var outer_point: Vector3 = city.center + Vector3.BACK * (model.mask_rows.size() + int(model.mask_origin[1]) - int(model.anchor[1]))
 		var outer := field.cell_center(field.nearest_open(outer_point, city.center))
+		outer = _field_exit(field, city.center, outer)
 		for placement in interior.placements.get_children():
 			var visual := placement.get_node_or_null("Gate") as CityGate
 			if visual != null:
@@ -402,6 +436,69 @@ func spawn_structure(kind: String, side: int, index: int, point: Vector3, comple
 	return structure
 
 
+func _transfer_city(court: RtsStructure, former: int) -> void:
+	# Manual 7.11. The city stock stays in place. Troops retain their allegiance.
+	var index := court.map_index
+	var owner := court.side
+	if former == 0:
+		temples.clear_affliction(index, 3)
+		temples.clear_affliction(index, 4)
+		temples.disasters.erase(index)
+		temples.relief.erase(index)
+	court.visible = owner == 0 or maps[index].is_explored(court.position)
+	if _gate_posts.has(index):
+		var post: GatePost = _gate_posts[index]
+		post.gate.rally = Vector3.INF
+		post.release([])
+		post.gate.side = owner
+		post.gate.locked = false
+	if opponents.cities.has(index) and former == index - 1:
+		court.villagers = opponents.cities[index].residents
+		court.local_morale = opponents.cities[index].morale
+	elif former < 0:
+		court.villagers = int(config.starting_residents)
+		court.local_morale = morale
+	for site in structures:
+		if site.map_index != index or site.destroyed or site.side != former or site.kind in ["office", "village"]:
+			continue
+		if site.is_barracks():
+			barracks.evacuate(site)
+		if site.kind == "academy" and research != null:
+			research.cancel(site)
+		if site.kind == "temple":
+			temples.cancel(site)
+		if _visits.has(site):
+			_visits[site].queue_free()
+			_visits.erase(site)
+		site.queue.clear()
+		site.repeat_recruit = false
+		site.rally_target = null
+		site.rally = site.default_rally
+		site.side = owner
+		site.visible = owner == 0 or maps[index].is_explored(site.position)
+		site.apply_faction(faction_color(owner))
+		if research != null:
+			_refresh_building_stats(site)
+		if site.is_complete():
+			_welcome_merchants(site)
+	for worker in units:
+		if worker.map_index != index or worker.side != former or not worker.alive or worker.kind != "worker" or worker.aboard != null:
+			continue
+		worker.clear_orders()
+		worker.side = owner
+		worker.home_city = index
+		worker.research = research if owner == 0 else null
+		worker.set_team_color(faction_color(owner))
+		worker.visible = owner == 0 or maps[index].can_see(worker.position)
+		if worker.mount != null:
+			worker.mount.side = owner
+			worker.mount.set_team_color(faction_color(owner))
+	court.apply_faction(faction_color(owner))
+	if research != null:
+		_refresh_building_stats(court)
+	_update_exploration()
+
+
 func set_village_owner(item: RtsStructure, owner: int) -> void:
 	super.set_village_owner(item, owner)
 	if research != null:
@@ -436,16 +533,24 @@ func _welcome_merchants(market: RtsStructure) -> void:
 	_visits[market] = visit
 
 
-func destroy_structure(item: RtsStructure) -> void:
+func _release_structure_space(item: RtsStructure) -> void:
+	if item.kind == "shipyard":
+		navy.set_dock(item, navy.NONE)
+	if item.kind in ["stable", "shipyard", "arsenal"]:
+		for worker in item.reserved_jobs.keys():
+			if is_instance_valid(worker):
+				worker.clear_orders()
+		item.queue.clear()
+	if item.kind == "temple":
+		temples.cancel(item)
 	if item.kind == "inn":
 		item.inn_guests.clear()
 		item.set_inn_lit(false)
-	if not item.destroyed:
-		maps[item.map_index].cover_foundation(item.foundation_bounds(), -1)
+	maps[item.map_index].cover_foundation(item.foundation_bounds(), -1)
 	if _visits.has(item):
 		_visits[item].queue_free()
 		_visits.erase(item)
-	super.destroy_structure(item)
+	super._release_structure_space(item)
 
 
 func _spawn_starting_units() -> void:
@@ -473,20 +578,34 @@ func _spawn_starting_units() -> void:
 	# The original queries dynamic flags 2 and 4. The map preview supplies its walkable cells.
 	var pool: Array = JSON.parse_string(FileAccess.get_file_as_string(Troops.POOL_PATH))
 	config.generals = Troops.general_definitions(pool, config, team_color)
-	var search_troop := func(_map: int, center: Vector2i, _flag: int) -> Vector2i: return search.call(center)
-	var create_troop := func(entry: Dictionary) -> void:
-		var kind: String = entry.unit_kind
-		if kind == "general":
-			config.units[kind] = config.generals[entry.person_id]
-		var unit := spawn_unit(kind, 0, 0, region.cell_center(entry.cell), entry.person_id)
-		unit.set_meta("spawn_search_cell", entry.cell)
-		if skirmish.is_empty():
-			unit.add_general_nameplate()
-		occupied[entry.cell] = true
-	opening_trace = Troops.populate([{"map": 0, "side": 0, "office": office, "computer": false}],
-			search_troop, create_troop, _draw_sample, pool)
+	var factions := [{"map": 0, "side": 0, "office": office, "computer": false}]
+	var reserved := {0: occupied}
+	for index in range(2, 2 + int(skirmish.get("ai", 0))):
+		var court := first_building("office", index, index - 1)
+		factions.append({"map": index, "side": index - 1, "computer": true,
+				"office": maps[index].world_to_cell(court.position)})
+		reserved[index] = {}
+	var search_troop := func(index: int, center: Vector2i, _flag: int) -> Vector2i:
+		var open := func(cell: Vector2i) -> bool:
+			return maps[index].is_open_without_preview_walls(cell) and not reserved[index].has(cell)
+		return Opening.find_cell(maps[index].playable_cells.size, center, open)
+	var reserve := func(entry: Dictionary) -> void:
+		reserved[entry.map][entry.cell] = true
+	opening_trace = Troops.populate(factions, search_troop, reserve, _draw_sample, pool)
+	# Keep player unit indices stable for selection groups, independently of draw order.
+	for faction: Dictionary in factions:
+		for entry in opening_trace:
+			if entry.status != "requested" or entry.side != faction.side:
+				continue
+			if entry.unit_kind == "general" and entry.side == 0:
+				config.units.general = config.generals[entry.person_id]
+			var point := maps[entry.map].cell_center(entry.cell)
+			var unit := spawn_unit(entry.unit_kind, entry.side, entry.map, point, entry.person_id)
+			unit.set_meta("spawn_search_cell", entry.cell)
+			if skirmish.is_empty():
+				unit.add_general_nameplate()
 	inns.populate(opening_trace)
-	combat.general_fallen.connect(inns.on_fallen)
+	combat.general_fallen.connect(temples.on_fallen)
 
 
 func _physics_process(delta: float) -> void:
@@ -513,10 +632,15 @@ func advance(delta: float) -> void:
 
 
 func _advance_step(delta: float) -> void:
+	combat.claimants.clear()
+	statues.reconcile()
 	elapsed += delta
 	var step := roundi(elapsed / STEP_SECONDS)
 	if step % InnRecruitment.PERIOD == 0:
 		inns.refresh(_draw_sample)
+	if step % TempleDisasters.PERIOD == 0:
+		TempleDisasters.advance(self, step, _draw_sample)
+	temples.tick(step)
 	if step % barracks.SUPPLY_STEPS == 0 and not skirmish.is_empty():
 		barracks.update_readiness()
 	if research != null:
@@ -535,17 +659,35 @@ func _advance_step(delta: float) -> void:
 		post.advance(delta)
 	if not skirmish.is_empty():
 		combat.tick_arrows(delta)
-		combat.send_scouts()
+		if auto_economy:
+			opponents.advance(self, step)
 	_prepare_crowds()
 	for unit in units:
 		if not unit.alive:
 			unit.advance_remains(elapsed)
 			continue
-		if unit.in_training or unit.garrison_gate != null:
+		if unit.in_training or unit.garrison_gate != null or unit.aboard != null:
+			continue
+		if unit.kind in RtsUnit.UTILITY and Siege.advance(self, unit, delta):
+			continue
+		if unit.is_ship():
+			navy.sail(unit, delta)
+			continue
+		if not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.BOARD:
+			var carrier := unit.orders[0].target as RtsUnit
+			if is_instance_valid(carrier) and carrier.kind in RtsUnit.UTILITY:
+				Siege.board(self, unit, carrier, delta)
+			else:
+				navy.board(unit, carrier, delta)
+			unit.advance_worker_motion(delta)
 			continue
 		if unit.clearing_site != null:
 			unit.advance_clearance(maps[unit.map_index], delta)
 			continue
+		if not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.HAUL:
+			if not Haul.prepare(unit, unit.orders[0]):
+				unit.finish_order()
+				continue
 		var post := _gate_posts.get(unit.map_index) as GatePost
 		if post != null and unit.wall_lane >= 0:
 			post.battlements.advance(unit, delta)
@@ -562,6 +704,10 @@ func _advance_step(delta: float) -> void:
 				if unit.kind == "worker":
 					unit.advance_worker_motion(delta)
 				continue
+		if not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.MOUNT:
+			Stable.approach_mount(self, unit, unit.orders[0].target as RtsUnit, delta)
+			unit.advance_worker_motion(delta)
+			continue
 		if not skirmish.is_empty() and unit.kind != "worker":
 			_tick_unit(unit, delta)
 			continue
@@ -573,10 +719,17 @@ func _advance_step(delta: float) -> void:
 		var movement_speed := float(unit.data.get("speed", 4.0))
 		if order.map_index != unit.map_index:
 			_travel(unit, order, delta, movement_speed)
+		elif order.kind == RtsOrder.Kind.STATUE:
+			statues.advance(unit, order, delta)
+		elif order.kind == RtsOrder.Kind.HAUL:
+			Haul.advance(self, unit, order, delta)
 		elif order.kind in [RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR]:
 			economy.build_work(unit, order, delta)
 		elif order.kind in [RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP]:
-			economy.facility(unit, order, delta)
+			if order.target is RtsStructure and order.target.kind in ["stable", "shipyard", "arsenal"]:
+				economy.tend_yard(unit, order.target, delta)
+			else:
+				economy.facility(unit, order, delta)
 		elif order.kind == RtsOrder.Kind.TRAIN:
 			economy.train(unit, order, delta)
 		elif order.kind == RtsOrder.Kind.MOVE:
@@ -616,14 +769,28 @@ func _advance_step(delta: float) -> void:
 		if unit.kind == "worker":
 			unit.advance_worker_motion(delta)
 	_tick_structures(delta, true)
-	for visit: MerchantVisit in _visits.values():
+	if step % Market.MONTH == Market.WEEK:
+		exchange.dispatch(self, step)
+	for market: RtsStructure in _visits:
+		var visit := _visits[market]
+		var was_here := visit.present()
 		visit.step(delta)
+		if visit.present():
+			if not was_here:
+				notice.emit("商队到达市场！")
+			if visit.buy != Market.EMPTY or visit.sell != Market.EMPTY:
+				exchange.settle(self, market, visit)
 	_tick_exploration(delta)
 	if auto_economy:
+		if _growth_time + delta >= 7.2:
+			opponents.population()
+		if _tax_time + delta >= 50.0:
+			opponents.taxes(self)
 		_tick_city(delta, step)
 		for item in structures:
-			if item.kind == "arch" and item.side == 0 and not item.destroyed and not item.queue.is_empty():
-				step_recruit(item)
+			if item.kind == "arch" and not item.destroyed and not item.queue.is_empty():
+				if item.side == 0 or opponents.cities.has(item.map_index):
+					_step_recruit(item)
 
 
 func _reachable_work_cell(region: RtsRegion, origin: Vector3, contact: Vector2i, gather: bool) -> Vector2i:
@@ -651,7 +818,7 @@ func can_target_unit(unit: RtsUnit, target: RtsUnit) -> bool:
 	if not super.can_target_unit(unit, target) or (unit.side == 0 and not target.visible):
 		return false
 	if target.map_index == CityConnections.FIELD:
-		return true
+		return (not target.is_ship() or unit.is_ship() or unit.kind in RtsUnit.RANGED) and target.aboard == null
 	if unit.map_index != target.map_index:
 		return false
 	if unit.on_wall():
@@ -698,6 +865,9 @@ func _issue(unit: RtsUnit, order: RtsOrder, queued: bool, side: int, workplace: 
 		elif order.kind in [RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR, RtsOrder.Kind.TRAIN,
 				RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP]:
 			unit.discard_load()
+	if unit.kind == "worker" and unit.orders[0] == order and unit.cargo_material == 0 and owns_city(unit.map_index) \
+			and order.kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.BUILD, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.HAUL]:
+		unit.home_city = unit.map_index
 	if workplace != null:
 		economy.reserve_job(workplace, unit)
 	order_accepted.emit(unit)
@@ -706,6 +876,41 @@ func _issue(unit: RtsUnit, order: RtsOrder, queued: bool, side: int, workplace: 
 
 func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool:
 	if paused or finished or not unit.alive or unit.side != side or unit.garrison_gate != null:
+		return false
+	if unit.has_meta("riot_city"):
+		if side == 0:
+			notice.emit("民夫参与暴乱，祭孔可解除本城暴乱。")
+		return false
+	if unit.aboard != null or unit.deployed or unit.flight > 0:
+		return false
+	if unit.is_ship():
+		if order.map_index != CityConnections.FIELD or not order.point.is_finite():
+			return false
+		if order.kind == RtsOrder.Kind.MOVE:
+			var cell := navy.anchor(unit, order.point)
+			if cell == navy.NONE:
+				notice.emit("请选择相连的水域或岸边。")
+				return false
+			order.point = maps[CityConnections.FIELD].cell_center(cell)
+		elif order.kind != RtsOrder.Kind.ATTACK or not order.target is RtsUnit or order.target.map_index != unit.map_index or not can_target_unit(unit, order.target):
+			return false
+		return _issue(unit, order, queued, side)
+	if order.kind == RtsOrder.Kind.STATUE:
+		return side == 0 and statues.valid(unit, order) and _issue(unit, order, queued, side)
+	if order.kind == RtsOrder.Kind.HAUL:
+		return Haul.accepts(unit, order) and _issue(unit, order, queued, side)
+	if order.kind == RtsOrder.Kind.BOARD:
+		if order.map_index == unit.map_index and Siege.accepts(unit, order.target as RtsUnit):
+			return _issue(unit, order, queued, side)
+		if order.map_index != CityConnections.FIELD or not navy.boardable(unit, order.target as RtsUnit):
+			return false
+		return _issue(unit, order, queued, side)
+	if order.kind == RtsOrder.Kind.MOUNT:
+		if order.map_index != unit.map_index or not Stable.accepts(unit, order.target as RtsUnit):
+			return false
+		return _issue(unit, order, queued, side)
+	if unit.mount != null and (order.kind in [RtsOrder.Kind.WALL, RtsOrder.Kind.TRAIN, RtsOrder.Kind.GARRISON] or order.target is CityGate):
+		notice.emit("请先下马或解马。")
 		return false
 	if order.kind == RtsOrder.Kind.WALL:
 		if order.target != null or not _gate_posts.has(order.map_index) or not _gate_posts[order.map_index].battlements.assign(unit, order):
@@ -718,6 +923,28 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE]:
 		if not can_attack_at(unit, order.map_index, order.target as RtsUnit):
 			return false
+		if order.kind == RtsOrder.Kind.ATTACK and order.target is MerchantVisit:
+			if unit.map_index != order.map_index or order.target.map_index != order.map_index or not order.target.attackable() \
+					or not _visits.has(order.target.get_parent()) or not unit.on_ground() or unit.is_ship():
+				return false
+			return _issue(unit, order, queued, side)
+		if order.target is RtsStructure and order.target.kind == "office":
+			var court := order.target as RtsStructure
+			if order.kind not in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] or court.side == side or not court.is_complete() \
+					or court.map_index != unit.map_index or court.map_index != order.map_index or court not in structures:
+				return false
+			if unit.kind in RtsUnit.ARTILLERY:
+				if order.kind == RtsOrder.Kind.CAPTURE or RtsCombat._court_is_ready(court):
+					return false
+			elif not RtsCombat.can_take_village(unit) or unit.on_wall():
+				return false
+			return _issue(unit, order, queued, side)
+		if order.kind == RtsOrder.Kind.ATTACK and order.target is RtsStructure and order.target.kind != "village":
+			var building := order.target as RtsStructure
+			if unit.kind not in RtsUnit.ARTILLERY or unit.map_index != building.map_index or order.map_index != building.map_index \
+					or building.side < 0 or building.side == unit.side or building.destroyed or building not in structures:
+				return false
+			return _issue(unit, order, queued, side)
 		if order.kind == RtsOrder.Kind.CAPTURE or order.target is RtsStructure:
 			if order.map_index != CityConnections.FIELD or not order.target is RtsStructure or order.target.kind != "village":
 				return false
@@ -745,7 +972,7 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 		elif order.kind == RtsOrder.Kind.REPAIR:
 			if item.health >= item.data.hp:
 				return false
-		elif item.kind != ("farm" if order.kind == RtsOrder.Kind.FARM else "workshop"):
+		elif item.kind not in (["farm"] if order.kind == RtsOrder.Kind.FARM else ["workshop", "stable", "shipyard", "arsenal"]):
 			return false
 		elif not skirmish.is_empty() and (not queued or unit.orders.is_empty()):
 			# The opening video shows all five cards while workers are still walking in.
@@ -835,35 +1062,22 @@ static func _mask_runs(rows: Array, origin: Vector2i) -> Array[Rect2i]:
 	return areas
 
 
-func worker_can_build(kind: String) -> bool:
-	return kind in BUILD_KINDS and ConstructionRules.blocked_reason(self, kind, false).is_empty()
+func worker_can_build(kind: String, index := -1) -> bool:
+	return kind in BUILD_KINDS and ConstructionRules.blocked_reason(self, kind, false, index).is_empty()
 
 
 func build(kind: String, index: int, point: Vector3, workers: Array[RtsUnit], queued := false) -> RtsStructure:
 	if kind in BUILD_KINDS:
-		var reason := ConstructionRules.blocked_reason(self, kind, false)
+		var reason := ConstructionRules.blocked_reason(self, kind, false, index)
 		if not reason.is_empty():
 			notice.emit("%s暂不可建。%s。" % [config.buildings[kind].label, reason])
 			placement_rejected.emit()
 			return null
-	var local := workers.filter(func(u: RtsUnit): return u.map_index == index)
+	var local := workers.filter(func(u: RtsUnit): return u.map_index == index and not u.has_meta("riot_city"))
 	var site := super.build(kind, index, point, local, queued)
 	if site == null:
 		placement_rejected.emit()
 	return site
-
-
-func trade(kind: String, market: RtsStructure) -> void:
-	if paused or finished or market.kind != "market" or not market.is_complete() or market.side != 0:
-		return
-	var price := 20
-	if kind not in ["wood", "iron", "grain"] or not pay(market.map_index, {kind: price}):
-		notice.emit("库存不足，无法交易。")
-		return
-	treasury += 10
-	if _visits.has(market):
-		_visits[market].sold()
-	notice.emit("交易完成，获得 10 金钱。")
 
 
 func step_population() -> void:
@@ -873,7 +1087,7 @@ func step_population() -> void:
 
 
 func commit_tax(value: int, village: RtsStructure = null) -> void:
-	if village != null and (village.kind != "village" or village.side != 0 or village.destroyed):
+	if village != null and (village.kind not in ["village", "office"] or village.side != 0 or village.destroyed):
 		return
 	var tax_state := {"rate": village.tax_rate if village != null else tax_rate}
 	SimCity.step_state(tax_state, {"type": "ECON-R001", "requested": value})
@@ -913,16 +1127,22 @@ func cancel_job(item: RtsStructure) -> void:
 
 
 func step_recruit(item: RtsStructure) -> void:
-	if finished or paused or item.kind != "arch" or item.side != 0 or not item.is_complete() or item.queue.is_empty():
+	if item.side == 0:
+		_step_recruit(item)
+
+
+func _step_recruit(item: RtsStructure) -> void:
+	if finished or paused or item.kind != "arch" or not item.is_complete() or item.queue.is_empty():
 		return
 	var job := item.queue[0]
 	if not job.started:
-		var full := worker_count() >= population_limit()
+		var full := worker_count(item.side, item.map_index) >= population_limit(item.side, item.map_index)
 		if not full and pay(item.map_index, config.units.worker.cost):
 			job.started = true
-			_recruit_warning = ""
-		elif not skirmish.is_empty():
-			var reason := "民夫名额已满（%d/%d）。" % [worker_count(), population_limit()] if full else (
+			if item.side == 0:
+				_recruit_warning = ""
+		elif item.side == 0 and not skirmish.is_empty():
+			var reason := "民夫名额已满（%d/%d）。" % [worker_count(item.side, item.map_index), population_limit(item.side, item.map_index)] if full else (
 					"谷物不足。" if stocks[item.map_index].count("grain") < config.units.worker.cost.grain else "木材不足。")
 			if reason != _recruit_warning or elapsed >= _warning_until:
 				notice.emit("%s　牌楼暂停招募，%s" % [config.maps[item.map_index].label, reason])
@@ -931,7 +1151,8 @@ func step_recruit(item: RtsStructure) -> void:
 		return
 	var prev_progress := int(job.progress)
 	var r_state := {
-		"used": worker_count(), "capacity": population_limit(), "ownerKind": 0,
+		"used": worker_count(item.side, item.map_index), "capacity": population_limit(item.side, item.map_index),
+		"ownerKind": 0 if item.side == 0 else 3,
 		"speedParameter": 0, "fast": false, "progress": prev_progress,
 		"active": true, "keepCount": item.repeat_recruit, "count": item.queue.size(),
 	}
@@ -951,11 +1172,13 @@ func step_recruit(item: RtsStructure) -> void:
 		job.started = false
 		job.progress = 0
 	if cell == Opening.MISSING:
-		notice.emit("牌楼附近没有可供民夫出现的空地。")
+		if item.side == 0:
+			notice.emit("牌楼附近没有可供民夫出现的空地。")
 		return
 	var worker := spawn_unit("worker", item.side, item.map_index, region.cell_center(cell))
 	worker.set_meta("spawn_search_cell", cell)
-	unit_ready.emit(worker)
+	if item.side == 0:
+		unit_ready.emit(worker)
 	_send_to_rally(item, worker)
 
 

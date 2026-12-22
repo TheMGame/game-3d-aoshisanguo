@@ -11,7 +11,7 @@ const VOICES := {
 }
 const BUILDINGS := {
 	"market": 0, "academy": 1, "barracks": 3, "spear_barracks": 4, "bow_barracks": 5,
-	"arsenal": 6, "shipyard": 7, "workshop": 10, "stable": 11, "warehouse": 15,
+	"arsenal": 6, "shipyard": 7, "temple": 8, "workshop": 10, "stable": 11, "warehouse": 15,
 	"office": 16, "village": 16, "house": 17, "house_alt": 17, "inn": 18, "farm": 19, "elite_barracks": 135,
 }
 const TREE := 20
@@ -72,6 +72,7 @@ func configure(ui: Control) -> void:
 	_game.structure_completed.connect(_completed)
 	_game.village_captured.connect(_village_captured)
 	_game.unit_ready.connect(_ready_unit)
+	_game.temples.completed.connect(_play.bind(_report, 95, -2.0, 250))
 	if _game.research != null:
 		_game.research.project_completed.connect(_research_completed)
 	combat_audio.configure(self, ui)
@@ -166,10 +167,13 @@ func _ready_unit(unit: RtsUnit) -> void:
 	if unit.side != 0:
 		return
 	if unit.kind == "general":
-		_play(_report, GENERAL_READY, -2.0, 0)
+		var revived := unit.has_meta("revived")
+		if not revived:
+			_play(_report, GENERAL_READY, -2.0, 0)
 		# Keep the spoken response independent of rally orders and simulation draws.
-		var index := _voice_rng.randi_range(0, Bank.INN_RESPONSES.size() - 1)
-		var response: AudioStreamMP3 = Bank.INN_RESPONSES[index]
+		var voices := Bank.REVIVAL_RESPONSES if revived else Bank.INN_RESPONSES
+		var index := _voice_rng.randi_range(0, voices.size() - 1)
+		var response: AudioStreamMP3 = voices[index]
 		if level > 0.0:
 			_start_clip(_join_voice, response, -1.0)
 		general_greeting.emit(unit, index, response.get_length())

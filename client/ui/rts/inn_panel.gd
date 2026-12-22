@@ -91,7 +91,7 @@ func sync(building: RtsStructure) -> void:
 	_confirm.visible = not site.inn_hired and selected >= 0
 	if _confirm.visible:
 		var stats: Dictionary = game.config.generals[selected]
-		var missing := Inn.fee(stats, game.morale) - game.treasury
+		var missing := Inn.fee(stats, game.city_morale(site.map_index)) - game.treasury
 		_confirm.disabled = game.paused or game.finished
 		_confirm.text = "还差 %d 金钱" % missing if missing > 0 else "招募" + str(stats.label)
 		_confirm.tooltip_text = "支付招募费，武将将前往本店集结点。"
@@ -145,7 +145,7 @@ func _draw() -> void:
 	_text("%s　%d 级" % [game.config.profiles[stats.model_id].label, stats.level], 173, 16, 123)
 	_text("智力 %d　武力 %d" % [stats.intelligence, stats.strength], 173, 38, 123)
 	_text("统帅 %d　经验 %d" % [stats.leadership, stats.experience], 173, 58, 123)
-	var price := Inn.fee(stats, game.morale)
+	var price := Inn.fee(stats, game.city_morale(site.map_index))
 	draw_texture_rect(Art.texture("gold"), Rect2(173, 70, 16, 16), false)
 	_text("招募费 %d" % price, 194, 83, 99, RED if price > game.treasury else INK)
 
@@ -155,7 +155,7 @@ func _draw_wide(timing: String) -> void:
 	draw_line(Vector2(209, 5), Vector2(209, 124), DIVIDER)
 	_text(timing, x, 18, 126, INK, true)
 	var stats: Dictionary = game.config.generals[selected]
-	var price := Inn.fee(stats, game.morale)
+	var price := Inn.fee(stats, game.city_morale(site.map_index))
 	draw_line(Vector2(x - 13, 5), Vector2(x - 13, 124), DIVIDER)
 	_text("%s　%d 级" % [game.config.profiles[stats.model_id].label, stats.level], 221, 18, 115)
 	_text("经验 %d" % stats.experience, x - 74, 18, 60)

@@ -181,7 +181,8 @@ func _run() -> void:
 	await process_frame # Let the command grid lay out after leaving the commander panel.
 	check(game.units[0]._model.find_child("farmer", true, false).get_surface_override_material(0) is ShaderMaterial, "Team material")
 	check(ui.selected_units == game.units.slice(0, 5) and hud.cards.get_child_count() == 5, "Opening worker selection")
-	check(hud.commands.get_child_count() == 7 and hud.commands.get_children().all(
+	check(hud.commands.get_children().filter(func(b): return b.visible).size() == 7
+			and not hud.commands.get_node("unhitch").visible and hud.commands.get_children().all(
 			func(b): return b.text.is_empty() and b.icon != null), "Icon-only worker controls")
 	check_groups(ui)
 	check(game.maps[0].can_see(game.home.position) and not game.maps[0].is_explored(Vector3(10, 0, 102)), "Opening visibility")
@@ -257,7 +258,7 @@ func _run() -> void:
 	var stock := game.stocks[0]
 	var lumber := stock.count("wood")
 	var funds := game.treasury
-	game.trade("wood", game.home)
+	game.exchange.submit(game, game.home, false, [0, 0, 100, 0, 0, 0])
 	check(stock.count("wood") == lumber and game.treasury == funds, "Office rejects wood sales")
 	var start := stock.count("wood")
 	var site := place("house")
@@ -450,8 +451,14 @@ func _run() -> void:
 			workers[0].clear_orders()
 		if kind == "market":
 			var gold := game.treasury
-			game.trade("iron", site)
-			check(game.treasury == gold + 10, "Market sale")
+			game.exchange.dispatch(game, game.Market.WEEK)
+			stock.amounts.iron = maxi(stock.count("iron"), 100)
+			game.exchange.submit(game, site, false, [0, 0, 0, 100, 0, 0])
+			for i in 400:
+				if game.treasury > gold:
+					break
+				game._advance_step(game.STEP_SECONDS)
+			check(game.treasury == gold + 90, "Market sale")
 		if kind == "barracks":
 			var recruit := game.units[2]
 			game.command(recruit, RtsOrder.new(RtsOrder.Kind.TRAIN, 0, site.position, site, "swordsman"))

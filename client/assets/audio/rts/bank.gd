@@ -9,6 +9,7 @@ const EVENTS := {
 	5: [preload("res://assets/audio/rts/swordmanbarrack.wav")],
 	6: [preload("res://assets/audio/rts/machineworkshop1.wav")],
 	7: [preload("res://assets/audio/rts/boatyard1.wav")],
+	8: [preload("res://assets/audio/rts/temple2.wav")],
 	9: [preload("res://assets/audio/rts/mine.wav")],
 	10: [preload("res://assets/audio/rts/workshop1.wav")],
 	11: [preload("res://assets/audio/rts/horse1.wav")],
@@ -61,6 +62,7 @@ const EVENTS := {
 	91: [preload("res://assets/audio/rts/syserror1.wav")],
 	93: [preload("res://assets/audio/rts/buildingup.wav")],
 	94: [preload("res://assets/audio/rts/keji_finish.wav")],
+	95: [preload("res://assets/audio/rts/jisi_finished1.wav")],
 	96: [preload("res://assets/audio/rts/academy_upgrade.wav")],
 	135: [preload("res://assets/audio/rts/gaojibingyin.wav")],
 	150: [preload("res://assets/audio/rts/s_mojianghouming.wav")],
@@ -74,4 +76,13 @@ const INN_RESPONSES := [
 	preload("res://assets/audio/rts/z09.mp3"),
 	preload("res://assets/audio/rts/z10.mp3"),
 	preload("res://assets/audio/rts/z11.mp3"),
+]
+
+const REVIVAL_RESPONSES := [
+	preload("res://assets/audio/rts/j01.mp3"),
+	preload("res://assets/audio/rts/j03.mp3"),
+	preload("res://assets/audio/rts/j02.mp3"),
+	preload("res://assets/audio/rts/j04.mp3"),
+	preload("res://assets/audio/rts/j05.mp3"),
+	preload("res://assets/audio/rts/j06.mp3"),
 ]

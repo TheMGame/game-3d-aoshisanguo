@@ -350,8 +350,8 @@ func _siege() -> void:
 	var screen := _screen(court)
 	hand.scan(screen, 0.1)
 	_right_click(screen)
-	check(hand.icon() == hand.POINT and not _ordered(soldier, RtsOrder.Kind.ATTACK, court),
-			"City interiors do not permit attacks on the court")
+	check(hand.icon() == hand.SWORD and _ordered(soldier, RtsOrder.Kind.ATTACK, court),
+			"Soldiers can assault the enemy court")
 	screen = _screen(gate, 5.0)
 	_attack(screen, soldier, gate, "Intact enemy gate")
 	game.damage_gate(2, 20000)

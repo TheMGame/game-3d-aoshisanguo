@@ -336,7 +336,11 @@ func first_waypoint(origin: Vector3, path: Array[Vector2i]) -> int:
 	return 1
 
 
-func clear_shot(origin: Vector3, destination: Vector3, target: Rect2i, areas: Array[Rect2i] = []) -> bool:
+func is_water(_cell: Vector2i) -> bool:
+	return false
+
+
+func clear_shot(origin: Vector3, destination: Vector3, target: Rect2i, areas: Array[Rect2i] = [], across_water := false) -> bool:
 	var steps := ceili(origin.distance_to(destination) * 2.0)
 	for i in range(1, steps):
 		var cell := world_to_cell(origin.lerp(destination, float(i) / steps))
@@ -347,6 +351,8 @@ func clear_shot(origin: Vector3, destination: Vector3, target: Rect2i, areas: Ar
 				if area.has_point(cell):
 					return true
 		if cell != world_to_cell(origin) and not is_open(cell):
+			if across_water and is_water(cell):
+				continue
 			return false
 	return true
 

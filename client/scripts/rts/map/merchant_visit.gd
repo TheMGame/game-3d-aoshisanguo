@@ -2,6 +2,17 @@ extends Node3D
 ## Market visitors are visual actors, outside the player's unit and occupation lists.
 ## The match advances them so pause, speed and construction use the same clock.
 
+const Market := preload("res://scripts/rts/economy/market.gd")
+const STAY := 4001
+enum Phase { APPROACH, PRESENT, LEAVING, AWAY }
+var phase := Phase.AWAY
+var side := -1
+var map_index := 0
+var health := 600.0
+var max_health := 600.0
+var ticks := 0
+var buy := Market.EMPTY.duplicate()
+var sell := Market.EMPTY.duplicate()
 const TURN_SECONDS := 1.85
 const FINAL_YAW := -0.38
 var merchant := CharacterModel.new()
@@ -11,13 +22,15 @@ var _stop: Vector3
 var _travel_time := 0.0
 var _speed := 0.0
 var _elapsed := 0.0
-var _sale_waiting := false
-var _arrived := false
 
 
 func setup(market: RtsStructure, region: RtsRegion, profiles: Dictionary) -> void:
 	name = "MerchantVisit"
 	market.add_child(self)
+	map_index = market.map_index
+	max_health = float(profiles["MODEL-019"].hp)
+	health = max_health
+	hide()
 	_region = region
 	for entry in [[merchant, "MODEL-019"], [porter, "MODEL-178"]]:
 		var actor: CharacterModel = entry[0]
@@ -28,9 +41,27 @@ func setup(market: RtsStructure, region: RtsRegion, profiles: Dictionary) -> voi
 		actor.setup("res://assets/characters/" + str(profile.character_asset))
 		actor.anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	_find_approach(market.occupied)
-	merchant.play("lead_horse")
-	porter.play("walk", porter.action_info("walk").duration / merchant.action_info("lead_horse").duration)
-	step(0.0)
+
+func dispatch() -> void:
+	phase = Phase.APPROACH
+	ticks = 0
+	_elapsed = 0.0
+	health = max_health
+	show()
+	_walk()
+
+
+func withdraw() -> void:
+	phase = Phase.AWAY
+	hide()
+
+
+func attackable() -> bool:
+	return phase != Phase.AWAY and health > 0 and is_instance_valid(get_parent()) and not get_parent().destroyed
+
+
+func location() -> Vector3:
+	return get_parent_node_3d().position + merchant.position
 
 
 func _find_approach(bounds: Rect2i) -> void:
@@ -80,27 +111,85 @@ func _place() -> void:
 	porter.rotation.y = yaw + 0.24 * turn
 
 
+func present() -> bool:
+	return phase == Phase.PRESENT
+
+
 func sold() -> void:
-	if not _arrived:
-		_sale_waiting = true
-		return
 	merchant.play("trade")
 	merchant.anim.seek(0.0, true)
 	if porter.current_action == "idle":
 		porter.play("put_down")
 
 
+func _walk() -> void:
+	_place()
+	merchant.play("lead_horse")
+	porter.play("walk", porter.action_info("walk").duration / merchant.action_info("lead_horse").duration)
+	if phase == Phase.LEAVING:
+		merchant.rotation.y += PI
+		porter.rotation.y += PI
+
+
+func capture() -> Dictionary:
+	return {"health": health, "phase": phase, "ticks": ticks, "elapsed": _elapsed, "buy": buy.duplicate(), "sell": sell.duplicate()}
+
+
+static func valid(state: Variant) -> bool:
+	if not state is Dictionary or not state.get("phase") is int or state.phase not in Phase.values():
+		return false
+	if not state.get("health") is float or not is_finite(state.health) or state.health < 0 or state.health > 600:
+		return false
+	if state.health == 0 and state.phase != Phase.AWAY:
+		return false
+	if not state.get("ticks") is int or state.ticks < 0 or state.ticks > STAY:
+		return false
+	if not state.get("elapsed") is float or not is_finite(state.elapsed) or state.elapsed < 0 or state.elapsed > 60:
+		return false
+	return Market.valid_order(state.get("buy")) and Market.valid_order(state.get("sell"))
+
+
+func restore(state: Dictionary) -> void:
+	health = state.health
+	phase = state.phase
+	ticks = state.ticks
+	_elapsed = state.elapsed
+	buy = state.buy.duplicate()
+	sell = state.sell.duplicate()
+	visible = phase != Phase.AWAY
+	_place()
+	if present():
+		merchant.play("lead_idle")
+		porter.play("idle")
+	elif visible:
+		_walk()
+
+
 func step(delta: float) -> void:
-	if not _arrived:
-		_elapsed += delta
+	if phase == Phase.AWAY or delta <= 0:
+		return
+	if phase == Phase.APPROACH:
+		_elapsed = minf(_elapsed + delta, _travel_time + TURN_SECONDS)
 		_place()
 		if _elapsed >= _travel_time + TURN_SECONDS:
-			_arrived = true
+			phase = Phase.PRESENT
 			porter.play("idle")
-			if _sale_waiting:
-				sold()
-			else:
-				merchant.play("greet")
+			merchant.play("greet")
+	elif phase == Phase.PRESENT:
+		# 477780 checks the stay counter before incrementing it.
+		if ticks >= STAY:
+			phase = Phase.LEAVING
+			_walk()
+		else:
+			ticks += 1
+	elif phase == Phase.LEAVING:
+		_elapsed = maxf(0, _elapsed - delta)
+		_place()
+		merchant.rotation.y += PI
+		porter.rotation.y += PI
+		if _elapsed <= 0:
+			withdraw()
+			return
 	merchant.anim.advance(delta)
 	porter.anim.advance(delta)
 	if not merchant.anim.is_playing():

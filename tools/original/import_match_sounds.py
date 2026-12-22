@@ -28,11 +28,14 @@ DEST = ROOT / "client/assets/audio/rts"
 FINGERPRINT = "d552e87a1bf04c71c137898321d9c0323946409821ead6bb1260d5165ed3f9a5"
 COMBAT_EVENTS = (50, 51, 52, 53, 55, 56, 57, 59, 65, 66, 67, 68, 69, 70, 71, 89)
 EVENTS = (
-    0, 3, 4, 5, 6, 7, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 23,
+    0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18, 19, 20, 21, 23,
     27, 28, 29, 30, 31, 32, 35, 36, 37, 38, 39, 40, 44, 45,
-    49, 60, 61, 75, 87, 88, 90, 91, 93, 94, 135, 150, 151, *COMBAT_EVENTS,
+    49, 60, 61, 75, 87, 88, 90, 91, 93, 94, 95, 135, 150, 151, *COMBAT_EVENTS,
 )
 INN_RESPONSES = tuple(f"z{i:02}.mp3" for i in range(6, 12))
+# 423020 -> 51A800, 0x3000D5 through 0x3000DA.
+REVIVAL_RESPONSES = tuple(f"j{i:02}.mp3" for i in (1, 3, 2, 4, 5, 6))
+REVIVAL_FINGERPRINT = "a96d27c1e7c4da995abc63505ef2936578b9a6ae09cbd66f5d88e91c81fd98e2"
 INN_FINGERPRINT = "467c4bea08b42e5ac918ddbe7b2e845e6aba09e6f932cdf24f385e0098c0ea2d"
 RECORDINGS = {
     1: ("academy_select.wav", "eabf0d053fb9ef6559ef1fa769e7547b46c851c2cf580a197f70df2eadd1b3e7"),
@@ -93,14 +96,20 @@ def extract(data: bytes, dialogue: Path) -> dict[str, bytes]:
             copies, extra = divmod(slots, len(paths))
             paths = [path for i, path in enumerate(paths) for _ in range(copies + (i < extra))]
         bank.append(f"\t{event}: [{', '.join(paths)}],")
-    voices = {name: (dialogue / name).read_bytes() for name in INN_RESPONSES}
-    if sha256(b"".join(voices.values())).hexdigest() != INN_FINGERPRINT:
-        raise ValueError("Unknown inn dialogue version")
-    result.update(voices)
-    bank.extend(["}", "", "const INN_RESPONSES := ["])
-    for name in voices:
-        bank.append(f'\tpreload("res://assets/audio/rts/{name}"),')
-    result["bank.gd"] = ("\n".join(bank) + "\n]\n").encode()
+    bank.append("}")
+    for group, names, digest in (
+        ("INN_RESPONSES", INN_RESPONSES, INN_FINGERPRINT),
+        ("REVIVAL_RESPONSES", REVIVAL_RESPONSES, REVIVAL_FINGERPRINT),
+    ):
+        voices = {name: (dialogue / name).read_bytes() for name in names}
+        if sha256(b"".join(voices.values())).hexdigest() != digest:
+            raise ValueError(f"Unknown dialogue version for {group}")
+        result.update(voices)
+        bank.extend(["", f"const {group} := ["])
+        for name in voices:
+            bank.append(f'\tpreload("res://assets/audio/rts/{name}"),')
+        bank.append("]")
+    result["bank.gd"] = ("\n".join(bank) + "\n").encode()
     return result
 
 
@@ -120,8 +129,8 @@ def main():
         elif not path.exists() or path.read_bytes() != data:
             path.write_bytes(data)
     print(f"{len(EVENTS) + len(RECORDINGS)} events, "
-          f"{len(output) - 1 - len(INN_RESPONSES) + len(RECORDINGS)} WAV files, "
-          f"{len(INN_RESPONSES)} spoken responses")
+          f"{len(output) - 1 - len(INN_RESPONSES) - len(REVIVAL_RESPONSES) + len(RECORDINGS)} WAV files, "
+          f"{len(INN_RESPONSES) + len(REVIVAL_RESPONSES)} spoken responses")
 
 
 if __name__ == "__main__":

@@ -15,15 +15,19 @@ var cards := HFlowContainer.new()
 var plans := Plans.new()
 var commands := GridContainer.new()
 var commander := Control.new()
+var transport := preload("res://ui/rts/transport_panel.gd").new()
 var opening := preload("res://ui/rts/opening_panel.gd").new()
 var greeting := preload("res://ui/rts/inn_greeting.gd").new()
 var ledger: Control
+var disasters: Control
+var relief_button: Button
 var treasury_button: Button
 var lord_commands := Control.new()
 var appoint_button: Button
 var appointments := preload("res://ui/rts/officer_appointments.gd").new()
 var _commander_info := Control.new()
 var _officer_label: Label
+var _ritual_label: Label
 var _officer_icon: TextureRect
 var _commander_counts: Array[Label] = []
 var build_info := Control.new()
@@ -71,6 +75,8 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	filters.size = Vector2(25, 40)
 	Art.button(filters, "health", Vector2.ZERO, Vector2(25, 18), _select_weakest, "选中生命最低的民夫")
 	Art.button(filters, "labor", Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
+	Art.icon_button(filters, "mounted_haul", preload("res://ui/assets/logistics/load.png"),
+			Vector2(0, 50), Vector2(28, 28), ui._open_haul, "运载", true).hide()
 	bar.add_child(commands)
 	commands.columns = 2
 	commands.add_theme_constant_override("h_separation", 2)
@@ -91,6 +97,10 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 				ui._return_cargo())
 	_command("repair", ui._set_mode.bind("repair"), "修理 [R]")
 	_command("cancel", ui._undo_worker_order, "撤销末项")
+	Art.icon_button(commands, "unhitch", preload("res://ui/assets/stable/unhitch.png"),
+			Vector2.ZERO, Vector2(35, 35), ui._release_mounts, "解马", true).hide()
+	Art.icon_button(commands, "haul", preload("res://ui/assets/logistics/load.png"),
+			Vector2.ZERO, Vector2(35, 35), ui._open_haul, "运载", true).hide()
 	bar.add_child(plans)
 	plans.position = Vector2(170, 26)
 	plans.configure(ui.match_game, ui._cost_text)
@@ -148,12 +158,27 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 				label.add_theme_color_override("font_shadow_color", Color("#e7d09f"))
 			bar.queue_redraw()
 	opening.configure(ui, self, skin)
+	bar.add_child(transport)
+	transport.configure(ui)
 	add_child(greeting)
 	greeting.game = ui.match_game
 	if ui.match_game.config.has("skirmish"):
 		ledger = preload("res://ui/rts/tax_ledger.gd").new()
 		add_child(ledger)
 		ledger.configure(ui, opening)
+		disasters = preload("res://ui/rts/disaster_panel.gd").new()
+		add_child(disasters)
+		disasters.configure(ui.match_game)
+		relief_button = MenuArt.hit(top, Rect2(0, 0, 74, 20), disasters.toggle)
+		relief_button.add_theme_font_size_override("font_size", 13)
+		relief_button.add_theme_color_override("font_color", GOLD)
+		relief_button.visible = ui.match_game.config.skirmish.get("disasters", false)
+		ledger.visibility_changed.connect(func():
+			if ledger.visible:
+				disasters.hide())
+		disasters.visibility_changed.connect(func():
+			if disasters.visible:
+				ledger.hide())
 		treasury_button = MenuArt.hit(top, Rect2(0, 0, 90, 19), ledger.toggle)
 		treasury_button.tooltip_text = "税收清单"
 		_layout()
@@ -183,10 +208,12 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 			_officer_icon = icon
 	_officer_label = MenuArt.caption(_commander_info, "", Rect2(258, 92, 292, 22), ink, false, 12)
 	_officer_label.remove_theme_color_override("font_shadow_color")
+	_ritual_label = MenuArt.caption(_commander_info, "", Rect2(258, 114, 292, 22), ink, false, 12)
+	_ritual_label.remove_theme_color_override("font_shadow_color")
 	# Original command 0x499 occupies the fourth slot on the ruler's panel.
 	var actions := [
 		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
-		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命科技官", _open_appointments],
+		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命科技官或祭祀官", _open_appointments],
 		["town", "城外战场", _ui._switch.bind(1)], ["treasury", "物资", _toggle_stock],
 		["laborer", "选中本城民夫", _select_workers], ["scrolls", "帮助", _toggle_help],
 	]
@@ -219,7 +246,7 @@ func _refresh_counts(game: RtsMatch) -> void:
 	var generals := 0
 	var soldiers := 0
 	for unit in game.units:
-		if unit.side == 0 and unit.alive and unit.kind != "worker":
+		if unit.side == 0 and unit.alive and unit.kind in RtsUnit.MILITARY:
 			if unit.kind == "general":
 				generals += 1
 			else:
@@ -230,6 +257,7 @@ func _refresh_counts(game: RtsMatch) -> void:
 	var assigned := game.research != null and game.research.has_officer()
 	_officer_icon.material = null if assigned else Art.gray()
 	_officer_label.text = "科技官员　" + (str(game.research.officer.data.label) if assigned else "未任命")
+	_ritual_label.text = "祭祀官员　" + (str(game.temples.officer.data.label) if game.temples.has_officer() else "未任命")
 	appoint_button.disabled = game.research == null or game.paused or game.finished
 	appoint_button.material = Art.gray() if appoint_button.disabled else null
 	if appointments.visible:
@@ -237,15 +265,17 @@ func _refresh_counts(game: RtsMatch) -> void:
 
 
 func _focus_office() -> void:
-	_ui._switch(0)
+	var game: RtsMatch = _ui.match_game
+	_ui._switch(game.local_city())
 	_ui._choose([] as Array[RtsUnit], false)
-	_ui.selected_building = _ui.match_game.home
-	_ui.match_game.center_camera(_ui.match_game.home.position)
+	_ui.selected_building = game.first_building("office", game.active_map, 0)
+	if _ui.selected_building != null:
+		game.center_camera(_ui.selected_building.position)
 
 
 func _select_troops() -> void:
 	var game: RtsMatch = _ui.match_game
-	var units := game.units.filter(func(u): return u.map_index == game.active_map and u.kind != "worker" and _ui._selectable(u))
+	var units := game.units.filter(func(u): return u.map_index == game.active_map and u.kind in RtsUnit.MILITARY and _ui._selectable(u))
 	if not units.is_empty():
 		_ui._choose(units, false)
 		game.center_camera(units[0].position)
@@ -253,9 +283,10 @@ func _select_troops() -> void:
 
 func _select_workers() -> void:
 	var game: RtsMatch = _ui.match_game
-	var workers := game.units.filter(func(u): return u.map_index == 0 and u.kind == "worker" and _ui._selectable(u))
+	var city := game.local_city()
+	var workers := game.units.filter(func(u): return u.map_index == city and u.kind == "worker" and _ui._selectable(u))
 	if not workers.is_empty():
-		_ui._switch(0)
+		_ui._switch(city)
 		_ui._choose(workers, false)
 		game.center_camera(workers[0].position + Vector3(2, 0, -1))
 
@@ -320,6 +351,8 @@ func _layout() -> void:
 	top.get_node("stock").position = Vector2(size.x - 26, 2)
 	if ledger != null:
 		ledger.position = Vector2((size.x - 416) / 2, (size.y - HEIGHT - 384 + 20) / 2)
+		disasters.position = ledger.position
+		relief_button.position = Vector2(roundf(size.x * 0.625) - 12, 0)
 		treasury_button.position = Vector2(top.get_node("gold").position.x, 0)
 	bar.position = Vector2(0, size.y - HEIGHT)
 	bar.size = Vector2(size.x, HEIGHT)
@@ -421,7 +454,7 @@ func _portrait(unit: RtsUnit) -> String:
 			return "miner" if order.option == "iron" else "logger"
 		RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR:
 			return "builder"
-		RtsOrder.Kind.RETURN_MATERIAL:
+		RtsOrder.Kind.RETURN_MATERIAL, RtsOrder.Kind.HAUL:
 			return "porter"
 	return "portrait"
 
@@ -437,16 +470,28 @@ func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: Stri
 	top.get_node("stock").visible = not field
 	if ledger != null and ledger.visible:
 		ledger.refresh()
-	stats.residents.text = str(game.residents)
-	stats.workers.text = "%d/%d" % [game.worker_count(), game.population_limit()]
+	var city := game.local_city()
+	if disasters != null:
+		var count: int = game.temples.disasters.get(city, {}).size()
+		relief_button.text = "灾情 %d" % count if count else "灾情"
+		if disasters.visible:
+			disasters.refresh()
+	stats.residents.text = str(game.residents if city == 0 else game.first_building("office", city, 0).villagers)
+	stats.workers.text = "%d/%d" % [game.worker_count(0, city), game.population_limit(0, city)]
 	stats.gold.text = str(game.treasury)
 	if units != _members:
 		_populate(units)
-	var active := not units.is_empty() and not building
+	transport.sync(choice, commands.position)
+	var active := not units.is_empty() and not building and not transport.visible
 	var single := game.config.has("skirmish") and units.size() == 1
 	portraits.visible = active and not single
 	filters.visible = active
 	commands.visible = active
+	var hitched := units.any(func(u): return u.mount != null)
+	var haul := active and units.size() == 1 and game.first_building("warehouse", units[0].map_index, 0) != null
+	commands.get_node("unhitch").visible = hitched
+	commands.get_node("haul").visible = haul and not hitched
+	filters.get_node("mounted_haul").visible = haul and hitched
 	build_info.visible = building
 	plans.visible = building
 	if building:
@@ -470,8 +515,8 @@ func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: Stri
 			_bars[i].size.x = 30.0 * unit.health / unit.data.hp
 		_enable("return", units.any(func(u): return game.can_abandon_work(u)))
 		_enable("cancel", not choice.is_empty() or units.any(func(u): return not u.orders.is_empty()))
-		_enable("build", game.active_map == 0)
-		_enable("repair", game.active_map == 0 or game.can_control_gate(game.active_map))
+		_enable("build", game.owns_city(game.active_map))
+		_enable("repair", game.owns_city(game.active_map) or game.can_control_gate(game.active_map))
 		_enable("leave", game.active_map != RtsMatch.CityConnections.FIELD)
 
 

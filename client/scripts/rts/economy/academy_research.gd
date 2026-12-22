@@ -85,6 +85,18 @@ func _complete(item: Dictionary) -> void:
 	_modifiers[item.family] = _rules.tech_accumulate_modifier(item.family, item.slot, modifier(item.family))
 
 
+func has_project(family: int, slot: int) -> bool:
+	return _completed.has(family * 3 + slot)
+
+
+func has_tower_ship() -> bool:
+	return _completed.has(28 * 3 + 1)
+
+
+func has_horse_manual() -> bool:
+	return _completed.has(10 * 3 + 1)
+
+
 func completed_count() -> int:
 	return _completed.size()
 

@@ -8,6 +8,15 @@ const LINES := [
 	"吾今慕名而投，欲与明主共扶社稷。",
 	"吾愿跟随将军，以遂英雄之志。",
 ]
+## Temple responses, group 3, slots 213–218.
+const REVIVAL_LINES := [
+	"某再世为人，皆赖公力，必当效死疆场，以报大恩。",
+	"某复得为主公效力，将兵讨贼、临阵杀敌，不胜幸甚！",
+	"丈夫生世，当带七尺之剑，以升天子之阶，今天意垂恩，吾志必遂。",
+	"大丈夫得死疆场，幸也，然吾恨未雪，岂肯罢休！",
+	"某一时大意，遂为竖子所欺，此仇岂可不报！",
+	"敌未破，某即战死，深怀惭愧。愿再乞一旅之师，必夺旗斩将而还。",
+]
 const EDGE := Color("#ddc48a")
 var game: RtsMatch
 var speaker := ""
@@ -27,7 +36,7 @@ func _ready() -> void:
 
 func show_general(unit: RtsUnit, index: int, duration: float) -> void:
 	speaker = unit.data.label
-	line = LINES[index]
+	line = REVIVAL_LINES[index] if unit.has_meta("revived") else LINES[index]
 	_portrait = load("res://ui/assets/inn/%s.png" % unit.data.model)
 	_remaining = maxf(4.0, duration + 0.5)
 	show()
@@ -57,4 +66,4 @@ func _draw() -> void:
 	var font := get_theme_default_font()
 	draw_string(font, Vector2(86, 34), speaker, HORIZONTAL_ALIGNMENT_LEFT, 310, 16, Color("#ffdd79"))
 	draw_line(Vector2(86, 44), Vector2(407, 44), Color("#ddc48a66"))
-	draw_string(font, Vector2(86, 68), line, HORIZONTAL_ALIGNMENT_LEFT, 334, 14, Color("#fff1d0"))
+	draw_multiline_string(font, Vector2(86, 64), line, HORIZONTAL_ALIGNMENT_LEFT, 334, 14, 2, Color("#fff1d0"))

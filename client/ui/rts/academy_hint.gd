@@ -4,6 +4,8 @@ const PAPER := preload("res://ui/assets/academy/tooltip_bg.png")
 const SIDE := preload("res://ui/assets/academy/tooltip_side.png")
 const EDGE := preload("res://ui/assets/academy/tooltip_edge.png")
 const ICONS := {
+	"wine": preload("res://ui/assets/temple/wine.png"),
+	"meat": preload("res://ui/assets/temple/meat.png"),
 	"gold": preload("res://ui/assets/academy/cost_gold.png"),
 	"wood": preload("res://ui/assets/academy/cost_wood.png"),
 	"iron": preload("res://ui/assets/academy/cost_iron.png"),

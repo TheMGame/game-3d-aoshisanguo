@@ -1,5 +1,5 @@
 extends RefCounted
-## Ordinary city with worker research, without disasters or carts.
+const Disasters := preload("res://scripts/rts/economy/temple_disasters.gd")
 ## The worker owns the current sub-step. A plot owns its growth and stock.
 
 const GRAIN_MATURE := 61 # 428850 compares growth > 60
@@ -31,7 +31,7 @@ static func _progress(worker: RtsUnit, rate: int, threshold: int) -> bool:
 
 
 # Return true only on a growth increment or a unit of harvested produce.
-static func farm(worker: RtsUnit, plot: Dictionary) -> bool:
+static func farm(worker: RtsUnit, plot: Dictionary, multiplier := 1, disasters := {}) -> bool:
 	var grain: bool = plot.job == "grain"
 	var rate := (worker.labor_level + 4) * (6 if grain else 2)
 	if not grain and plot.ready:
@@ -47,6 +47,7 @@ static func farm(worker: RtsUnit, plot: Dictionary) -> bool:
 			# 428850/4276d0 determine yield on maturity. Research completed
 			# after that point cannot refill a partially harvested plot.
 			plot.capacity = (100 + worker.worker_modifier(3)) if grain else (120 + worker.worker_modifier(4))
+			plot.capacity = Disasters.yield_after_losses(plot.capacity * multiplier, grain, disasters)
 			plot.ready = true
 			plot.remaining = plot.capacity
 			plot.growth_points = 0
@@ -59,11 +60,11 @@ static func farm(worker: RtsUnit, plot: Dictionary) -> bool:
 	return true
 
 
-static func workshop(worker: RtsUnit) -> bool:
+static func workshop(worker: RtsUnit, multiplier := 1) -> bool:
 	# 444a60 applies the speed percentage to the increment before division.
 	@warning_ignore("integer_division")
 	var rate := (worker.labor_level + 4) * 8 * (100 + worker.worker_modifier(5)) / 100
-	return _progress(worker, rate, MILL_THRESHOLD)
+	return _progress(worker, rate * multiplier, MILL_THRESHOLD)
 
 
 static func process_batch(worker: RtsUnit, job: String, stock: RtsStock) -> int:

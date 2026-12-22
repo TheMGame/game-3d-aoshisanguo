@@ -105,12 +105,15 @@ static func restore_gate(post: Post, data: Dictionary, resolve: Callable) -> boo
 
 
 static func capture_building(item: RtsStructure, ref_id: Callable) -> Dictionary:
-	var row := {"kind": item.kind, "map_index": item.map_index, "position": item.position, "destroyed": item.destroyed,
+	var row := {"wine_stock": item.wine_stock, "kind": item.kind, "map_index": item.map_index, "position": item.position, "destroyed": item.destroyed,
 			"target": ref_id.call(item.rally_target), "queue": [], "jobs": [], "plots": []}
 	for key in BUILDING_FIELDS:
 		row[key] = item.get(key)
 	if item.destroyed:
 		return row
+	if item.kind == "office":
+		row.local_order = item.local_order
+		row.local_morale = item.local_morale
 	if item.kind == "village":
 		row.village_hits = item.village_hits
 	if item.kind == "inn":
@@ -133,6 +136,8 @@ static func capture_building(item: RtsStructure, ref_id: Callable) -> Dictionary
 
 
 static func spawn_building(game: Opening, index: int, row: Dictionary) -> RtsStructure:
+	if not row.get("wine_stock", 0) is int or row.get("wine_stock", 0) < 0 or row.get("wine_stock", 0) > 65535:
+		return null
 	if not game.config.buildings.has(row.kind):
 		return null
 	var item: RtsStructure
@@ -157,11 +162,19 @@ static func spawn_building(game: Opening, index: int, row: Dictionary) -> RtsStr
 	else:
 		item = game.spawn_structure(row.kind, row.side, row.map_index, row.position, row.progress >= 1.0)
 	if not item.destroyed:
+		if item.kind in ["office", "arch"] and item.side != row.side:
+			item.side = row.side
+			if item.side >= 0:
+				item.apply_faction(game.faction_color(item.side))
 		if item.kind == "village":
 			game.set_village_owner(item, row.side)
 			item.village_hits = row.get("village_hits", 0)
 		elif game.research != null and row.side == 0:
 			game._refresh_building_stats(item)
+	if item.kind == "office":
+		item.local_order = row.get("local_order", game.public_order)
+		item.local_morale = row.get("local_morale", game.morale)
+	item.wine_stock = row.get("wine_stock", 0)
 	for key in BUILDING_FIELDS:
 		if key == "capture" and item.kind == "village":
 			continue # Legacy proximity timer.
@@ -218,7 +231,7 @@ static func valid_arsenal(row: Dictionary) -> bool:
 		return false
 	for i in row.queue.size():
 		var job: Variant = row.queue[i]
-		if not job is Dictionary or job.get("kind") != Arsenal.UNIT or job.has("unit"):
+		if not job is Dictionary or not Arsenal.TYPES.has(job.get("kind")) or job.has("unit"):
 			return false
 		if not job.get("duration") is float or not is_finite(job.duration) or job.duration <= 0.0:
 			return false
@@ -226,7 +239,13 @@ static func valid_arsenal(row: Dictionary) -> bool:
 				or job.remaining < 0.0 or job.remaining > job.duration or (i > 0 and job.remaining != job.duration):
 			return false
 		# A finished head may be waiting at a blocked exit. No other order can have progressed.
-		if not job.get("cost") is Dictionary or not job.cost.has_all(["gold", "wood", "iron"]) or job.cost.size() != 3:
+		if not job.get("cost") is Dictionary or job.cost.is_empty():
+			return false
+		if not job.get("paid", true) is bool or (not job.get("paid", true) and job.remaining != job.duration):
+			return false
+		if i > 0 and job.get("paid", false):
+			return false
+		if not job.has("paid") and job.kind != Arsenal.UNIT:
 			return false
 		for amount in job.cost.values():
 			if typeof(amount) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(amount) or amount < 0 or amount != floor(amount):
@@ -245,9 +264,9 @@ static func restore_building(game: Opening, item: RtsStructure, row: Dictionary,
 		item.set_inn_lit(not item.inn_hired and not item.inn_guests.is_empty())
 	item.rally_target = resolve.call(row.target)
 	for request: Dictionary in row.queue:
-		# An arsenal job is prepaid. Never trust a different refundable price from a save.
+		# The active job and legacy orders may be prepaid. Never trust a different refundable price from a save.
 		if item.kind == "arsenal":
-			var stats: Dictionary = game.config.units.get(Arsenal.UNIT, {})
+			var stats: Dictionary = game.config.units.get(request.kind, {})
 			if stats.is_empty() or request.cost != stats.cost or request.duration != stats.seconds:
 				return false
 		var job := request.duplicate(item.kind == "arsenal")

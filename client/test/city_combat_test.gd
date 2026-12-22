@@ -286,7 +286,7 @@ func _play() -> void:
 	check(ui._structure_at(screen, game.ground_point(screen), 1) == court and ui._unit_at(screen, 1) == null,
 			"The pointer hits the enemy court without a unit in front")
 	_click(screen)
-	check(hand.icon() == hand.POINT and not _attacking(guard, court), "Ordinary enemy buildings remain protected")
+	check(hand.icon() == hand.SWORD and _attacking(guard, court), "A military unit can target the enemy court")
 	var gate := game.city_gate(CITY)
 	screen = _point(gate, 5.0)
 	_click(screen)

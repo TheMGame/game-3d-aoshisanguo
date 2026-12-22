@@ -6,6 +6,7 @@ const SimMath := preload("res://scripts/sim/sim_math.gd")
 const SimGrid := preload("res://scripts/sim/sim_grid.gd")
 const SimCity := preload("res://scripts/sim/sim_city.gd")
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
+const AiRules := preload("res://scripts/sim/skirmish_ai_rules.gd")
 const SimEconomy := preload("res://scripts/sim/sim_economy.gd")
 const OriginalData := preload("res://scripts/original/original_data.gd")
 
@@ -274,6 +275,28 @@ func evaluate_handoff_scenario(scene: Dictionary) -> Array:
 			state["result"] = rules.tech_accumulate_modifier(int(a["family_ordinal"]), int(a["slot"]), int(a["previous_modifier"]))
 		elif kind == "AI-R001":
 			state["result"] = SimRules.ai_recruit_choose(int(a["difficulty"]), int(a["funds"]), a["candidates"])
+		elif kind == "AI-R002":
+			if a.has("delivery"):
+				state.result = mini(65535, int(a.stock) + AiRules.delivery(int(a.delivery), a.material, int(a.difficulty)))
+			else:
+				state.result = AiRules.opening_stock(int(a.stock), int(a.difficulty))
+		elif kind == "AI-R003":
+			if a.has("delta"):
+				var requests := {"farm": int(a.score)}
+				AiRules.add_request(requests, "farm", int(a.delta))
+				state.result = requests.farm
+			else:
+				state.result = AiRules.choose(a.requests, a.active)
+		elif kind == "AI-R004":
+			if a.has("points"):
+				state.result = AiRules.training_due(int(a.points), int(a.difficulty))
+			else:
+				state.result = AiRules.wealth(int(a.gold), a.stores)
+		elif kind == "AI-R005":
+			if a.has("distance"):
+				state.result = AiRules.village_points(int(a.distance))
+			else:
+				state.result = AiRules.target(a.scores, a.assigned)
 		else:
 			push_error("Unhandled handoff command type: " + kind)
 		history.append(state.duplicate(true))

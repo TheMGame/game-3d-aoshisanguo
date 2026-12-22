@@ -115,6 +115,11 @@ func _validate_snapshot() -> void:
 	var data := Snapshot.new().capture(ui)
 	var row: Dictionary = data.structures[game.structures.find(site)]
 	check(Snapshot.valid(data), "Accept a partly built vehicle and an untouched tail")
+	row.queue[1].paid = true
+	check(not Snapshot.valid(data), "Reject prepaid tail in a new queue")
+	row.queue[1].erase("paid")
+	check(Snapshot.valid(data), "Accept old prepaid ballista")
+	row.queue[1].paid = false
 	row.queue[1].remaining -= game.STEP_SECONDS
 	check(not Snapshot.valid(data), "Only the head can have progressed")
 	row.queue[1].remaining = row.queue[1].duration
@@ -141,11 +146,23 @@ func _play() -> void:
 	game.economy.work_hp[site] = site.data.hp
 	game._tick_structures(game.STEP_SECONDS, true)
 	game.economy.work_hp.clear()
-	ui._choose([] as Array[RtsUnit], false)
-	ui.selected_building = site
+	check(not Arsenal.enqueue(game, site, "ladder"), "No production without a worker")
+	var worker := game.spawn_unit("worker", 0, 0, game._spawn_point(site))
+	ui._choose([worker] as Array[RtsUnit], false)
+	await process_frame
+	ui._context(game.camera().unproject_position(site.position), site.position, 0, false)
+	for i in 400:
+		game._advance_step(game.STEP_SECONDS)
+		if worker.indoors:
+			break
+	if not check(worker.indoors and ui.selected_building == site, "Assign worker by right click"):
+		return
+	check(not Arsenal.enqueue(game, site), "Ballista requires research")
+	game.research._complete({"family": 26, "slot": 1})
+	game.research.revision += 1
 	ui._refresh_text()
 	await process_frame
-	var make := _button("制造弩车")
+	var make := _button("制造三弓床弩")
 	if not check(make != null and make.is_visible_in_tree() and make.icon != null, "Manufacturing command and icon"):
 		return
 	var stock := game.stocks[0]
@@ -153,22 +170,25 @@ func _play() -> void:
 	stock.amounts.iron = FUNDS
 	game.treasury = 0
 	_click(make)
-	check(site.queue.is_empty() and stock.count("wood") == FUNDS and stock.count("iron") == FUNDS,
+	check(site.queue.size() == 1 and not site.queue[0].paid and stock.count("wood") == FUNDS and stock.count("iron") == FUNDS,
 			"Insufficient gold cannot debit any materials")
+	Arsenal.cancel(game, site)
 	game.treasury = FUNDS
-	_click(make)
+	ui._refresh_text()
+	await process_frame
+	_click(_button("制造三弓床弩"))
 	if not check(site.queue.size() == 1 and _balance(1), "The command prepays one ballista"):
 		return
 	for i in range(1, Arsenal.CAPACITY):
 		check(Arsenal.enqueue(game, site), "Enqueue vehicle %d" % (i + 1))
 	ui._refresh_text()
-	var full := _button("弩车制造队列已满")
-	check(not Arsenal.enqueue(game, site) and _balance(Arsenal.CAPACITY) and full != null and full.disabled,
+	var full := _button("制造三弓床弩")
+	check(not Arsenal.enqueue(game, site) and _balance(1) and full != null and full.disabled,
 			"A full queue blocks further payment")
 	for i in Arsenal.CAPACITY - 2:
 		game.cancel_job(site)
 	ui._refresh_text()
-	if not check(site.queue.size() == 2 and _balance(2), "Refund each cancelled tail exactly once"):
+	if not check(site.queue.size() == 2 and _balance(1), "Cancelling unpaid orders never credits resources"):
 		return
 	var duration: float = game.config.units.ballista.seconds
 	game.advance(duration * 0.25)
@@ -178,13 +198,13 @@ func _play() -> void:
 	check(card.is_visible_in_tree() and is_equal_approx(card.material.get_shader_parameter("progress"), 0.25)
 			and site.queue[1].remaining == duration, "The production card shows progress for the first vehicle only")
 	_click(card)
-	if not check(site.queue.size() == 1 and _balance(1) and site.queue[0].remaining == duration,
+	if not check(site.queue.size() == 1 and _balance(0) and site.queue[0].remaining == duration,
 			"Cancelling a partly built head returns its price and preserves the next job"):
 		return
 	check(Arsenal.enqueue(game, site), "Requeue a second vehicle")
 	game.paused = true
 	game.advance(duration)
-	check(not Arsenal.cancel(game, site) and not Arsenal.enqueue(game, site) and _balance(2)
+	check(not Arsenal.cancel(game, site) and not Arsenal.enqueue(game, site) and _balance(0)
 			and site.queue[0].remaining == duration, "Pause freezes production and mutations")
 	game.paused = false
 	var rally := game.units[0].position
@@ -195,15 +215,15 @@ func _play() -> void:
 	var original_count := game.unit_count(0)
 	if not await _resume():
 		return
-	if not check(ui.selected_building == site and site.queue.size() == 2 and _balance(2)
+	if not check(ui.selected_building == site and site.queue.size() == 2 and _balance(1)
 			and is_equal_approx(Arsenal.progress(site), 0.5) and site.rally.is_equal_approx(rally),
 			"Restore selection, rally, prepaid balance and head progress"):
 		return
 	game.advance(duration * 0.5 - game.STEP_SECONDS)
 	check(game.unit_count(0) == original_count, "No premature vehicle")
 	game.advance(game.STEP_SECONDS)
-	if not check(game.unit_count(0) == original_count + 1 and site.queue.size() == 1 and _balance(2),
-			"One completed vehicle, no second debit"):
+	if not check(game.unit_count(0) == original_count + 1 and site.queue.size() == 1 and _balance(1),
+			"One completed vehicle, second job not charged yet"):
 		return
 	var vehicle: RtsUnit = game.units.back()
 	check(vehicle.kind == "ballista" and vehicle._model is RtsUnit.Ballista and vehicle.side == site.side

@@ -15,6 +15,8 @@ const SkirmishRegion := preload("res://scripts/rts/map/skirmish_region.gd")
 const SimCity := preload("res://scripts/sim/sim_city.gd")
 const RecruitSearch := preload("res://scripts/rts/map/opening_workers.gd")
 const AcademyResearch := preload("res://scripts/rts/economy/academy_research.gd")
+const Stable := preload("res://scripts/rts/economy/stable.gd")
+const Siege := preload("res://scripts/rts/economy/siege_operations.gd")
 const Arsenal := preload("res://scripts/rts/economy/arsenal_production.gd")
 const CrossbowFX := preload("res://scripts/rts/combat/crossbow_fx.gd")
 const RECRUIT_LIMIT := 10
@@ -50,6 +52,8 @@ var speed := 1.0
 var economy: RtsEconomy
 var barracks := preload("res://scripts/rts/economy/barracks_training.gd").new(self)
 var research: AcademyResearch
+var navy := preload("res://scripts/rts/economy/shipyard.gd").new(self)
+var temples := preload("res://scripts/rts/economy/temple.gd").new(self)
 var combat: RtsCombat
 var _effects: Array[Dictionary] = []
 
@@ -93,12 +97,10 @@ func _ready() -> void:
 			var worker := spawn_unit("worker", side, index, arch.position + Vector3(n - 2, 0, 6))
 			if nearest_tree != null:
 				command(worker, RtsOrder.new(RtsOrder.Kind.GATHER, index, nearest_tree.position, nearest_tree, "wood"), false, side)
-		var offset := -2
-		var guards := ["swordsman", "spearman", "archer"]
 		if config.has("skirmish"):
-			# Provisional local difficulty. High uses the six-unit computer opening sequence.
-			guards = ["spearman", "archer", "swordsman", "archer", "archer", "archer"].slice(0, 2 + 2 * config.skirmish.difficulty)
-		for kind in guards:
+			continue # The shared officer draw and soldier attempts are in opening_troops.gd.
+		var offset := -2
+		for kind in ["swordsman", "spearman", "archer"]:
 			spawn_unit(kind, side, index, office.position + Vector3(offset, 0, 0.5 * office.occupied.size.y + 2))
 			offset += 2
 	for edge: Dictionary in passages.edges[0]:
@@ -176,10 +178,14 @@ func _tick_exploration(delta: float) -> void:
 func _update_exploration() -> void:
 	for item in structures:
 		if item.side == 0 and not item.destroyed:
+			if item.kind == "shipyard" and is_instance_valid(item.pier):
+				maps[1].observe(item.pier.position, 8)
 			maps[item.map_index].observe(item.position, item.data.get("sight", 26 if item.kind in ["arch", "office"] else 8))
 	for unit in units:
 		if unit.side == 0 and unit.alive and not unit.in_training and not unit.indoors:
 			maps[unit.map_index].observe(unit.position, unit.sight_radius())
+			if unit.flight > 0.0:
+				maps[unit.map_index].observe(unit._model.payload.global_position, 12 if unit.kind == "lantern_cart" else 2)
 	for map in maps:
 		map.refresh_overview()
 	for unit in units:
@@ -203,6 +209,12 @@ func _tick_city(delta: float, step := -1) -> void:
 		residents = int(pop_state["population"])
 		if step < 0:
 			update_villages = true
+		for court in structures:
+			if court != home and court.kind == "office" and court.side == 0 and court.is_complete():
+				pop_state.population = court.villagers
+				pop_state.morale = court.local_morale
+				SimCity.step_state(pop_state, {"type": "POP-R004"})
+				court.villagers = pop_state.population
 	if update_villages:
 		for item in structures:
 			if item.kind == "village" and not item.destroyed:
@@ -212,23 +224,25 @@ func _tick_city(delta: float, step := -1) -> void:
 		_tax_time -= 50.0
 		for entry in tax_ledger():
 			treasury += int(entry.amount)
+			if entry.item.kind == "office" and entry.item != home:
+				entry.item.local_morale = mini(100, entry.item.local_morale + 4)
 		morale = clampi(morale + 4, 0, 100)
 
 
 func tax_ledger() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for item in structures:
-		if item.destroyed or item.side != 0 or (item != home and item.kind != "village"):
+		if item.destroyed or item.side != 0 or item.kind not in ["office", "village"]:
 			continue
-		var city := item == home
-		var population := residents if city else item.villagers
-		var rate := tax_rate if city else item.tax_rate
+		var city := item.kind == "office"
+		var population := residents if item == home else item.villagers
+		var rate := tax_rate if item == home else item.tax_rate
 		var row := {"population": population, "rate": rate, "taxBase": 50 if city else 0,
 				"ownerKind": 0, "tax": 0, "lastRate": rate}
 		SimCity.step_state(row, {"type": "ECON-R002"})
-		var entry := {"item": item, "name": config.maps[0].label if city else "村庄",
+		var entry := {"item": item, "name": config.maps[item.map_index].label if city else "村庄",
 				"population": population, "rate": rate, "amount": row.tax}
-		if city:
+		if item == home:
 			entries.push_front(entry)
 		else:
 			entries.append(entry)
@@ -292,15 +306,17 @@ func unit_count(side := 0) -> int:
 	return count
 
 
-func worker_count() -> int:
+func worker_count(side := 0, index := -1) -> int:
 	var count := 0
 	for unit in units:
-		if unit.alive and unit.side == 0 and unit.kind == "worker":
+		if unit.alive and unit.side == side and unit.kind == "worker" and (index < 0 or unit.home_city == index):
 			count += 1
 	return count
 
 
 func can_pay(index: int, cost: Dictionary) -> bool:
+	if index >= 2 and config.has("skirmish") and not owns_city(index):
+		return stocks[index].can_pay(cost)
 	for key: String in cost:
 		var available := treasury if key == "gold" else stocks[index].count(key)
 		if available < int(cost[key]):
@@ -309,6 +325,8 @@ func can_pay(index: int, cost: Dictionary) -> bool:
 
 
 func pay(index: int, cost: Dictionary) -> bool:
+	if index >= 2 and config.has("skirmish") and not owns_city(index):
+		return stocks[index].pay(cost)
 	if not can_pay(index, cost):
 		return false
 	for key: String in cost:
@@ -322,19 +340,19 @@ func pay(index: int, cost: Dictionary) -> bool:
 func refund(index: int, cost: Dictionary, ratio := 1.0) -> void:
 	for key: String in cost:
 		var amount := floori(float(cost[key]) * ratio)
-		if key == "gold":
+		if key == "gold" and not (index >= 2 and config.has("skirmish") and not owns_city(index)):
 			treasury += amount
 		else:
 			stocks[index].add(key, amount)
 
 
-func population_limit() -> int:
+func population_limit(side := 0, index := 0) -> int:
 	var houses := 0
 	for item in structures:
-		if item.side == 0 and item.kind in ["house", "house_alt"] and item.is_complete():
+		if item.side == side and item.map_index == index and item.kind in ["house", "house_alt"] and item.is_complete():
 			houses += 1
 	var cap_state := {
-		"hasBase": first_building("arch", 0, 0) != null,
+		"hasBase": first_building("arch", index, side) != null,
 		"baseWeight": int(config.base_population),
 		"contributor": houses,
 		"perWeight": int(config.house_capacity),
@@ -346,7 +364,7 @@ func population_limit() -> int:
 
 func is_idle(unit: RtsUnit) -> bool:
 	return unit.alive and unit.side == 0 and unit.kind == "worker" and not unit.in_training \
-			and unit.clearing_site == null and unit.orders.is_empty()
+			and not unit.has_meta("riot_city") and unit.clearing_site == null and unit.orders.is_empty()
 
 
 func can_target_unit(unit: RtsUnit, target: RtsUnit) -> bool:
@@ -364,7 +382,7 @@ func command(unit: RtsUnit, order: RtsOrder, queue_order := false, side := 0) ->
 	if order.kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR,
 			RtsOrder.Kind.LOAD_FOOD, RtsOrder.Kind.UNLOAD_FOOD, RtsOrder.Kind.RETURN_MATERIAL] and unit.kind != "worker":
 		return false
-	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE] and float(unit.data.damage) <= 0:
+	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE] and float(unit.data.damage) <= 0 and not unit.is_ship():
 		return false
 	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] and order.target is RtsStructure and order.target.kind == "village":
 		if order.target.side == side or order.target.destroyed or order.target.map_index != order.map_index:
@@ -399,7 +417,7 @@ func build_areas(kind: String, index: int, point: Vector3) -> Array[Rect2i]:
 	return [build_bounds(kind, index, point)]
 
 
-func worker_can_build(kind: String) -> bool:
+func worker_can_build(kind: String, _index := -1) -> bool:
 	return kind in ["house", "barracks", "spear_barracks", "bow_barracks", "farm", "workshop", "warehouse", "market"]
 
 
@@ -415,7 +433,7 @@ func placement_info(kind: String, index: int, point: Vector3) -> Dictionary:
 	var areas: Array[Rect2i] = []
 	var blocked: Dictionary[Vector2i, bool] = {}
 	var info := {"areas": areas, "blocked": blocked, "exits": {}, "reason": "", "site_available": false}
-	if not config.buildings.has(kind) or not worker_can_build(kind):
+	if not config.buildings.has(kind) or not worker_can_build(kind, index):
 		info.reason = "该建筑尚未解锁"
 		return info
 	if index < 0 or index >= maps.size() or not point.is_finite():
@@ -423,7 +441,7 @@ func placement_info(kind: String, index: int, point: Vector3) -> Dictionary:
 		return info
 	var region := maps[index]
 	info.areas = build_areas(kind, index, point)
-	if index != 0:
+	if not owns_city(index):
 		info.reason = "只能在己方城内建造"
 	elif not region.playable_cells.has_point(region.world_to_cell(point)):
 		info.reason = "超出地图边界"
@@ -438,7 +456,7 @@ func placement_info(kind: String, index: int, point: Vector3) -> Dictionary:
 
 
 func _missing_materials(index: int, cost: Dictionary) -> String:
-	const LABELS := {"gold": "金钱", "wood": "木材", "iron": "铁", "food": "粮食"}
+	const LABELS := {"gold": "金钱", "wood": "木材", "iron": "铁", "food": "粮食", "wine": "酒", "meat": "生肉"}
 	var missing := PackedStringArray()
 	for key: String in cost:
 		var available := treasury if key == "gold" else stocks[index].count(key)
@@ -662,8 +680,8 @@ func spawn_unit(kind: String, side: int, index: int, point: Vector3, person_id :
 	if side == 0 and research != null:
 		unit.research = research
 	if side > 0 and config.has("skirmish"):
-		unit.set_team_color(city_color(index))
-	unit.position = _arrival_position(region, index, point, unit)
+		unit.set_team_color(faction_color(side))
+	unit.position = point if unit.is_ship() else _arrival_position(region, index, point, unit)
 	region.add_child(unit)
 	units.append(unit)
 	return unit
@@ -681,6 +699,40 @@ func city_at_screen(screen: Vector2) -> int:
 		return -1
 	var cam := camera()
 	return maps[active_map].world_city_at(cam.project_ray_origin(screen), cam.project_ray_normal(screen))
+
+
+func city_morale(index: int) -> int:
+	var court := first_building("office", index, 0) if index >= 2 else null
+	return court.local_morale if court != null else morale
+
+
+func local_city() -> int:
+	return active_map if owns_city(active_map) else 0
+
+
+func owns_city(index: int) -> bool:
+	return index != CityConnections.FIELD and first_building("office", index, 0) != null
+
+
+func _transfer_city(_court: RtsStructure, _former: int) -> void:
+	pass
+
+
+func take_city(court: RtsStructure, owner: int) -> void:
+	if court.kind != "office" or not court.is_complete() or court.side == owner or owner < 0:
+		return
+	var former := court.side
+	court.side = owner
+	court.capture = 0.0
+	_transfer_city(court, former)
+	notice.emit("%s占领了%s。" % [player_name if owner == 0 else "敌军", config.maps[court.map_index].label])
+	if court == home and owner != 0:
+		end_match(false)
+	elif owner == 0 and former > 0:
+		for other in structures:
+			if other.kind == "office" and other.side > 0 and not other.destroyed:
+				return
+		end_match(true)
 
 
 func city_color(index: int) -> Color:
@@ -868,6 +920,10 @@ func _cross_gate(unit: RtsUnit, order: RtsOrder, step: int, arrival: Vector3) ->
 	var next_map := maps[step]
 	unit.reparent(next_map, false)
 	unit.position = _arrival_position(next_map, step, arrival, unit)
+	for passenger in unit.passengers:
+		passenger.map_index = step
+		passenger.reparent(next_map, false)
+		passenger.position = unit.position
 	order.travel_link = {}
 	unit.reset_path()
 	next_map.crowd.add(unit)
@@ -991,8 +1047,9 @@ func _tick_structures(delta: float, local_jobs_only := false) -> void:
 		if not was_complete:
 			if item.is_complete() or (builders > 0 and item.advance_work(work)):
 				structure_completed.emit(item)
-				notice.emit("%s已完工。" % item.data.label)
-				flash(item.map_index, item.position + Vector3.UP, Color("#ffe3a2"), 0.55)
+				if item.side == 0:
+					notice.emit("%s已完工。" % item.data.label)
+					flash(item.map_index, item.position + Vector3.UP, Color("#ffe3a2"), 0.55)
 			continue
 		if builders > 0 and item.health < item.data.hp:
 			# Local repair rate follows construction time, including its cooperation cap.
@@ -1007,13 +1064,19 @@ func _tick_structures(delta: float, local_jobs_only := false) -> void:
 		if item.is_barracks():
 			barracks.advance(item, delta)
 			continue
+		if item.kind == "shipyard":
+			navy.advance(item)
+			continue
+		if item.kind == "stable":
+			Stable.advance(self, item)
+			continue
 		if item.kind == "arsenal":
 			Arsenal.advance(self, item, delta)
 			continue
-		if local_jobs_only:
-			continue
 		if item.kind == "office":
 			combat.tick_capture(item, delta)
+		if local_jobs_only:
+			continue
 		if item.kind != "arch" or item.queue.is_empty() or worker_count() >= population_limit():
 			continue
 		var head := item.queue[0]
@@ -1140,6 +1203,12 @@ func destroy_structure(item: RtsStructure) -> void:
 		worker.finish_order()
 	item.destroyed = true
 	item.hide()
+	_release_structure_space(item)
+	flash(item.map_index, item.position + Vector3.UP, Color("#c3a180"), 0.9)
+	notice.emit("%s已移除，通行区域已更新。" % item.data.label)
+
+
+func _release_structure_space(item: RtsStructure) -> void:
 	for plot: Dictionary in item.plots:
 		maps[item.map_index].reserve_plot(plot.cells, -1)
 		if plot.job == "meat":
@@ -1155,8 +1224,6 @@ func destroy_structure(item: RtsStructure) -> void:
 			region.occupy(item.occupied, -1, item.entrance)
 		else:
 			change_site(item.map_index, item.areas, -1)
-	flash(item.map_index, item.position + Vector3.UP, Color("#c3a180"), 0.9)
-	notice.emit("%s已移除，通行区域已更新。" % item.data.label)
 
 
 func flash(index: int, position: Vector3, color: Color, duration: float) -> void:
@@ -1181,7 +1248,7 @@ func arrow(index: int, origin: Vector3, target: Vector3, duration: float,
 	_effect(index, origin, target, Color("#f4d9a3"), duration, mesh, rise)
 
 
-func stone(index: int, origin: Vector3, target: Vector3, duration: float, rise: float) -> void:
+func stone(index: int, origin: Vector3, target: Vector3, duration: float, rise: float, fiery := false) -> void:
 	if index != active_map:
 		return
 	var mesh := SphereMesh.new()
@@ -1191,7 +1258,12 @@ func stone(index: int, origin: Vector3, target: Vector3, duration: float, rise: 
 	mesh.height = 0.265
 	var rock := MeshInstance3D.new()
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#91806b")
+	material.albedo_color = Color("#ff912e") if fiery else Color("#91806b")
+	if fiery:
+		material.emission_enabled = true
+		material.emission = Color("#ff4a0c")
+		material.emission_energy_multiplier = 2.4
+		rock.scale = Vector3.ONE * 1.3
 	material.roughness = 1.0
 	rock.mesh = mesh
 	rock.material_override = material

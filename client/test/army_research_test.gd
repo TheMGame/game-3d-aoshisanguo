@@ -87,7 +87,7 @@ func _run() -> void:
 
 func _check_equipment(game: RtsMatch, academy: RtsStructure, research: Research,
 		combat: RtsCombat, attacker: RtsUnit, enemy: RtsUnit) -> void:
-	var stats := {"model": "ballista", "hp": 600, "damage": 40, "speed": 2.6,
+	var stats := {"label": "三弓床弩", "model": "ballista", "hp": 600, "damage": 40, "speed": 2.6,
 			"range": 12.0, "min_range": 2.5, "period": 2.3, "seconds": 24.0,
 			"cost": {"gold": 30, "wood": 100, "iron": 50}}
 	game.config = {"units": {"ballista": stats}}
@@ -95,7 +95,13 @@ func _check_equipment(game: RtsMatch, academy: RtsStructure, research: Research,
 	site.kind = "arsenal"
 	site.progress = 1.0
 	game.structures.append(site)
-	check(Arsenal.enqueue(game, site) and Arsenal.enqueue(game, site), "Prepay two vehicles")
+	var operator := RtsUnit.new()
+	operator.assigned = site
+	operator.indoors = true
+	site.reserved_jobs[operator] = ""
+	game.research = Research.new(game, 2)
+	check(Arsenal.enqueue(game, site) and Arsenal.enqueue(game, site), "Queue two vehicles")
+	game.research = null
 	Arsenal.advance(game, site, 1.0)
 	check(site.queue[0].remaining == 23.0, "No research keeps the base rate")
 	game.research = Research.new(game, 1)
@@ -134,5 +140,6 @@ func _check_equipment(game: RtsMatch, academy: RtsStructure, research: Research,
 	check(vehicle.data.damage == 40 and vehicle.data.period == 2.3 and vehicle.sight_radius() == 12
 			and vehicle.research_defense(true) == 0, "Removing equipment research restores base stats")
 	game.structures.erase(site)
+	operator.free()
 	site.free()
 	vehicle.free()

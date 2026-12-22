@@ -1,6 +1,7 @@
 class_name RtsEconomy
 extends RefCounted
 
+const AiRules := preload("res://scripts/sim/skirmish_ai_rules.gd")
 const SUPPLY_SIZE := 20
 const Harvest := preload("res://scripts/rts/map/harvest_step.gd")
 const Production := preload("res://scripts/rts/economy/production_step.gd")
@@ -294,7 +295,8 @@ func _deliver(unit: RtsUnit, delta: float) -> void:
 		var trip := return_order(unit)
 		if trip == null:
 			unit.finish_order()
-			game.notice.emit("本城没有可交货的牌楼或仓库。")
+			if unit.side == 0:
+				game.notice.emit("本城没有可交货的牌楼或仓库。")
 			return
 		if _end_after_load(unit, order):
 			unit.orders.pop_front()
@@ -339,7 +341,8 @@ func _deliver(unit: RtsUnit, delta: float) -> void:
 			return
 	if unit.delivery_target == null:
 		unit.finish_order()
-		game.notice.emit("没有可到达的牌楼或仓库，物资仍在民夫身上。")
+		if unit.side == 0:
+			game.notice.emit("没有可到达的牌楼或仓库，物资仍在民夫身上。")
 		return
 	var result := unit.walk(region, unit.approach_goal, delta)
 	unit.leave_mine(delta)
@@ -352,7 +355,10 @@ func _deliver(unit: RtsUnit, delta: float) -> void:
 		return
 	var stock := game.stocks[unit.home_city]
 	var key := unit.material_kind
-	stock.amounts[key] = mini(65535, stock.count(key) + unit.cargo_material)
+	var amount := unit.cargo_material
+	if unit.side > 0 and game.config.has("skirmish"):
+		amount = AiRules.delivery(amount, key, game.config.skirmish.difficulty)
+	stock.amounts[key] = mini(65535, stock.count(key) + amount)
 	if key not in ["wood", "iron"] and not game.config.has("harvest_step_seconds"):
 		unit.gain_labor(unit.cargo_material)
 	unit.cargo_material = 0
@@ -437,6 +443,26 @@ func reserve_job(item: RtsStructure, unit: RtsUnit) -> void:
 	unit.resting = idle
 	unit.assigned = item
 	unit.intent = "前往" + str(item.data.label)
+
+
+func tend_yard(unit: RtsUnit, site: RtsStructure, delta: float) -> void:
+	if not is_instance_valid(site) or not site.is_complete() or site.side != unit.side or unit.kind != "worker":
+		unit.finish_order()
+		return
+	if unit.assigned != site:
+		if site.reserved_jobs.size() >= 5:
+			unit.finish_order()
+			return
+		reserve_job(site, unit)
+	if unit.indoors:
+		return
+	if game.approach(unit, site.occupied, delta, site.areas):
+		unit.reset_path()
+		unit.indoors = true
+		unit.visible = false
+		unit.resting = false
+		unit.intent = "造船" if site.kind == "shipyard" else ("造械" if site.kind == "arsenal" else "养马")
+		site.facility_started = true
 
 
 func facility(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
@@ -525,7 +551,7 @@ func _produce(item: RtsStructure, unit: RtsUnit, job: String, delta: float, inte
 		unit.harvest_clock -= interval
 		unit.work_time += interval
 		if item.kind == "workshop":
-			if not Production.workshop(unit):
+			if not Production.workshop(unit, game.temples.multiplier(item.map_index, 7)):
 				continue
 			unit.material_kind = job
 			unit.cargo_material = Production.process_batch(unit, job, game.stocks[item.map_index])
@@ -548,7 +574,8 @@ func _produce(item: RtsStructure, unit: RtsUnit, job: String, delta: float, inte
 					unit.harvest_clock = 0.0
 					return
 				unit.field_steps += 1
-			if not Production.farm(unit, plot):
+			if not Production.farm(unit, plot, game.temples.multiplier(item.map_index, 8),
+					game.temples.disasters.get(item.map_index, {})):
 				continue
 			_show_plot(item, unit.plot_index)
 			if unit.cargo_material == 0 or unit.collecting_plot:
@@ -621,7 +648,7 @@ func _work_plot(item: RtsStructure, unit: RtsUnit, job: String, delta: float, pr
 		if unit.plot_index < 0:
 			var short := game.stocks[item.map_index].count("wood") < 40
 			var reason := "缺木材" if short else "缺空地"
-			if unit.intent != reason:
+			if unit.side == 0 and unit.intent != reason:
 				game.notice.emit("开辟田地或猪圈需要 40 木材。" if short else "农场周围没有合适的空地。")
 			unit.intent = reason
 			unit.plot_retry = 1.0
@@ -893,8 +920,8 @@ func tick_supply(delta: float) -> void:
 			unit.hungry = false
 			continue
 		var fed := false
-		if unit.map_index == 0:
-			fed = game.stocks[0].pay({"food": 1})
+		if game.owns_city(unit.map_index):
+			fed = game.stocks[unit.map_index].pay({"food": 1})
 		else:
 			var camp := game.first_building("camp", unit.map_index, 0)
 			if camp != null and camp.position.distance_to(unit.position) <= 26.0 and camp.food_stock > 0:

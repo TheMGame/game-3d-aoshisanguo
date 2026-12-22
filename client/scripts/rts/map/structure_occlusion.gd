@@ -27,6 +27,11 @@ static func prepare_picking(root: Node3D) -> void:
 		var mesh := node.mesh as ArrayMesh
 		if mesh == null or mesh.has_meta(PICK_SURFACE):
 			continue
+		# Headless simulations rarely pick large city meshes. surface_distance
+		# can request the same triangle index lazily on an actual ray hit.
+		if DisplayServer.get_name() == "headless" and mesh.get_surface_count() > 0 \
+				and mesh.surface_get_array_index_len(0) > 300000:
+			continue
 		var surfaces := []
 		for i in mesh.get_surface_count():
 			if mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
