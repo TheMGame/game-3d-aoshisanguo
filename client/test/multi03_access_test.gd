@@ -51,8 +51,9 @@ func _run() -> void:
 			game.advance(game.STEP_SECONDS)
 			if profile.blocks_ground(worker.position) or worker.position.y + 0.001 < profile.walking_height(worker.position):
 				crossed_wall = true
-			# At most two integer pixels per axis on any individual update.
-			if Vector2(old.x, old.z).distance_to(Vector2(worker.position.x, worker.position.z)) > 2.0 * sqrt(2.0) / 32.0 + 0.0001:
+			# A diagonal update spends one stride plus carried subpixels (up to 255/256 px).
+			var stride_pixels := (3.0 * 90.0 + 255.0) / 256.0
+			if Vector2(old.x, old.z).distance_to(Vector2(worker.position.x, worker.position.z)) > stride_pixels * sqrt(2.0) / 32.0 + 0.0001:
 				crossed_wall = true
 		_check(not crossed_wall and worker.position.distance_to(target) < 0.01,
 				"Continuous outdoor-to-platform route clears walls, pillars and stairs: " + item.kind)

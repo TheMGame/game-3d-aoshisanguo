@@ -2,6 +2,7 @@ extends SceneTree
 
 const Region := preload("res://scenes/maps/skirmish_region.tscn")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
+const TowerPassage := preload("res://scripts/rts/map/tower_passage.gd")
 var failures := 0
 
 
@@ -64,8 +65,11 @@ func _run() -> void:
 					_check_v3_material(instance.get_child(0))
 					if row.model_id == "MODEL-052":
 						var tower := instance.get_node_or_null("Tower") as MeshInstance3D
-						_check(tower != null and tower.mesh != null and tower.scale.is_equal_approx(Vector3.ONE),
-							"Unscaled v3 masonry tower")
+						_check(tower != null and tower.mesh != null
+							and is_equal_approx(tower.basis.x.length(), 1.0)
+							and is_equal_approx(tower.basis.y.length(), 1.0)
+							and is_equal_approx(tower.basis.z.length(), TowerPassage.DEPTH_SCALE),
+							"v3 masonry tower only stretched along the wall depth")
 			elif int(row.class_index) != 9:
 				var visual := instance.get_node("Canopy") if instance is WoodSource else instance
 				var model := visual.get_child(0) as Node3D
