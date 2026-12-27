@@ -11,7 +11,7 @@ const PRODUCE := {
 	"food": preload("res://ui/assets/hud/food.png"),
 	"wine": preload("res://ui/assets/hud/wine.png"),
 }
-const IDLE := preload("res://ui/assets/hud/help.png")
+const IDLE := preload("res://ui/assets/worker/idle_worker.png")
 const ALERT := preload("res://ui/assets/hud/alert.png")
 const WOOD := preload("res://ui/assets/hud/wood.png")
 const IRON := preload("res://ui/assets/hud/iron.png")
@@ -265,7 +265,8 @@ func _draw_worker(unit: RtsUnit, cam: Camera3D, head: Vector2, ratio: float) -> 
 	elif not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.GATHER:
 		icon = WORKER_IRON if unit.orders[0].option == "iron" else WORKER_WOOD
 	elif unit.assigned != null and unit.assigned.kind == "farm" and not unit.resting:
-		icon = PRODUCE.get(unit.assigned.reserved_jobs.get(unit))
+		var job: String = unit.assigned.reserved_jobs.get(unit, "")
+		icon = preload("res://ui/assets/opening/meat.png") if job == "meat" else PRODUCE.get(job)
 	elif match_game.is_idle(unit) and (not selected or not preview.is_empty()):
 		icon = WORKER_IDLE
 	if icon != null:
@@ -298,7 +299,7 @@ func _draw_unit_status(unit: RtsUnit, at: Vector2) -> void:
 	elif match_game.is_idle(unit):
 		icon = IDLE
 	elif unit.cargo_material > 0:
-		icon = IRON if unit.material_kind == "iron" else WOOD
+		icon = PRODUCE.get(unit.material_kind, IRON if unit.material_kind == "iron" else WOOD)
 	elif unit.work_time > 0 and not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.GATHER:
 		var progress := unit.work_time / 1000.0
 		var frame := clampi(int(progress * GATHER_STAGES.size()), 0, GATHER_STAGES.size() - 1)

@@ -18,7 +18,7 @@ const RESOURCE_ROW := preload("res://ui/assets/hud/resource_row.png")
 const Look := preload("res://ui/rts/ui_skin.gd")
 const BUILDINGS := ["house", "farm", "workshop", "warehouse", "barracks", "spear_barracks", "bow_barracks"]
 const BUILDING_ICONS := {"office": "county_office", "arch": "recruit_arch", "camp": "supply_camp",
-	"gate": "city_gate", "spear_barracks": "barracks", "bow_barracks": "barracks", "village": "house"}
+	"gate": "city_gate", "village": "house"}
 const CONTROL_FILE := "user://rts_controls.cfg"
 const EDGE_SCROLL_RATIO := 0.06
 const EDGE_SCROLL_RELEASE_PADDING := 14.0
@@ -914,13 +914,13 @@ func _build_top() -> void:
 	_map_name.add_theme_constant_override("shadow_offset_y", 1)
 	_map_name.custom_minimum_size.x = 134
 	row.add_spacer(false)
-	_add_stat(row, "residents", "人口", "city", Vector2(124, 30), true)
-	_add_stat(row, "workers", "劳力", "worker", Vector2(115, 30), true)
-	_add_stat(row, "gold", "金钱", "gold", Vector2(115, 30), true)
+	_add_stat(row, "residents", "人口", "worker/residents", Vector2(124, 30), true)
+	_add_stat(row, "workers", "劳力", "worker/workers", Vector2(115, 30), true)
+	_add_stat(row, "gold", "金钱", "hud/gold", Vector2(115, 30), true)
 	row.add_spacer(false)
-	_add_stat(row, "time", "对局时间", "hourglass", Vector2(100, 30))
+	_add_stat(row, "time", "对局时间", "hud/hourglass", Vector2(100, 30))
 	_speed_button = _hud_button(row, String.num(match_game.speed) + "×", "切换对局速度", _toggle_speed, "", Vector2(38, 30))
-	_hud_button(row, "物资", "展开或收起物资", func(): _resources.visible = not _resources.visible, "hud/wood", Vector2(76, 30))
+	_hud_button(row, "物资", "展开或收起物资", func(): _resources.visible = not _resources.visible, "worker/stock", Vector2(76, 30))
 
 	_resources = VBoxContainer.new()
 	_resources.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -931,7 +931,7 @@ func _build_top() -> void:
 	_resources.offset_right = -12
 	_resources.offset_top = 49
 	for key in ["grain", "meat", "wood", "iron", "food", "wine"]:
-		_add_stat(_resources, key, RESOURCE_NAMES[key], key, Vector2(141, 28), true)
+		_add_stat(_resources, key, RESOURCE_NAMES[key], "hud/" + key, Vector2(141, 28), true)
 
 	_help = _panel(_hud)
 	_help.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
@@ -954,7 +954,7 @@ func _add_stat(parent: Container, key: String, caption: String, icon: String, mi
 	row.add_theme_constant_override("separation", 7)
 	tile.add_child(row)
 	var mark := _image(row, Vector2(22, 22))
-	mark.texture = _asset("hud/" + icon)
+	mark.texture = _asset(icon)
 	if named:
 		_linen_label(row, caption, 13)
 	var value := _linen_label(row, "", 16)
@@ -1039,7 +1039,7 @@ func _build_footer() -> void:
 		tab.toggle_mode = true
 		_group_tabs.append(tab)
 
-	_idle_button = _hud_button(_hud, "", "寻找闲置民夫 · " + _key_name("idle"), _focus_idle, "hud/worker", Vector2(42, 40))
+	_idle_button = _hud_button(_hud, "", "寻找闲置民夫 · " + _key_name("idle"), _focus_idle, "worker/idle_worker", Vector2(42, 40))
 	_idle_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_idle_button.offset_left = 8
 	_idle_button.offset_right = 50
@@ -1183,7 +1183,7 @@ func _refresh_text() -> void:
 	if selected_building != null:
 		var item := selected_building
 		title = item.data.label
-		icon = "buildings/" + str(BUILDING_ICONS.get(item.kind, item.kind))
+		icon = _building_icon(item.kind)
 		ratio = item.health / float(item.data.hp) if item.is_complete() else item.progress
 		_selection.text = "耐久 %d/%d" % [int(item.health), int(item.data.hp)]
 		if not item.is_complete():
@@ -1339,6 +1339,16 @@ func _worker_exit_command(worker: RtsUnit) -> void:
 	_command("撤出", "worker/cancel", worker.clear_orders)
 
 
+func _worker_rest_command(site: RtsStructure, worker: RtsUnit) -> void:
+	_command("复工" if worker.resting else "休工", "orders/resume" if worker.resting else "opening/resting",
+			match_game.economy.toggle_rest.bind(site, worker))
+
+
+func _rest_all_commands(site: RtsStructure) -> void:
+	_command("全部休工", "opening/resting", _rest_farm.bind(site, true))
+	_command("全部复工", "orders/resume", _rest_farm.bind(site, false))
+
+
 func _farm_actions(b: RtsStructure) -> void:
 	var worker := _farm_panel.selected
 	if not is_instance_valid(worker):
@@ -1348,13 +1358,12 @@ func _farm_actions(b: RtsStructure) -> void:
 	_command_title.text = "工位 %d　%s" % [_farm_panel.workers.find(worker) + 1, worker.farm_status()]
 	for kind: String in ["grain", "meat"]:
 		if kind != job:
-			_command("种田" if kind == "grain" else "养猪", "hud/" + kind, match_game.economy.assign_farm_job.bind(b, worker, kind), "新田或猪圈需 40 木材")
+			_command("种田" if kind == "grain" else "养猪", "opening/" + kind, match_game.economy.assign_farm_job.bind(b, worker, kind), "新田或猪圈需 40 木材")
 	if not job.is_empty():
-		_command("复工" if worker.resting else "休工", "hud/hourglass", match_game.economy.toggle_rest.bind(b, worker))
+		_worker_rest_command(b, worker)
 	_worker_exit_command(worker)
 	if b.reserved_jobs.values().any(func(value): return value != ""):
-		_command("全部休工", "", _rest_farm.bind(b, true))
-		_command("全部复工", "", _rest_farm.bind(b, false))
+		_rest_all_commands(b)
 
 
 func _rest_farm(b: RtsStructure, rest: bool) -> void:
@@ -1367,7 +1376,7 @@ func _arch_actions(item: RtsStructure) -> void:
 	var hint := _cost_text(match_game.config.units.worker.cost) + "。排满十人后再点一次开启无限招募，也可右键切换。"
 	if item.repeat_recruit:
 		hint = "无限招募中。右键关闭循环，点队列头像撤销招募。"
-	var recruit := _command("招募民夫", "orders/recruit", func():
+	var recruit := _command("招募民夫", "orders/recruit_worker", func():
 		if item.queue.size() < RtsMatch.RECRUIT_LIMIT:
 			match_game.recruit(item)
 		elif not item.repeat_recruit:
@@ -1406,7 +1415,7 @@ func _refresh_actions() -> void:
 				slot.gui_input.connect(func(event: InputEvent):
 					if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
 						match_game.economy.switch_job(item, worker))
-				_command("复工" if worker.resting else "休工", "", match_game.economy.toggle_rest.bind(item, worker))
+				_worker_rest_command(item, worker)
 				_worker_exit_command(worker)
 		if not item.queue.is_empty():
 			_command("撤销末项", "orders/undo", match_game.cancel_job.bind(item))
@@ -1421,7 +1430,7 @@ func _refresh_actions() -> void:
 			var tip := _cost_text(definition.cost)
 			if _keys.has(kind):
 				tip += " · " + _key_name(kind)
-			var icon := "buildings/" + str(BUILDING_ICONS.get(kind, kind))
+			var icon := _building_icon(kind)
 			_command(definition.label, icon, _set_mode.bind(kind), tip)
 		_command("返回", "worker/back", _close_build_menu)
 		return
@@ -1550,6 +1559,12 @@ func _texture_panel(texture: Texture2D, region: Rect2, edge: Vector2, padding: V
 		skin.set_texture_margin(side, (edge.x if side in [SIDE_LEFT, SIDE_RIGHT] else edge.y) * scale_k)
 		skin.set_content_margin(side, padding.x if side in [SIDE_LEFT, SIDE_RIGHT] else padding.y)
 	return skin
+
+
+func _building_icon(kind: String) -> String:
+	if kind in BUILDINGS:
+		return "construction/" + kind
+	return "buildings/" + str(BUILDING_ICONS.get(kind, kind))
 
 
 func _asset(path: String) -> Texture2D:

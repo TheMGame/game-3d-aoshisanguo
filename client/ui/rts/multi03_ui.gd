@@ -27,6 +27,7 @@ var editing_tax: bool:
 	get:
 		return is_instance_valid(_tax_target) and _tax_target == selected_building and _can_edit_tax()
 var prop_id := ""
+var _statue_key := ""
 var gate_members: Array[RtsUnit] = []
 var departing: RtsUnit
 var show_debug_controls := false
@@ -1000,6 +1001,7 @@ func _choose(picked: Array[RtsUnit], additive: bool) -> void:
 	gate_members.clear()
 	worker_hud.commander.hide()
 	prop_id = ""
+	_statue_key = ""
 	if order_mode in ["collect", "repair", "manifest", "haul"]:
 		_set_mode("")
 	super._choose(picked, additive)
@@ -1051,12 +1053,18 @@ func _click_select(screen: Vector2, additive: bool, double_click := false) -> vo
 		var statue := source.statues.pick(screen)
 		if statue != null:
 			prop_id = "MODEL-144" if statue.get_meta("is_head") else statue.get_meta("model_id")
+			_statue_key = statue.get_meta("statue_key")
 			return
 		var cell := region.world_to_cell(point)
 		for row: Dictionary in region.layout.source_objects.objects:
 			if cell == Vector2i(floori(row.at[0]), floori(row.at[1])):
 				prop_id = row.model_id
+				_statue_key = "%d/%d" % [source.active_map, row.source_index]
 				break
+
+
+func selected_statue_repaired() -> bool:
+	return source.statues.completed.has(_statue_key)
 
 
 func _selected_profile() -> String:
@@ -1267,7 +1275,7 @@ func _building_icon(kind: String) -> String:
 		return "opening/village"
 	if kind in source.BUILD_KINDS:
 		return "construction/" + kind
-	return "buildings/" + str(BUILDING_ICONS.get(kind, kind))
+	return super._building_icon(kind)
 
 
 func _command(caption: String, icon: String, callback: Callable, detail := "") -> Button:
@@ -1319,7 +1327,7 @@ func _gate_actions() -> void:
 
 
 func _worker_exit_command(worker: RtsUnit) -> void:
-	_command("撤出", "worker/cancel", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
+	_command("撤出", "worker/return", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
 
 
 func _release_mounts() -> void:
@@ -1372,14 +1380,13 @@ func _refresh_actions() -> void:
 				for kind: String in ["food", "wine"]:
 					if kind != job:
 						var food := kind == "food"
-						_command("制粮" if food else "酿酒", "hud/" + kind, source.economy.assign_job.bind(b, worker, kind),
+						_command("制粮" if food else "酿酒", "opening/rations_cmd" if food else "opening/drink_cmd", source.economy.assign_job.bind(b, worker, kind),
 								"3 谷物和 1 生肉制成 4 食物" if food else "1 谷物酿成 1 酒")
 				if not job.is_empty():
-					_command("复工" if worker.resting else "休工", "hud/hourglass", source.economy.toggle_rest.bind(b, worker))
+					_worker_rest_command(b, worker)
 				_worker_exit_command(worker)
 			if worker_hud.visible and b.reserved_jobs.values().any(func(value): return value != ""):
-				_command("全部休工", "", _rest_farm.bind(b, true))
-				_command("全部复工", "", _rest_farm.bind(b, false))
+				_rest_all_commands(b)
 		elif b.is_barracks() and b.side == 0:
 			_gate_button("集结点", "rally", _set_mode.bind("rally"))
 			if b.kind in source.TRAINING:

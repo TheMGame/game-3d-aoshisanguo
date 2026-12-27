@@ -407,8 +407,8 @@ def install_stat_icons():
     export_sizes(masters["settings"], [("worker/settings.png", 112)])
     export_sizes(masters["stock"], [("worker/stock.png", 112)])
     # academy cost icons reuse the goods masters.
-    farm = {n: Image.open(os.path.join(MASTERS, n + ".png")) for n in ["grain", "wood", "iron"]}
-    export_sizes(farm["grain"], [("academy/cost_food.png", 64)])
+    farm = {n: Image.open(os.path.join(MASTERS, n + ".png")) for n in ["rations", "wood", "iron"]}
+    export_sizes(farm["rations"], [("academy/cost_food.png", 64)])
     export_sizes(farm["wood"], [("academy/cost_wood.png", 64)])
     export_sizes(farm["iron"], [("academy/cost_iron.png", 64)])
     print("stat icons done")

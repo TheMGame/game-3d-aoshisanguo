@@ -93,7 +93,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	bar.add_child(filters)
 	filters.size = Vector2(25, 40)
 	Art.button(filters, "health", Vector2.ZERO, Vector2(25, 18), _select_weakest, "选中生命最低的民夫")
-	Art.button(filters, "labor", Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
+	Art.icon_button(filters, "labor", Art.texture("idle_worker"), Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
 	Art.icon_button(filters, "mounted_haul", preload("res://ui/assets/logistics/load.png"),
 			Vector2(0, 50), Vector2(28, 28), ui._open_haul, "运载", true).hide()
 	bar.add_child(commands)
@@ -104,7 +104,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	_command("stop", ui._stop, "停止")
 	_command("build", ui._open_build_menu, "建造 [Z]")
 	_command("leave", ui._depart_city, "出城")
-	_command("repeat", ui._auto_gather, "就近采集")
+	_command("repeat", ui._auto_gather, "就近采集", preload("res://ui/assets/orders/collect.png"))
 	var abandon := _command("return", ui._abandon_work,
 			"左键放弃工作并丢弃货物，货物不会入库。\n右键将货物交回最近的仓库或牌楼。")
 	# Keep pressed exclusive to the left button. A delivery must never discard the load.
@@ -115,7 +115,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 			if event.pressed and not abandon.disabled:
 				ui._return_cargo())
 	_command("repair", ui._set_mode.bind("repair"), "修理 [R]")
-	_command("cancel", ui._undo_worker_order, "撤销末项")
+	_command("cancel", ui._undo_worker_order, "撤销末项", preload("res://ui/assets/orders/undo.png"))
 	var unhitch := Art.icon_button(commands, "unhitch", preload("res://ui/assets/stable/unhitch.png"),
 			Vector2.ZERO, Vector2(35, 35), ui._release_mounts, "解马", true)
 	IconBadge.decorate(unhitch, COMMAND_KEYS["unhitch"], COMMAND_NAMES["unhitch"])
@@ -227,20 +227,22 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 	MenuArt.caption(commander, player, Rect2(353, 1, bar.size.x - 600, 22), Color("#f4ca53"))
 	var ink := Color("#3a1307")
 	for i in 3:
-		var id: String = ["residents", "guard", "lord"][i]
 		var spot := Vector2(258 + i * 81, 26)
-		if i == 0:
-			Art.picture(_commander_info, id, spot, Vector2(16, 16))
-		else:
-			MenuArt.picture(_commander_info, id, Rect2(spot, Vector2(16, 16)))
+		var mark := TextureRect.new()
+		mark.texture = opening.art(["stat_morale", "stat_troops", "stat_general"][i])
+		mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mark.mouse_filter = MOUSE_FILTER_IGNORE
+		MenuArt.place(_commander_info, mark, Rect2(spot, Vector2(16, 16)))
 		var count := MenuArt.caption(_commander_info, "", Rect2(spot.x + 19, 23, 59, 21), ink, false, 12)
 		count.add_theme_font_override("font", Look.body_font(0.3))
 		_commander_counts.append(count)
+	# Legacy filenames follow the officer slots 30260–30263: 治安、科技、祭祀、政务.
 	for i in 4:
-		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
+		var at := Vector2(258 + (i % 2) * 148, 49 + floori(i / 2.0) * 46)
+		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(at, Vector2(38, 38)))
 		icon.material = Art.gray()
 		_office_icons.append(icon)
-		var rect := Rect2(258 + (i % 2) * 148, 92 + floori(i / 2.0) * 22, 146, 22)
+		var rect := Rect2(at + Vector2(44, 0), Vector2(102, 38))
 		var label := MenuArt.caption(_commander_info, "", rect, ink, false, 13)
 		label.add_theme_font_override("font", Look.body_font(0.42))
 		label.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
@@ -294,7 +296,7 @@ func _refresh_counts(game: RtsMatch) -> void:
 	for i in _office_icons.size():
 		var officer := game.appointed(i)
 		_office_icons[i].material = null if officer != null else Art.gray()
-		_office_labels[i].text = RtsMatch.OFFICE_NAMES[i] + "官　" + (str(officer.data.label) if officer != null else "未任命")
+		_office_labels[i].text = RtsMatch.OFFICE_NAMES[i] + "官\n" + (str(officer.data.label) if officer != null else "未任命")
 	appoint_button.disabled = game.research == null or game.paused or game.finished
 	appoint_button.material = Art.gray() if appoint_button.disabled else null
 	if appointments.visible:
@@ -328,8 +330,9 @@ func _select_workers() -> void:
 		game.center_camera(workers[0].position + Vector3(2, 0, -1))
 
 
-func _command(id: String, action: Callable, tip: String) -> Button:
-	var button := Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
+func _command(id: String, action: Callable, tip: String, icon: Texture2D = null) -> Button:
+	var button := Art.icon_button(commands, id, icon if icon != null else Art.texture(id),
+			Vector2.ZERO, Vector2(35, 35), action, tip, true)
 	IconBadge.decorate(button, str(COMMAND_KEYS.get(id, "")), str(COMMAND_NAMES.get(id, "")))
 	return button
 

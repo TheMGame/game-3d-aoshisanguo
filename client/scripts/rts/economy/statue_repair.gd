@@ -46,6 +46,9 @@ func _register(table: Dictionary, key: String, node: Node3D, index: int) -> void
 
 
 func pick(screen: Vector2) -> Node3D:
+	# The model inspection scene has no skirmish statues or selection targets.
+	if game == null:
+		return null
 	var region := game.maps[game.active_map]
 	var camera := game.camera()
 	var origin := camera.project_ray_origin(screen)

@@ -61,12 +61,15 @@ static func caption(button: Button, text: String, rect := Rect2(0, 35, 35, 11), 
 		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		item.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		item.clip_text = false
+		item.clip_text = true
 		button.add_child(item)
 	item.text = text
 	item.position = rect.position
-	item.size = rect.size
+	var font := item.get_theme_default_font()
+	while font_size > 7 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > rect.size.x:
+		font_size -= 1
 	item.add_theme_font_size_override("font_size", font_size)
+	item.size = rect.size
 	item.add_theme_color_override("font_color", color)
 	item.add_theme_color_override("font_outline_color", outline)
 	item.add_theme_constant_override("outline_size", 1 if band else 2)

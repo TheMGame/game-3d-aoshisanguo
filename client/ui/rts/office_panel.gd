@@ -2,9 +2,9 @@ extends Control
 ## The rate is a draft until the player accepts it in the command palette.
 
 const PORTRAIT := preload("res://ui/assets/portraits/office.png")
-const PEOPLE := preload("res://ui/assets/hud/worker.png")
-const GUARD := preload("res://ui/assets/portraits/commander.png")
-const GOLD := preload("res://ui/assets/hud/gold.png")
+const MORALE := preload("res://ui/assets/opening/stat_morale.png")
+const GUARD := preload("res://ui/assets/opening/stat_guard.png")
+const TAX := preload("res://ui/assets/opening/stat_village_rate.png")
 const KNOB := preload("res://ui/assets/hud/tax_knob.svg")
 const INK := Color("#512416")
 
@@ -82,12 +82,12 @@ func _draw() -> void:
 	draw_string(get_theme_default_font(), Vector2(0, 105), hp, HORIZONTAL_ALIGNMENT_CENTER, 82, 13, INK)
 	var tax_text := "%d%%" % [int(slider.value) if controls.visible else rate]
 	if controls.visible:
-		_stat(GOLD, "赋税", tax_text, Vector2(88, 7))
+		_stat(TAX, "赋税", tax_text, Vector2(88, 7))
 		return
 	var stride := minf(145, (size.x - 88) / 3.0)
 	for i in 3:
 		var point := Vector2(88 + stride * i, 7) if stride >= 95 else Vector2(88, 1 + 34 * i)
-		_stat([PEOPLE, GUARD, GOLD][i], ["民心", "治安", "赋税"][i], [str(morale), str(security), tax_text][i], point)
+		_stat([MORALE, GUARD, TAX][i], ["民心", "治安", "赋税"][i], [str(morale), str(security), tax_text][i], point)
 
 
 func _stat(icon: Texture2D, title: String, value: String, point: Vector2) -> void:

@@ -45,8 +45,14 @@ func _run() -> void:
 	await process_frame
 	var grid: GridContainer = ui.worker_hud.commands
 	var button := grid.get_child(4) as Button
-	check(grid.columns == 2 and grid.get_child_count() == 7 and grid.get_child(5).name == "repair"
+	# Conditional haul / unhitch buttons stay in the tree even when hidden.
+	var visible_commands := grid.get_children().filter(func(b): return b.visible)
+	check(grid.columns == 2 and visible_commands.size() == 7 and visible_commands[4] == button and visible_commands[5].name == "repair"
 			and button.tooltip_text.contains("丢弃") and button.tooltip_text.contains("交回"), "Third row, left of repair")
+	check(button.icon == preload("res://ui/assets/worker/return.png")
+			and button.icon != preload("res://ui/assets/orders/return.png"), "Discard cargo differs from deposit")
+	check(grid.get_node("repeat").icon == preload("res://ui/assets/orders/collect.png")
+			and grid.get_node("cancel").icon == preload("res://ui/assets/orders/undo.png"), "Gather and undo icons")
 	check(button.disabled, "Empty-handed idle worker has nothing to abandon")
 	var tree := game.economy._nearest_source(first, "wood")
 	check(game.command(first, RtsOrder.new(RtsOrder.Kind.GATHER, 0, tree.position, tree)), "Begin logging")

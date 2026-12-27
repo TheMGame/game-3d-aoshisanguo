@@ -55,6 +55,7 @@ const ORDER_LABELS := {
 	"移动码头": "移码头", "建造码头": "建码头", "饲养普通马匹": "马匹", "饲养战马": "战马",
 	"循环饲养": "循环", "停止循环": "停环", "拔营": "拔营", "扎营": "扎营", "收梯": "收梯", "架梯": "架梯",
 	"放飞孔明灯": "孔明灯", "放飞天神鸢": "天神鸢", "离开": "离开", "全部离开": "全离",
+	"制造三弓床弩": "床弩",
 	"下船": "下船", "全部下船": "全下", "下马": "下马",
 }
 
@@ -106,7 +107,7 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 		for key: String in game.STORES:
 			art(MATERIAL.get(key, key))
 			art(STOCK_ICONS.get(key, MATERIAL.get(key, key)))
-		for id in ["farm", "labor", JOBS[""], JOBS.grain, JOBS.meat]:
+		for id in ["farm", "stat_level", "stat_sack", "stat_speed", JOBS[""], JOBS.grain, JOBS.meat]:
 			art(id)
 	# Only the individual cards intercept clicks. Blank parchment stays with the bar.
 	add_child(_grid)
@@ -173,18 +174,12 @@ func layout() -> void:
 func style_orders() -> void:
 	var arch := _selected != null and _selected.kind == "arch"
 	_orders.layout_direction = LAYOUT_DIRECTION_RTL if arch else LAYOUT_DIRECTION_INHERITED
-	var icons := {"出城": "leave", "停止": "stop", "撤销末项": "back",
-			"取消施工": "back", "撤出": "back", "调整赋税": "tax",
-			"种田": "grain", "养猪": "meat", "休工": "resting", "复工": "grain",
-			"全部休工": "resting", "全部复工": "repeat", "制粮": "rations_cmd", "酿酒": "drink_cmd",
-			"结队": "link", "解散": "cancel"}
+	# Keep the command's own icon. Several distinct actions share a short caption.
 	var used := {}
 	for button: Button in _orders.get_children():
 		var key := str(button.get_meta("caption", ""))
 		if key.is_empty():
 			key = button.text if not button.text.is_empty() else button.tooltip_text
-		if key in icons:
-			button.icon = art(icons[key])
 		if button.disabled or (key == "招募民夫" and arch and _selected.repeat_recruit):
 			button.material = Art.gray()
 		button.text = ""
@@ -580,11 +575,25 @@ func _draw() -> void:
 		if id == controller.GATE_ID:
 			_gate()
 			return
-		_heading(game.config.profiles.get(id, {}).get("label", ""))
 		if id in ["MODEL-141", "MODEL-142", "MODEL-143", "MODEL-144"]:
-			draw_texture_rect(art("buddha"), Rect2(178, 27, 70, 110), false)
+			var repaired: bool = id != "MODEL-144" and controller.selected_statue_repaired()
+			var card := "buddha_broken"
+			var title := "残缺的佛像"
+			if id == "MODEL-144":
+				card = "buddha_head"
+				title = "佛头"
+			elif repaired:
+				card = "buddha"
+				title = "佛像"
+			_heading(title)
+			draw_texture_rect(art(card), Rect2(178, 27, 70, 110), false)
+			if repaired:
+				_text("佛像已经修复。", 260, 55, 264)
+				return
 			_text("选中空手民夫，右键佛头或残缺的佛像", 260, 55, 264)
 			_text("民夫会拾取佛头，修复佛像后获得奖励", 260, 82, 264)
+		else:
+			_heading(game.config.profiles.get(id, {}).get("label", ""))
 
 
 func _units() -> void:
@@ -639,32 +648,32 @@ func _units() -> void:
 			if controller._build_menu:
 				return
 			_card(hud._portrait(u), 260, 27, u.health / float(u.data.hp))
-			_stat("gold", str(u.labor_level), 307, 29)
+			_stat("level", str(u.labor_level), 307, 29)
 			if u.has_meta("plague_city") or u.has_meta("riot_city"):
 				var status := "感染瘟疫" if u.has_meta("plague_city") else ""
 				if u.has_meta("riot_city"):
 					status += "  参与暴乱"
 				_text(status, 260, 61, 220)
 			var hauling := not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.HAUL
-			_stat("wood", str(100 if hauling and u.mount != null else u.carry_capacity()), 367, 29)
+			_stat("sack", str(100 if hauling and u.mount != null else u.carry_capacity()), 367, 29)
 			if not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.STATUE:
 				_text(u.intent, 260, 118, 235)
 			if hauling:
 				var service := "持续运输" if u.orders[0].option == "repeat" else "运输"
 				_text("%s　%s" % [service, u.intent], 260, 118, 235)
-			_stat("labor", str(u.pace()), 434, 29)
+			_stat("speed", str(u.pace()), 434, 29)
 			if u.cargo_material > 0:
 				_stat(MATERIAL.get(u.material_kind, u.material_kind), str(u.cargo_material), 260, 80)
 			if u.training > 0:
 				_text("保留训练度 %d" % u.training, 365, 94, 145)
 		else:
-			_stat("gold", str(u.data.get("level", 1)), 262, 32)
+			_stat("level", str(u.data.get("level", 1)), 262, 32)
 			if u.kind == "general" and u.data.has("intelligence"):
 				_text("智力 %d　武力 %d　统帅 %d" % [u.data.intelligence, u.data.strength, u.data.leadership], 310, 45, 240)
 			_stat("troops", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 62)
 			_stat("health", "%d/%d" % [u.health, u.data.hp], 262, 92)
-			_stat("labor", str(u.travel_speed()), 365, 62)
-			_stat("officer", str(u.data.range), 449, 62)
+			_stat("speed", str(u.travel_speed()), 365, 62)
+			_stat("range", str(u.data.range), 449, 62)
 			if u.kind in RtsUnit.SOLDIERS:
 				_text("体力 %d　训练度 %d" % [u.stamina, u.training], 365, 105, 188)
 				if u.mount != null:
@@ -687,7 +696,7 @@ func _units() -> void:
 			x = 170
 			y = 27
 			_text(member.data.label, 218, 41, 165)
-			_stat("gold", "1", 218, 48)
+			_stat("level", str(member.data.get("level", 1)), 218, 48)
 		if y < 119:
 			_card("arsenal/" + member.kind if member.kind in Arsenal.TYPES else ROLES.get(member.kind, "portrait"), x, y, member.health / float(member.data.hp))
 
@@ -745,9 +754,9 @@ func _building(b: RtsStructure) -> void:
 			_stat("residents", "%d/%d" % [maxi(capacity - used, 0), capacity], 260, 28)
 			_stat("house", "%d/%d" % [used, capacity], 260, 60)
 		"office":
-			_stat("residents", str(game.city_morale(b.map_index)), 260, 28)
+			_stat("morale", str(game.city_morale(b.map_index)), 260, 28)
 			_stat("guard", str(game.public_order if b == game.home else b.local_order), 350, 28)
-			_stat("gold", "%d%%" % [int(_tax.value) if _tax.visible else (game.tax_rate if b == game.home else b.tax_rate)], 442, 28)
+			_stat("village_rate", "%d%%" % [int(_tax.value) if _tax.visible else (game.tax_rate if b == game.home else b.tax_rate)], 442, 28)
 		"village":
 			if b.side == 0:
 				# res00 08384 and 08371 are the village's 20-pixel stat icons.
@@ -779,5 +788,5 @@ func _building(b: RtsStructure) -> void:
 					_text(status, x - 2, 145, 44, true, Color("#a42413") if pending or status.begins_with("缺") else INK)
 				for row in 3:
 					if i == 0:
-						draw_texture_rect(art(["gold", "wood", "labor"][row]), Rect2(250, 74 + row * 20, 14, 14), false)
+						draw_texture_rect(art(["stat_level", "stat_sack", "stat_speed"][row]), Rect2(250, 74 + row * 20, 14, 14), false)
 					_text(str([worker.labor_level, worker.carry_capacity(), worker.pace()][row]), x + 5, 86 + 20 * row, 35, true)
