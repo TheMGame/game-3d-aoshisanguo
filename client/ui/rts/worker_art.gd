@@ -18,7 +18,7 @@ static func gray() -> ShaderMaterial:
 		_gray.shader.code = """
 			shader_type canvas_item;
 			void fragment() {
-				COLOR.rgb = vec3(dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)) * 0.76);
+				COLOR.rgb = vec3(dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)) * 0.9);
 			}
 		"""
 	return _gray

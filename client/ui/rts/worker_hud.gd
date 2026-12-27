@@ -222,9 +222,8 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 		if actions[i][0] == "appoint":
 			appoint_button = appointments.command(lord_commands, "appoint", rect.position, actions[i][2], actions[i][1])
 			continue
-		var button := MenuArt.hit(lord_commands, rect, actions[i][2])
-		button.tooltip_text = actions[i][1]
-		MenuArt.picture(button, actions[i][0], Rect2(0, 0, 35, 35))
+		Art.icon_button(lord_commands, actions[i][0], MenuArt.texture(actions[i][0]),
+				rect.position, Vector2(35, 35), actions[i][2], actions[i][1], true)
 	_refresh_counts(_ui.match_game)
 
 
