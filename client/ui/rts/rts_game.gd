@@ -1336,7 +1336,7 @@ func _assign_troops(general: RtsUnit, release: bool) -> void:
 
 
 func _worker_exit_command(worker: RtsUnit) -> void:
-	_command("撤出", "hud/cancel", worker.clear_orders)
+	_command("撤出", "worker/cancel", worker.clear_orders)
 
 
 func _farm_actions(b: RtsStructure) -> void:
@@ -1392,7 +1392,7 @@ func _refresh_actions() -> void:
 	if selected_building != null:
 		var item := selected_building
 		if not item.is_complete():
-			_command("取消施工", "hud/cancel", match_game.cancel_structure.bind(item))
+			_command("取消施工", "worker/cancel", match_game.cancel_structure.bind(item))
 			return
 		if item.kind == "arch":
 			_arch_actions(item)
@@ -1409,9 +1409,9 @@ func _refresh_actions() -> void:
 				_command("复工" if worker.resting else "休工", "", match_game.economy.toggle_rest.bind(item, worker))
 				_worker_exit_command(worker)
 		if not item.queue.is_empty():
-			_command("撤销末项", "hud/cancel", match_game.cancel_job.bind(item))
+			_command("撤销末项", "orders/undo", match_game.cancel_job.bind(item))
 		if item.kind != "arch":
-			_command("集结", "hud/rally", _set_mode.bind("rally"), "为此建筑设置集结地点")
+			_command("集结", "orders/muster", _set_mode.bind("rally"), "为此建筑设置集结地点")
 		return
 	if selected_units.is_empty():
 		return
@@ -1423,7 +1423,7 @@ func _refresh_actions() -> void:
 				tip += " · " + _key_name(kind)
 			var icon := "buildings/" + str(BUILDING_ICONS.get(kind, kind))
 			_command(definition.label, icon, _set_mode.bind(kind), tip)
-		_command("返回", "hud/cancel", _close_build_menu)
+		_command("返回", "worker/back", _close_build_menu)
 		return
 	_command("停止", "", _stop, _key_name("stop"))
 	_command("攻击移动", "hud/attack", _set_mode.bind("attack_move"), _key_name("attack_move"))
@@ -1432,7 +1432,7 @@ func _refresh_actions() -> void:
 	var general := _selected_commander()
 	if general != null and selected_units.size() > 1:
 		_command("编入部曲", "", _assign_troops.bind(general, false))
-		_command("解除编组", "hud/cancel", _assign_troops.bind(general, true))
+		_command("解除编组", "orders/disband", _assign_troops.bind(general, true))
 
 
 func _command(caption: String, icon: String, callback: Callable, detail := "") -> Button:
@@ -1553,9 +1553,10 @@ func _texture_panel(texture: Texture2D, region: Rect2, edge: Vector2, padding: V
 
 
 func _asset(path: String) -> Texture2D:
-	var extension := ".svg" if path.begins_with("orders/") or path == "worker/ballista" else ".png"
-	var asset: Texture2D = load("res://ui/assets/" + path + extension)
-	return asset
+	var base := "res://ui/assets/" + path
+	if ResourceLoader.exists(base + ".png"):
+		return load(base + ".png")
+	return load(base + ".svg")
 
 
 func _image(parent: Node, minimum: Vector2) -> TextureRect:

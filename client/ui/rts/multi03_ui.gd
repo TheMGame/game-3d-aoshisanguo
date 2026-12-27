@@ -1286,7 +1286,8 @@ func _office_button(icon: String, tip: String, callback: Callable) -> void:
 
 func _gate_button(label: String, icon: String, action: Callable, enabled := true) -> void:
 	var button := _command(label, "", action)
-	button.icon = load("res://ui/assets/gate_commands/%s.svg" % icon)
+	var path := "res://ui/assets/gate_commands/%s.png" % icon
+	button.icon = load(path) if ResourceLoader.exists(path) else load("res://ui/assets/gate_commands/%s.svg" % icon)
 	button.expand_icon = true
 	button.disabled = not enabled
 
@@ -1317,7 +1318,7 @@ func _gate_actions() -> void:
 
 
 func _worker_exit_command(worker: RtsUnit) -> void:
-	_command("撤出", "hud/cancel", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
+	_command("撤出", "worker/cancel", source.abandon_work.bind(worker), "放弃工作并丢弃货物")
 
 
 func _release_mounts() -> void:
@@ -1345,14 +1346,14 @@ func _refresh_actions() -> void:
 	if show_debug_controls:
 		_command("模型图鉴", "orders/book", catalog.open_for.bind(id if not id.is_empty() else "MODEL-007"))
 	if is_instance_valid(study) and (prop_id != GATE_ID or show_debug_controls):
-		_command("移除预览", "hud/cancel", func(): study.free(); _state_key = "")
+		_command("移除预览", "worker/cancel", func(): study.free(); _state_key = "")
 	if prop_id == GATE_ID:
 		_gate_actions()
 		return
 	if selected_building != null:
 		var b := selected_building
 		if not b.is_complete():
-			_command("取消施工", "hud/cancel", source.cancel_structure.bind(b), "退回未施工部分的资源")
+			_command("取消施工", "worker/cancel", source.cancel_structure.bind(b), "退回未施工部分的资源")
 			return
 		if b.kind in ["farm", "workshop"] and not worker_hud.opening.pending_jobs.is_empty():
 			_office_button("orders/confirm", "确认分工（Enter）", worker_hud.opening.finish_jobs.bind(true))
@@ -1383,9 +1384,9 @@ func _refresh_actions() -> void:
 			if b.kind in source.TRAINING:
 				_gate_button("全体军士离营", "release_all", source.barracks.release.bind(b), source.barracks.count(b, true) > 0)
 			elif not b.queue.is_empty():
-				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+				_command("撤销末项", "orders/undo", source.cancel_job.bind(b))
 			if show_debug_controls and b.kind in source.TRAINING and not b.queue.is_empty():
-				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+				_command("撤销末项", "orders/undo", source.cancel_job.bind(b))
 		elif b.kind == "shipyard" and b.side == 0 and source.config.units.has("reed_ship"):
 			var docked := b.dock_cell != source.navy.NONE
 			var staffed := not b.reserved_jobs.is_empty()
@@ -1425,12 +1426,12 @@ func _refresh_actions() -> void:
 				_command("确定", "market/confirm", panel.finish.bind(true), "登记六项数量（Enter）")
 				_command("取消", "market/cancel", panel.finish.bind(false), "放弃本次修改（Esc）")
 		if show_debug_controls:
-			_command("查看占地", "hud/rally", func():
+			_command("查看占地", "orders/muster", func():
 				study_id = b.data.model_id
 				study_stage = -2
 				show_study_at(source.maps[source.active_map].world_to_cell(b.position)))
 		if _can_edit_tax():
-			_office_button("hud/tax", "调整赋税", _edit_tax)
+			_office_button("opening/tax", "调整赋税", _edit_tax)
 			if show_debug_controls and b == source.home:
 				_command("人口更新", "hud/worker", source.step_population, "执行一次人口更新")
 		elif b.kind == "inn" and b.side == 0:
@@ -1442,7 +1443,7 @@ func _refresh_actions() -> void:
 		elif b.kind == "arch":
 			_arch_actions(b)
 			if not b.queue.is_empty() and (not worker_hud.visible or show_debug_controls):
-				_command("撤销末项", "hud/cancel", source.cancel_job.bind(b))
+				_command("撤销末项", "orders/undo", source.cancel_job.bind(b))
 				if show_debug_controls:
 					_command("推进一次", "hud/hourglass", source.step_recruit.bind(b))
 					_command("推进到交付", "orders/return", func():
@@ -1459,7 +1460,7 @@ func _refresh_actions() -> void:
 					"supply_cart":
 						_command("拔营" if cart.deployed else "扎营", "arsenal/pack" if cart.deployed else "arsenal/camp",
 								RtsMatch.Siege.deploy.bind(source, cart), "扎营后选中步兵右键入营恢复体力")
-						_command("装粮", "hud/food", RtsMatch.Siege.load_food.bind(source, cart), "在己方城内补充食物").disabled = not source.owns_city(cart.map_index)
+						_command("装粮", "opening/rations_cmd", RtsMatch.Siege.load_food.bind(source, cart), "在己方城内补充食物").disabled = not source.owns_city(cart.map_index)
 					"ladder":
 						_command("收梯" if cart.deployed else "架梯", "arsenal/ladder", RtsMatch.Siege.deploy.bind(source, cart),
 								"靠近敌城外墙架梯，选中步兵右键云梯登城")
@@ -1484,11 +1485,11 @@ func _refresh_actions() -> void:
 			var leader := _general()
 			if leader != null and selected_units.size() > 1:
 				var linked := selected_units.all(func(member): return member == leader or member.commander == leader)
-				_command("解散" if linked else "结队", "orders/door", _link_troops.bind(leader, not linked))
+				_command("解散" if linked else "结队", "orders/disband" if linked else "opening/link", _link_troops.bind(leader, not linked))
 			if source.active_map != RtsMatch.CityConnections.FIELD:
 				_command("出城", "orders/door", _depart_city)
 			else:
-				_command("返回本城", "orders/return", _return_home)
+				_command("返回本城", "orders/return_home", _return_home)
 			return
 		if source.active_map != RtsMatch.CityConnections.FIELD:
 			_command("出城", "orders/door", _depart_city)
