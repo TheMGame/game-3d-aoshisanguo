@@ -5,10 +5,9 @@ signal picked(kind: String)
 const Art := preload("res://ui/rts/worker_art.gd")
 const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const Rules := preload("res://scripts/rts/buildings/construction_rules.gd")
-const CELL := Vector2(48, 74)
+const CELL := Vector2(48, 64)
 const ICON_EDGE := 40.0
-const CAPTION_Y := 42.0
-const COST_Y := 53.0
+const COST_Y := 41.0
 const RESOURCE_ORDER := ["gold", "wood", "iron", "grain"]
 const RESOURCE_COLORS := {
 	"gold": Color("#ffd95a"),
@@ -62,8 +61,8 @@ func configure(game: RtsMatch, cost_text: Callable) -> void:
 		button.add_theme_stylebox_override("disabled", _card_style(Color("#16100c"), Color("#4a3a2a")))
 		button.toggle_mode = true
 		IconBadge.badge(button, letter, Vector2(2, 2), 12.0, 9)
-		IconBadge.caption(button, str(plan.label), Rect2(0, CAPTION_Y, CELL.x, 11), 10,
-				IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
+		IconBadge.caption(button, str(plan.label), Rect2(4, 28, CELL.x - 8, 12), 9,
+				IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK, true)
 		var lock := Control.new()
 		lock.layout_direction = LAYOUT_DIRECTION_LTR
 		lock.mouse_filter = MOUSE_FILTER_IGNORE
@@ -92,8 +91,8 @@ func _card_style(bg: Color, edge: Color) -> StyleBoxFlat:
 	style.set_corner_radius_all(3)
 	style.content_margin_left = 4
 	style.content_margin_right = 4
-	style.content_margin_top = 2
-	style.content_margin_bottom = 29
+	style.content_margin_top = 1
+	style.content_margin_bottom = 23
 	style.shadow_color = Color(0, 0, 0, 0.72)
 	style.shadow_offset = Vector2(2, 2)
 	style.shadow_size = 1

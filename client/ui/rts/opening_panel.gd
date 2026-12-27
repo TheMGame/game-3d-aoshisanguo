@@ -24,7 +24,6 @@ const STOCK_ICONS := {"gold": "resource_gold", "grain": "resource_grain", "meat"
 		"wood": "resource_wood", "iron": "resource_iron", "food": "resource_food", "wine": "resource_wine"}
 const BUILDING_NAMES := {"office": "州府", "arch": "牌楼", "village": "村庄"}
 const RECRUIT_SHADER := preload("res://ui/rts/recruit_card.gdshader")
-const PAD := 17
 const ORDER_POOL := "UIOJKLBNMQWERTYDFHZXCV"
 const ORDER_KEYS := {
 	"出城": "L", "返回本城": "B", "停止": "S", "攻击移动": "A", "建造": "Z", "采集": "C",
@@ -158,14 +157,12 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 
 
 func layout() -> void:
-	position = Vector2(0, PAD)
-	size = Vector2(hud.bar.size.x, 162)
-	var command_at: Vector2 = hud.commands.position - position
-	academy.layout(command_at)
-	temple.layout(command_at)
+	size = hud.bar.size
+	academy.layout(hud.commands.position)
+	temple.layout(hud.commands.position)
 	inn.layout(hud.commands.position.x)
 	barracks.layout(hud.commands.position.x)
-	_stock.position = Vector2(hud.size.x - 80, 20 + PAD)
+	_stock.position = Vector2(hud.size.x - 80, 20)
 	_notices.position = Vector2(10, hud.size.y - 210)
 	if _orders.get_parent() == hud.bar:
 		_orders.position = hud.commands.position
@@ -208,7 +205,7 @@ func style_orders() -> void:
 					hotkey = letter
 					break
 		used[hotkey] = true
-		IconBadge.decorate(button, hotkey, _order_label(key), Rect2(0, 35, 35, 11), 9, false)
+		IconBadge.decorate(button, hotkey, _order_label(key))
 	_orders.reset_size()
 	_orders.position = hud.commands.position
 
@@ -306,7 +303,7 @@ func sync(enabled: bool, show_orders: bool) -> void:
 		_orders.reparent(hud.bar if enabled else _legacy_parent, false)
 		_orders.columns = 2 if enabled else 3
 		_orders.add_theme_constant_override("h_separation", 2 if enabled else 4)
-		_orders.add_theme_constant_override("v_separation", 11 if enabled else 4)
+		_orders.add_theme_constant_override("v_separation", 2 if enabled else 4)
 		_orders.reset_size()
 		layout()
 	_orders.visible = not enabled or show_orders

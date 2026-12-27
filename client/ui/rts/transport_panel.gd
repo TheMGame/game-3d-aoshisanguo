@@ -25,7 +25,7 @@ func configure(ui: Control) -> void:
 	var cancel := Art.icon_button(self, "cancel", preload("res://ui/assets/market/cancel.png"),
 			Vector2.ZERO, Vector2(35, 35), ui._set_mode.bind(""), "取消", true)
 	for entry: Array in [[once, "T", "运输"], [repeat, "G", "持续"], [cancel, "Esc", "取消"]]:
-		IconBadge.decorate(entry[0], entry[1], entry[2], Rect2(0, 35, 35, 11), 9, false)
+		IconBadge.decorate(entry[0], entry[1], entry[2])
 	hide()
 
 
