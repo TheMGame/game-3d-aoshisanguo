@@ -92,7 +92,7 @@ func _draw() -> void:
 		draw_texture_rect_region(EDGE, Rect2(Vector2(4, y), span), Rect2(Vector2.ZERO, span))
 	var x := 9
 	for id: String in _cost:
-		draw_texture(ICONS[id], Vector2(x, 6))
+		draw_texture_rect(ICONS[id], Rect2(x, 8, 16, 16), false)
 		_text(str(_cost[id]), Vector2(x + 20, 18), 32)
 		x += 50
 	_text(_caption, Vector2(0, size.y - 7), int(size.x), HORIZONTAL_ALIGNMENT_CENTER)

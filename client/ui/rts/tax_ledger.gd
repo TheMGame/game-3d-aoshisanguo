@@ -1,6 +1,7 @@
 extends Control
 ## Uses the same integer tax calculation as the simulation. Viewing the ledger never collects it.
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const INK := Color("#6f240d")
 const ROWS := 11
 
@@ -18,10 +19,10 @@ func configure(ui: Control, panel: Control) -> void:
 	controller = ui
 	game = ui.match_game
 	size = Vector2(416, 384)
-	_town = panel.art("house")
-	_village = panel.art("village")
-	_rate = panel.art("tax")
-	_coin = panel.art("gold")
+	_town = panel.art("stat_house")
+	_village = panel.art("stat_village_residents")
+	_rate = panel.art("stat_village_rate")
+	_coin = panel.art("stat_gold")
 	Art.hit(self, Rect2(18, 346, 36, 34), _page.bind(-1))
 	Art.hit(self, Rect2(362, 346, 36, 34), _page.bind(1))
 	Art.link(self, "返回", 208, 365, hide)
@@ -65,9 +66,9 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	draw_texture(preload("res://ui/assets/opening/ledger.png"), Vector2.ZERO)
+	draw_texture_rect(preload("res://ui/assets/opening/ledger.png"), Rect2(0, 0, 416, 384), false)
 	var font := get_theme_default_font()
-	draw_string(font, Vector2(0, 71), "税收清单", HORIZONTAL_ALIGNMENT_CENTER, 416, 16, INK)
+	draw_string(Look.heading_font(0.25), Vector2(0, 72), "税收清单", HORIZONTAL_ALIGNMENT_CENTER, 416, 20, INK)
 	draw_texture_rect(preload("res://ui/assets/worker/residents.png"), Rect2(257, 77, 18, 18), false)
 	draw_texture_rect(_rate, Rect2(313, 77, 18, 18), false)
 	draw_texture_rect(_coin, Rect2(349, 77, 18, 18), false)

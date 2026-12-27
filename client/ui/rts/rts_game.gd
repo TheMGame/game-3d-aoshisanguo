@@ -15,6 +15,7 @@ const COMMAND_CLOTH := Rect2(566, 0, 84, 162)
 const BATTLE_CLOTH := Rect2(650, 0, 150, 162)
 const TOP := preload("res://ui/assets/hud/top.png")
 const RESOURCE_ROW := preload("res://ui/assets/hud/resource_row.png")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const BUILDINGS := ["house", "farm", "workshop", "warehouse", "barracks", "spear_barracks", "bow_barracks"]
 const BUILDING_ICONS := {"office": "county_office", "arch": "recruit_arch", "camp": "supply_camp",
 	"gate": "city_gate", "spear_barracks": "barracks", "bow_barracks": "barracks", "village": "house"}
@@ -770,7 +771,7 @@ func _toggle_pause() -> void:
 
 func _show_pause_menu() -> void:
 	_pause_overlay = ColorRect.new()
-	_pause_overlay.color = Color(0.04, 0.06, 0.04, 0.66)
+	_pause_overlay.color = Color(0.05, 0.035, 0.025, 0.68)
 	add_child(_pause_overlay)
 	_pause_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
@@ -781,7 +782,7 @@ func _show_pause_menu() -> void:
 	body.custom_minimum_size.x = 320
 	body.add_theme_constant_override("separation", 8)
 	panel.add_child(body)
-	_label(body, "对局暂停", 27, GOLD)
+	Look.style_heading(_label(body, "对局暂停", 27, Look.GOLD))
 	_label(body, "快捷键", 17, INK)
 	_binding_buttons.clear()
 	for action: String in ACTION_LABELS:
@@ -883,6 +884,7 @@ func _build_ui() -> void:
 	add_child(_hud)
 	_build_top()
 	_build_footer()
+	Look.crisp_text(_hud)
 	_fit_hud()
 	resized.connect(_fit_hud)
 	_switch(0)
@@ -900,7 +902,7 @@ func _fit_hud() -> void:
 func _build_top() -> void:
 	var top := _panel(_hud)
 	_top_strip = top
-	top.add_theme_stylebox_override("panel", _texture_panel(TOP, Rect2(), Vector2(8, 2), Vector2(13, 5), Color("#c4b8a4")))
+	top.add_theme_stylebox_override("panel", _texture_panel(TOP, Rect2(), Vector2(8, 2), Vector2(13, 5), Color("#c4b8a4"), 3.0))
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -946,7 +948,7 @@ func _add_stat(parent: Container, key: String, caption: String, icon: String, mi
 	var tile := _panel(parent)
 	tile.custom_minimum_size = minimum
 	tile.tooltip_text = caption
-	tile.add_theme_stylebox_override("panel", _texture_panel(RESOURCE_ROW, Rect2(), Vector2(4, 4), Vector2(5, 2), Color("#d9c9aa")))
+	tile.add_theme_stylebox_override("panel", _texture_panel(RESOURCE_ROW, Rect2(), Vector2(4, 4), Vector2(5, 2), Color("#d9c9aa"), 3.0))
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 7)
@@ -1441,7 +1443,7 @@ func _command(caption: String, icon: String, callback: Callable, detail := "") -
 func _end_screen(victory: bool) -> void:
 	_release_pointer()
 	var shade := ColorRect.new()
-	shade.color = Color(0.04, 0.06, 0.04, 0.72)
+	shade.color = Color(0.05, 0.035, 0.025, 0.72)
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
@@ -1452,7 +1454,7 @@ func _end_screen(victory: bool) -> void:
 	body.add_theme_constant_override("separation", 16)
 	body.custom_minimum_size = Vector2(340, 0)
 	panel.add_child(body)
-	_label(body, "夺城成功" if victory else "己方县衙失守", 31, GOLD)
+	Look.style_heading(_label(body, "夺城成功" if victory else "己方县衙失守", 31, Look.GOLD))
 	_label(body, "用时 %d 分 %02d 秒" % [int(match_game.elapsed) / 60, int(match_game.elapsed) % 60], 17, MUTED)
 	_button(body, "重新开始", _restart)
 
@@ -1463,14 +1465,14 @@ func _restart() -> void:
 
 func _panel(parent: Node) -> PanelContainer:
 	var item := PanelContainer.new()
-	item.add_theme_stylebox_override("panel", _style(PANEL, Color("#605742")))
+	item.add_theme_stylebox_override("panel", Look.flat(Color("#1b130ef2"), Look.GOLD_DIM, 6, 14, 1, 10))
 	parent.add_child(item)
 	return item
 
 
 func _footer_panel(parent: HBoxContainer, region: Rect2, padding: Vector2) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _texture_panel(CLOTH, region, Vector2(10, 10), padding))
+	panel.add_theme_stylebox_override("panel", _texture_panel(CLOTH, region, Vector2(10, 10), padding, Color.WHITE, 3.0))
 	parent.add_child(panel)
 	return panel
 
@@ -1489,10 +1491,7 @@ func _button(parent: Node, value: String, callback: Callable) -> Button:
 	button.text = value
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size.y = 34
-	button.add_theme_stylebox_override("normal", _style(Color("#363d30"), Color("#6c644d"), 7))
-	button.add_theme_stylebox_override("hover", _style(Color("#4a513e"), GOLD, 7))
-	button.add_theme_stylebox_override("pressed", _style(Color("#574a33"), GOLD, 7))
-	button.add_theme_color_override("font_color", INK)
+	Look.style_button(button, false, 12.0, 6.0)
 	button.pressed.connect(callback)
 	parent.add_child(button)
 	return button
@@ -1528,9 +1527,9 @@ func _hud_button(parent: Node, value: String, tip: String, callback: Callable, i
 	button.add_theme_color_override("font_hover_color", Color("#fff3cb"))
 	button.add_theme_color_override("font_pressed_color", Color("#fff3cb"))
 	button.add_theme_constant_override("h_separation", 2)
-	button.add_theme_stylebox_override("normal", _style(Color("#372c23"), Color("#8f7256"), 2))
-	button.add_theme_stylebox_override("hover", _style(Color("#554033"), GOLD, 2))
-	button.add_theme_stylebox_override("pressed", _style(Color("#6f452e"), Color("#e4bd79"), 2))
+	button.add_theme_stylebox_override("normal", Look.flat(Color("#33241a"), Color("#8d6d3e"), 4, 2))
+	button.add_theme_stylebox_override("hover", Look.flat(Color("#4a3120"), Look.GOLD_BRIGHT, 4, 2))
+	button.add_theme_stylebox_override("pressed", Look.flat(Color("#1b110b"), Look.GOLD, 4, 2))
 	if not icon_path.is_empty():
 		button.icon = _asset(icon_path)
 		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if value.is_empty() else HORIZONTAL_ALIGNMENT_LEFT
@@ -1541,14 +1540,14 @@ func _hud_button(parent: Node, value: String, tip: String, callback: Callable, i
 	return button
 
 
-func _texture_panel(texture: Texture2D, region: Rect2, edge: Vector2, padding: Vector2, tint := Color.WHITE) -> StyleBoxTexture:
+func _texture_panel(texture: Texture2D, region: Rect2, edge: Vector2, padding: Vector2, tint := Color.WHITE, scale_k := 1.0) -> StyleBoxTexture:
 	var skin := StyleBoxTexture.new()
 	skin.texture = texture
 	if region.has_area():
-		skin.region_rect = region
+		skin.region_rect = Rect2(region.position * scale_k, region.size * scale_k)
 	skin.modulate_color = tint
 	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		skin.set_texture_margin(side, edge.x if side in [SIDE_LEFT, SIDE_RIGHT] else edge.y)
+		skin.set_texture_margin(side, (edge.x if side in [SIDE_LEFT, SIDE_RIGHT] else edge.y) * scale_k)
 		skin.set_content_margin(side, padding.x if side in [SIDE_LEFT, SIDE_RIGHT] else padding.y)
 	return skin
 

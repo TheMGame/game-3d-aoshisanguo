@@ -1,6 +1,7 @@
 extends Control
 ## Native UI coordinates are 800 x 600. Widescreen adds space to the parchment.
 const Art := preload("res://ui/rts/worker_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const MenuArt := preload("res://ui/rts/skirmish_art.gd")
 const Plans := preload("res://ui/rts/construction_panel.gd")
 const GOLD := Color("#fff33f")
@@ -171,7 +172,11 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 		disasters.configure(ui.match_game)
 		relief_button = MenuArt.hit(top, Rect2(0, 0, 74, 20), disasters.toggle)
 		relief_button.add_theme_font_size_override("font_size", 13)
-		relief_button.add_theme_color_override("font_color", GOLD)
+		if skin == "red":
+			relief_button.add_theme_color_override("font_color", GOLD)
+		else:
+			relief_button.add_theme_color_override("font_color", Color("#771615"))
+			relief_button.add_theme_color_override("font_shadow_color", Color("#e7d09f"))
 		relief_button.visible = ui.match_game.config.skirmish.get("disasters", false)
 		ledger.visibility_changed.connect(func():
 			if ledger.visible:
@@ -182,6 +187,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 		treasury_button = MenuArt.hit(top, Rect2(0, 0, 90, 19), ledger.toggle)
 		treasury_button.tooltip_text = "税收清单"
 		_layout()
+	Look.crisp_text(self)
 
 
 func show_commander(player: String, portrait: int, color: Color) -> void:
@@ -192,7 +198,7 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 	MenuArt.portrait(commander, portrait, Rect2(178, 25, 70, 110))
 	_rect(commander, Vector2(333, 10), Vector2(11, 9), color)
 	MenuArt.caption(commander, player, Rect2(353, 1, bar.size.x - 600, 22), Color("#f4ca53"))
-	var ink := Color("#73260e")
+	var ink := Color("#3a1307")
 	for i in 3:
 		var id: String = ["residents", "guard", "lord"][i]
 		var spot := Vector2(258 + i * 81, 26)
@@ -200,16 +206,24 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 			Art.picture(_commander_info, id, spot, Vector2(16, 16))
 		else:
 			MenuArt.picture(_commander_info, id, Rect2(spot, Vector2(16, 16)))
-		_commander_counts.append(MenuArt.caption(_commander_info, "", Rect2(spot.x + 19, 23, 59, 21), ink, false, 12))
+		var count := MenuArt.caption(_commander_info, "", Rect2(spot.x + 19, 23, 59, 21), ink, false, 12)
+		count.add_theme_font_override("font", Look.body_font(0.3))
+		_commander_counts.append(count)
 	for i in 4:
 		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
 		icon.material = Art.gray()
 		if i == 1:
 			_officer_icon = icon
-	_officer_label = MenuArt.caption(_commander_info, "", Rect2(258, 92, 292, 22), ink, false, 12)
-	_officer_label.remove_theme_color_override("font_shadow_color")
-	_ritual_label = MenuArt.caption(_commander_info, "", Rect2(258, 114, 292, 22), ink, false, 12)
-	_ritual_label.remove_theme_color_override("font_shadow_color")
+	# Officer lines sit straight on the tan parchment, so they use a deeper ink,
+	# a slightly heavier body face and a soft cream emboss instead of a black drop shadow.
+	var lines: Array[Label] = []
+	for y in [92, 114]:
+		var line := MenuArt.caption(_commander_info, "", Rect2(258, y, 292, 22), ink, false, 13)
+		line.add_theme_font_override("font", Look.body_font(0.42))
+		line.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
+		lines.append(line)
+	_officer_label = lines[0]
+	_ritual_label = lines[1]
 	# Original command 0x499 occupies the fourth slot on the ruler's panel.
 	var actions := [
 		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
@@ -371,9 +385,12 @@ func _layout() -> void:
 
 func _draw_bar() -> void:
 	var right := SIDE + ORDERS
-	bar.draw_texture_rect_region(_footer, Rect2(0, 0, SIDE, HEIGHT), Rect2(0, 0, SIDE, HEIGHT))
-	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, bar.size.x - SIDE - right, HEIGHT), Rect2(SIDE, 0, 416, HEIGHT))
-	bar.draw_texture_rect_region(_footer, Rect2(bar.size.x - right, 0, right, HEIGHT), Rect2(566, 0, right, HEIGHT))
+	# The HUD frame art is authored at 3x (2400x486); keep the 800x600 slice grid.
+	var k := _footer.get_width() / 800.0
+	var h := _footer.get_height()
+	bar.draw_texture_rect_region(_footer, Rect2(0, 0, SIDE, HEIGHT), Rect2(0, 0, SIDE * k, h))
+	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, bar.size.x - SIDE - right, HEIGHT), Rect2(150 * k, 0, 416 * k, h))
+	bar.draw_texture_rect_region(_footer, Rect2(bar.size.x - right, 0, right, HEIGHT), Rect2(566 * k, 0, right * k, h))
 
 
 func _toggle_plans() -> void:

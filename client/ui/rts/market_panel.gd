@@ -118,13 +118,13 @@ func _draw() -> void:
 		status = "%d 日后派商队" % game.exchange.days_to_dispatch(game)
 	if mode == OVERVIEW:
 		if visit.present():
-			draw_texture(icons.visitor, Vector2(3, 3))
+			draw_texture_rect(icons.visitor, Rect2(3, 3, 40, 40), false)
 		_text(status, 49, 18, 105)
 		_text("金钱 %d" % game.treasury, 160, 18, 130)
 		_text("每百份买价 / 卖价", 49, 37, 164)
 		for i in 6:
 			var point := _slot(i) + Vector2(0, -11)
-			draw_texture(icons[Market.GOODS[i]], point)
+			draw_texture_rect(icons[Market.GOODS[i]], Rect2(point, Vector2(15, 15)), false)
 			_text("%d/%d" % [game.exchange.quote(i, true), game.exchange.quote(i, false)], int(point.x)+18, int(point.y)+13, 62)
 		if visit.buy != Market.EMPTY or visit.sell != Market.EMPTY:
 			_text("待买入 %d　待卖出 %d" % [visit.buy.reduce(_sum, 0), visit.sell.reduce(_sum, 0)], 3, 117, 290)
@@ -132,7 +132,7 @@ func _draw() -> void:
 			_text("点击右侧买入或卖出，商队到场后成交", 3, 117, 280)
 		return
 	var buying := mode == BUY
-	draw_texture(icons.buying if buying else icons.selling, Vector2(3, 3))
+	draw_texture_rect(icons.buying if buying else icons.selling, Rect2(3, 3, 40, 40), false)
 	var total := 0
 	for i in 6:
 		var p := _slot(i)
@@ -141,14 +141,14 @@ func _draw() -> void:
 		if i == selected:
 			draw_rect(Rect2(p - Vector2(1, 1), Vector2(76, 19)), Color("#facb6088"))
 			draw_rect(Rect2(p - Vector2(1, 1), Vector2(76, 19)), INK, false)
-		draw_texture(icons[Market.GOODS[i]], p + Vector2(0, 1))
+		draw_texture_rect(icons[Market.GOODS[i]], Rect2(p + Vector2(0, 1), Vector2(15, 15)), false)
 		_text(str(draft[i]), int(p.x)+16, int(p.y)+13, 32, DARK)
-		draw_texture(icons.plus, p + Vector2(47, 2))
-		draw_texture(icons.minus, p + Vector2(60, 2))
+		draw_texture_rect(icons.plus, Rect2(p + Vector2(47, 2), Vector2(13, 13)), false)
+		draw_texture_rect(icons.minus, Rect2(p + Vector2(60, 2), Vector2(13, 13)), false)
 	_text("百份", 47, 15)
 	_text("合计", 107, 15)
-	draw_texture(icons.price, Vector2(46, 23))
-	draw_texture(icons.total, Vector2(106, 23))
+	draw_texture_rect(icons.price, Rect2(46, 23, 16, 11), false)
+	draw_texture_rect(icons.total, Rect2(106, 23, 19, 15), false)
 	_text(str(game.exchange.quote(selected, buying)), 64, 35, 41)
 	_text(str(total), 128, 35, 60)
 	_text(status, 192, 15)

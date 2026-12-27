@@ -312,7 +312,7 @@ func _draw_task(task: Dictionary) -> void:
 	if upgrading:
 		_line(research.messages.upgrading, 3, 28, 290)
 	else:
-		draw_texture(_topic(task), Vector2(3, 0))
+		draw_texture_rect(_topic(task), Rect2(3, 0, 40, 40), false)
 		_line(task.label, 46, 13, 245)
 	draw_rect(Rect2(3, y, 120, 10), Color("#080c08"))
 	draw_rect(Rect2(4, y + 1, 118, 8), Color("#00046b"))

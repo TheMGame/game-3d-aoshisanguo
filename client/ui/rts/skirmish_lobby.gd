@@ -5,8 +5,9 @@ signal back_requested
 
 const Maps := preload("res://scripts/rts/map/skirmish_maps.gd")
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const ROWS := {
-	"color": "选择颜色", "ai": "AI 数量", "difficulty": "难度等级", "cities": "城市数量",
+	"color": "选择颜色", "ai": "电脑数量", "difficulty": "难度等级", "cities": "城市数量",
 	"city": "城市等级", "stock": "资源", "tech": "科技等级", "diplomacy": "外交关系",
 	"statues": "佛像", "disasters": "灾祸", "fog": "黑雾",
 }
@@ -56,45 +57,60 @@ func save(settings: ConfigFile) -> void:
 
 
 func _ready() -> void:
-	Art.picture(self, "board", Rect2(0, 0, 800, 600))
-	Art.caption(self, "选择地图", Rect2(110, 30, 160, 24), Art.GOLD, true)
-	Art.caption(self, "地图", Rect2(40, 55, 90, 25))
-	Art.caption(self, "最大城市数量", Rect2(292, 55, 85, 25), Art.GOLD, true)
-	highlight.color = Color("#1866ae")
+	Art.picture(self, "board_hd", Rect2(0, 0, 800, 600))
+	Art.caption(self, "选择地图", Rect2(110, 30, 160, 24), Look.GOLD_BRIGHT, true, 16).add_theme_font_override(
+			"font", Look.heading_font(0.25))
+	Art.caption(self, "设置", Rect2(452, 30, 100, 24), Look.GOLD_BRIGHT, false, 16).add_theme_font_override(
+			"font", Look.heading_font(0.25))
+	Art.caption(self, "地图", Rect2(40, 55, 90, 25), Look.MUTED)
+	Art.caption(self, "最大城市数量", Rect2(292, 55, 110, 25), Look.GOLD, true)
+	var divider := ColorRect.new()
+	divider.color = Color(0.65, 0.51, 0.30, 0.35)
+	divider.mouse_filter = MOUSE_FILTER_IGNORE
+	Art.place(self, divider, Rect2(40, 452, 356, 1))
+	Art.caption(self, "金色「可选 3D」表示此地图支持新版立体地形", Rect2(40, 460, 356, 22), Look.MUTED, false, 12)
+	highlight.color = Color("#8a3b1cde")
 	highlight.mouse_filter = MOUSE_FILTER_IGNORE
 	Art.place(self, highlight, Rect2(34, 86, 368, 17))
 	for i in missions.size():
 		var row := Art.hit(self, Rect2(34, 84 + 21 * i, 368, 21), select_map.bind(i))
 		row.name = missions[i].title
-		Art.caption(row, missions[i].title, Rect2(1, 0, 220, 21), Art.IVORY, false, 12)
+		Art.caption(row, missions[i].title, Rect2(2, 0, 220, 21), Look.INK, false, 13)
 		if Maps.supports_terrain_3d(i):
-			Art.caption(row, "可选 3D", Rect2(78, 0, 68, 21), Art.GOLD, false, 12)
-		Art.caption(row, str(missions[i].cities.size()), Rect2(285, 0, 40, 21), Art.IVORY, true, 12)
+			Art.caption(row, "可选 3D", Rect2(86, 0, 68, 21), Look.GOLD, false, 12)
+		Art.caption(row, str(missions[i].cities.size()), Rect2(285, 0, 40, 21), Look.INK, true, 13)
 		row.mouse_entered.connect(_hover_row.bind(row, true))
 		row.mouse_exited.connect(_hover_row.bind(row, false))
-	Art.caption(self, "设置", Rect2(452, 30, 100, 24))
-	Art.caption(self, "玩家姓名", Rect2(452, 128, 100, 24))
+	Art.caption(self, "玩家姓名", Rect2(452, 128, 100, 24), Look.MUTED)
 	player.max_length = 16
-	player.flat = true
+	player.flat = false
 	player.select_all_on_focus = true
 	player.caret_blink = true
 	player.add_theme_font_size_override("font_size", 13)
-	player.add_theme_color_override("font_color", Art.GOLD)
-	player.add_theme_color_override("caret_color", Art.GOLD)
-	for state in ["normal", "focus"]:
-		player.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	player.add_theme_color_override("font_color", Look.GOLD_BRIGHT)
+	player.add_theme_color_override("caret_color", Look.GOLD_BRIGHT)
+	for state in ["normal", "focus", "read_only"]:
+		var box := Look.flat(Color("#140d0ad9") if state == "normal" else Color("#21150eee"),
+				Color("#7d6038") if state == "normal" else Look.GOLD_BRIGHT, 3, 0, 1, 0)
+		box.content_margin_left = 8
+		box.content_margin_right = 8
+		player.add_theme_stylebox_override(state, box)
 	player.text_changed.connect(func(_v): _validate())
 	player.text_submitted.connect(func(_v): start_requested.emit())
 	Art.place(self, player, Rect2(453, 155, 190, 23))
 	_terrain_selector()
 	face = Art.portrait(self, options.portrait, Rect2(666, 69, 90, 150))
-	Art.hit(self, Rect2(647, 63, 19, 160), cycle.bind("portrait", -1)).name = "上一位"
-	Art.hit(self, Rect2(756, 63, 19, 160), cycle.bind("portrait", 1)).name = "下一位"
+	var prev := Art.hit(self, Rect2(647, 63, 19, 160), cycle.bind("portrait", -1))
+	prev.name = "上一位"
+	Art.caption(prev, "‹", Rect2(0, 0, 19, 160), Look.GOLD, true, 22)
+	var nxt := Art.hit(self, Rect2(756, 63, 19, 160), cycle.bind("portrait", 1))
+	nxt.name = "下一位"
+	Art.caption(nxt, "›", Rect2(0, 0, 19, 160), Look.GOLD, true, 22)
 	Art.hit(self, Rect2(666, 69, 90, 150), cycle.bind("portrait", 1))
 	for i in ROWS.size():
 		var key: String = ROWS.keys()[i]
 		var y := 250 + 23 * i
-		Art.caption(self, ROWS[key], Rect2(452, y - 1, 185, 20))
+		Art.caption(self, ROWS[key], Rect2(452, y - 1, 185, 20), Look.INK)
 		var button := Art.hit(self, Rect2(670, y, 81, 18), cycle.bind(key, 1))
 		button.name = ROWS[key]
 		button.gui_input.connect(_reverse.bind(key))
@@ -105,21 +121,20 @@ func _ready() -> void:
 		if key == "color":
 			swatch.mouse_filter = MOUSE_FILTER_IGNORE
 			swatch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			Art.place(button, swatch, Rect2(20, 3, 42, 12))
+			Art.place(button, swatch, Rect2(19, 3, 43, 12))
 		else:
-			values[key] = Art.caption(button, "", Rect2(0, -1, 81, 20), Art.GOLD, true, 12)
+			values[key] = Art.caption(button, "", Rect2(0, -1, 81, 20), Look.GOLD_BRIGHT, true, 12)
 	Art.link(self, "开始", 602, 518, start_requested.emit)
 	Art.link(self, "返回", 702, 518, back_requested.emit)
-	status = Art.caption(self, "", Rect2(30, 539, 735, 24), Art.GOLD, false, 12)
+	status = Art.caption(self, "", Rect2(34, 540, 520, 24), Look.GOLD_BRIGHT, false, 13)
+	Art.caption(self, "↑↓ 选择地图 · 回车开始 · 右键反向切换", Rect2(448, 541, 326, 22), Look.MUTED, false, 11)
 	refresh()
 
 
 func _terrain_selector() -> void:
-	Art.caption(self, "地形", Rect2(452, 196, 40, 24))
+	Art.caption(self, "地形", Rect2(452, 196, 40, 24), Look.MUTED)
 	var group := ButtonGroup.new()
-	var active := _border(true)
-	active.bg_color = Color("#804314")
-	active.border_color = Art.GOLD
+	var active := Look.flat(Color("#7c331ae8"), Look.GOLD, 4, 0, 1, 0)
 	for i in 2:
 		var button := Art.hit(self, Rect2(493 + 78 * i, 196, 72, 24), _select_terrain.bind(i == 1))
 		button.text = "原版" if i == 0 else "新版 3D"
@@ -127,9 +142,11 @@ func _terrain_selector() -> void:
 		button.toggle_mode = true
 		button.button_group = group
 		button.add_theme_font_size_override("font_size", 12)
-		button.add_theme_color_override("font_color", Art.IVORY)
-		button.add_theme_color_override("font_pressed_color", Art.GOLD)
-		button.add_theme_color_override("font_hover_pressed_color", Art.GOLD)
+		button.add_theme_color_override("font_color", Look.INK)
+		button.add_theme_color_override("font_hover_color", Look.GOLD_BRIGHT)
+		button.add_theme_color_override("font_pressed_color", Look.GOLD_BRIGHT)
+		button.add_theme_color_override("font_hover_pressed_color", Look.GOLD_BRIGHT)
+		button.add_theme_color_override("font_disabled_color", Color("#80735f"))
 		button.add_theme_stylebox_override("normal", _border(false))
 		button.add_theme_stylebox_override("disabled", _border(false))
 		button.add_theme_stylebox_override("hover", _border(true))
@@ -148,15 +165,12 @@ func _select_terrain(enabled: bool) -> void:
 
 
 func _border(hover: bool) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#68351db0") if hover else Color("#31181499")
-	style.border_color = Art.IVORY if hover else Color("#ada472")
-	style.set_border_width_all(1)
-	return style
+	return Look.flat(Color("#3d2115e6") if hover else Color("#1d130ec9"),
+			Look.GOLD_BRIGHT if hover else Color("#8d6d3e"), 3, 0, 1, 2 if hover else 0)
 
 
 func _hover_row(row: Button, on: bool) -> void:
-	row.modulate = Color(1.3, 1.3, 1.2) if on else Color.WHITE
+	row.modulate = Color(1.22, 1.18, 1.08) if on else Color.WHITE
 
 
 func _reverse(event: InputEvent, key: String) -> void:

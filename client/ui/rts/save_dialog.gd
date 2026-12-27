@@ -4,6 +4,7 @@ extends ColorRect
 signal dismissed(saved_name: String)
 
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const Store := preload("res://scripts/rts/save/save_store.gd")
 const BRASS := Color("#bb9752")
 const GOLD := Color("#f4cf72")
@@ -44,11 +45,24 @@ var _record: Dictionary
 # Procedural bronze key pattern. The same corners fit both the long name
 # field and the taller preview without distorting the line width.
 class Frame extends Control:
-	var fill := Color("#100906cc")
+	var fill := Color("#140e0ad6")
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), fill)
-		draw_rect(Rect2(Vector2.ZERO, size), BRASS.darkened(0.24), false, 1.0)
+		var body := StyleBoxFlat.new()
+		body.bg_color = fill
+		body.border_color = Color("#a5834c")
+		body.set_border_width_all(1)
+		body.set_corner_radius_all(4)
+		body.shadow_color = Color(0, 0, 0, 0.45)
+		body.shadow_size = 6
+		body.shadow_offset = Vector2(0, 2)
+		draw_style_box(body, Rect2(Vector2.ZERO, size))
+		var trim := StyleBoxFlat.new()
+		trim.bg_color = Color(0, 0, 0, 0)
+		trim.border_color = Color(GOLD.r, GOLD.g, GOLD.b, 0.22)
+		trim.set_border_width_all(1)
+		trim.set_corner_radius_all(2)
+		draw_style_box(trim, Rect2(3, 3, size.x - 6, size.y - 6))
 		for side in [Vector2.ONE, Vector2(-1, 1), -Vector2.ONE, Vector2(1, -1)]:
 			var corner: Vector2 = (Vector2.ONE - side) * size * 0.5
 			var path := PackedVector2Array()
@@ -63,12 +77,12 @@ func _ready() -> void:
 	_store = get_parent().saves
 	color = Color.BLACK
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	var backdrop := Art.picture(self, "options", Rect2())
+	var backdrop := Art.picture(self, "options_hd", Rect2())
 	_edges.shader = preload("res://ui/rts/menu_edges.gdshader")
 	backdrop.material = _edges
 	backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	Art.place(self, _canvas, Rect2(Vector2.ZERO, SHEET))
-	Art.picture(_canvas, "options", Rect2(Vector2.ZERO, SHEET))
+	Art.picture(_canvas, "options_hd", Rect2(Vector2.ZERO, SHEET))
 	resized.connect(_fit)
 	_fit()
 	_build_list()
@@ -76,6 +90,7 @@ func _ready() -> void:
 	_build_actions()
 	_build_confirmation()
 	_reload()
+	Look.crisp_text(self)
 
 
 func _fit() -> void:
@@ -89,7 +104,7 @@ func _fit() -> void:
 
 
 func _build_list() -> void:
-	Art.caption(_canvas, "保存进度" if saving else "载入进度", Rect2(270, 92, 260, 34), GOLD, true, 21)
+	Look.style_heading(Art.caption(_canvas, "保存进度" if saving else "载入进度", Rect2(270, 86, 260, 42), GOLD, true, 25), GOLD, 0.25)
 	Art.caption(_canvas, "进度名称", Rect2(124, 128, 190, 20), Art.IVORY)
 	Art.caption(_canvas, "存档日期", Rect2(319, 128, 84, 20), Art.IVORY, true)
 	Art.place(_canvas, Frame.new(), Rect2(115, 155, 300, 222))
@@ -135,6 +150,8 @@ func _build_actions() -> void:
 		Art.place(_canvas, title_edit, Rect2(205, 390, 464, 28))
 	_status = Art.caption(_canvas, "", Rect2(115, 422 if saving else 392, 568, 24), Art.IVORY, true)
 	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.add_theme_color_override("font_outline_color", Color("#170e09"))
+	_status.add_theme_constant_override("outline_size", 5)
 	delete_button = _action(_canvas, "删除", 175, 465, _delete)
 	confirm_button = _action(_canvas, "确定", 515, 465, accept)
 	cancel_button = _action(_canvas, "取消", 622, 465, cancel)
@@ -142,12 +159,6 @@ func _build_actions() -> void:
 
 func _action(parent: Node, text: String, x: int, y: int, action: Callable) -> Button:
 	var button := Art.link(parent, text, x, y, action)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#261309bb")
-	style.set_border_width_all(1)
-	style.border_color = BRASS.darkened(0.18)
-	for state in ["normal", "hover", "pressed", "disabled"]:
-		button.add_theme_stylebox_override(state, style)
 	(button.get_child(1) as Label).add_theme_font_size_override("font_size", 15)
 	return button
 
@@ -197,7 +208,7 @@ func _row(id: String, title: String, date: String) -> Button:
 	button.tooltip_text = title
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color("#1963a9") if state.contains("pressed") else (
+		style.bg_color = Color("#7a341dee") if state.contains("pressed") else (
 			Color("#87472181") if state == "hover" else Color.TRANSPARENT)
 		button.add_theme_stylebox_override(state, style)
 	_list.add_child(button)

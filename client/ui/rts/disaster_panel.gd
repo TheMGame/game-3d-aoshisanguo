@@ -1,6 +1,7 @@
 extends Control
 const Events := preload("res://scripts/rts/economy/temple_disasters.gd")
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const INK := Color("#6f240d")
 
 var game: RtsMatch
@@ -68,9 +69,9 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	draw_texture(preload("res://ui/assets/opening/ledger.png"), Vector2.ZERO)
+	draw_texture_rect(preload("res://ui/assets/opening/ledger.png"), Rect2(0, 0, 416, 384), false)
 	var font := get_theme_default_font()
-	draw_string(font, Vector2(0, 66), "%s　灾情与赈济" % game.config.maps[city].label, HORIZONTAL_ALIGNMENT_CENTER, 416, 16, INK)
+	draw_string(Look.heading_font(0.25), Vector2(0, 67), "%s　灾情与赈济" % game.config.maps[city].label, HORIZONTAL_ALIGNMENT_CENTER, 416, 20, INK)
 	draw_string(font, Vector2(47, 90), "灾情　　 剩余　　 谷物　　 金钱　　 减免", HORIZONTAL_ALIGNMENT_LEFT, 330, 13, INK)
 	var active: Dictionary = game.temples.disasters.get(city, {})
 	if active.is_empty():
@@ -86,6 +87,6 @@ func _draw() -> void:
 		for k in values.size():
 			draw_string(font, Vector2([47, 108, 184, 250, 306][k], y + 16), str(values[k]), HORIZONTAL_ALIGNMENT_LEFT, 62, 13, INK)
 	if confirm.visible:
-		draw_texture(preload("res://ui/assets/relief/confirm.png"), Vector2(162, 306))
+		draw_texture_rect(preload("res://ui/assets/relief/confirm.png"), Rect2(162, 306, 21, 16), false)
 		draw_string(font, Vector2(0, 294), "物资不足时按实际支付比例减免，限一次", HORIZONTAL_ALIGNMENT_CENTER, 416, 13, INK)
-	draw_texture(preload("res://ui/assets/relief/cancel.png"), Vector2(234, 306))
+	draw_texture_rect(preload("res://ui/assets/relief/cancel.png"), Rect2(234, 306, 21, 16), false)

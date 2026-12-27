@@ -1,6 +1,7 @@
 extends Control
 ## Draw in the 800 x 600 HUD coordinates, keeping the actual selection and orders in the controller.
 const Art := preload("res://ui/rts/worker_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const AcademyPanel := preload("res://ui/rts/academy_panel.gd")
 const InnPanel := preload("res://ui/rts/inn_panel.gd")
 const BarracksPanel := preload("res://ui/rts/barracks_panel.gd")
@@ -45,6 +46,7 @@ var _grid: Control
 var _stock: Control
 var stock_open := false
 var _drawer: Texture2D
+var _skin := "red"
 var _notes: Array[Dictionary] = []
 var _red_alert := false
 const ASSAULT := "你正遭受攻击！"
@@ -62,6 +64,7 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	_orders = ui._command_row
 	_legacy_parent = _orders.get_parent()
+	_skin = skin
 	_drawer = art(skin + "_row")
 	if game.config.has("skirmish"):
 		for key: String in game.STORES:
@@ -183,8 +186,14 @@ func _draw_stock() -> void:
 		_stock.draw_texture_rect(_drawer, Rect2(0, y, 80, 22), false)
 		_stock.draw_texture_rect(art(MATERIAL.get(key, key)), Rect2(3, y + 3, 16, 16), false)
 		var count := str(game.stocks[game.local_city()].count(key))
-		_stock.draw_string(get_theme_default_font(), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color.BLACK)
-		_stock.draw_string(get_theme_default_font(), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, GOLD)
+		if _skin == "red":
+			# Dark lacquer row: gold numerals with a hard drop shadow.
+			_stock.draw_string(get_theme_default_font(), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color.BLACK)
+			_stock.draw_string(get_theme_default_font(), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, GOLD)
+		else:
+			# Light silver/jade rows: deep ink numerals with a cream emboss for contrast.
+			_stock.draw_string(Look.body_font(0.3), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color(1.0, 0.95, 0.82, 0.6))
+			_stock.draw_string(Look.body_font(0.3), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color("#3a1307"))
 
 
 func report(message: String) -> void:
@@ -415,15 +424,22 @@ func _text(value: String, x: float, y: float, width := 80, centered := false, ti
 			HORIZONTAL_ALIGNMENT_CENTER if centered else HORIZONTAL_ALIGNMENT_LEFT, width, 12, tint)
 
 
+const STAT_ALIAS := {"field": "grain", "pig": "meat"}
+
+
 func _stat(icon: String, value: String, x: int, y: int, edge := 16) -> void:
+	# 16px stat slots use bold emblems (opening/stat_*.png); cards keep full framed art.
+	icon = "stat_" + str(STAT_ALIAS.get(icon, icon))
 	draw_texture_rect(art(icon), Rect2(x, y, edge, edge), false)
 	_text(value, x + edge + 3, y + edge * 0.5 + 5)
 
 
 func _heading(value: String) -> void:
 	var span := size.x - 384
-	_text(value, 151, 20, span, true, Color.BLACK)
-	_text(value, 150, 19, span, true, GOLD)
+	# Gilded title on parchment: a dark outline keeps the gold strokes crisp
+	# against the textured paper instead of letting them bleed into it.
+	draw_string_outline(get_theme_default_font(), Vector2(150, 19), value, HORIZONTAL_ALIGNMENT_CENTER, span, 12, 4, Color("#2a1108"))
+	draw_string(get_theme_default_font(), Vector2(150, 19), value, HORIZONTAL_ALIGNMENT_CENTER, span, 12, GOLD)
 
 
 func _portrait(id: String, hp: float, maximum: float, background := "") -> void:

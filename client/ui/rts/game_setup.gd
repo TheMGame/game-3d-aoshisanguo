@@ -1,6 +1,7 @@
 extends Control
 
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const Lobby := preload("res://ui/rts/skirmish_lobby.gd")
 const Opening := preload("res://scripts/rts/map/multi03_opening.gd")
 const SaveDialog := preload("res://ui/rts/save_dialog.gd")
@@ -55,6 +56,7 @@ func _ready() -> void:
 	resized.connect(_fit)
 	_fit()
 	_show_page(Page.MAIN)
+	Look.crisp_text(self)
 	if DisplayServer.get_name() != "headless":
 		Input.set_custom_mouse_cursor(preload("res://ui/assets/worker/hand.png"))
 
@@ -82,7 +84,7 @@ func _show_page(next: Page) -> void:
 	page = next
 	backdrop.visible = page != Page.LOADING
 	if page == Page.LOBBY:
-		backdrop.texture = Art.texture("board")
+		backdrop.texture = Art.texture("board_hd")
 		content = lobby
 		lobby.show()
 		lobby.refresh()
@@ -91,9 +93,9 @@ func _show_page(next: Page) -> void:
 	Art.place(canvas, content, Rect2(0, 0, 800, 600))
 	match page:
 		Page.MAIN, Page.SINGLE:
-			backdrop.texture = Art.texture("palace")
-			Art.picture(content, "palace", Rect2(0, 0, 800, 600))
-			Art.picture(content, "logo", Rect2(187, 12, 427, 310))
+			backdrop.texture = Art.texture("palace_hd")
+			Art.picture(content, "palace_hd", Rect2(0, 0, 800, 600))
+			Art.picture(content, "logo_hd", Rect2(187, 12, 427, 310))
 			if page == Page.MAIN:
 				_link("单人游戏", 358, _show_page.bind(Page.SINGLE))
 				_link("游戏设置", 438, _show_page.bind(Page.OPTIONS))
@@ -134,32 +136,34 @@ func _focus_link(index: int) -> void:
 
 
 func _options() -> void:
-	backdrop.texture = Art.texture("options")
-	Art.picture(content, "options", Rect2(0, 0, 800, 600))
-	Art.caption(content, "游戏设置", Rect2(300, 107, 200, 36), Art.IVORY, true, 20)
+	backdrop.texture = Art.texture("options_hd")
+	Art.picture(content, "options_hd", Rect2(0, 0, 800, 600))
+	var title := Art.caption(content, "游戏设置", Rect2(300, 107, 200, 36), Look.GOLD_BRIGHT, true, 22)
+	Look.style_heading(title, Look.GOLD_BRIGHT)
 	var volume := VBoxContainer.new()
 	Art.place(content, volume, Rect2(220, 182, 360, 42))
 	sounds.add_volume_control(volume)
 	var row := volume.get_child(0)
-	row.get_child(0).add_theme_color_override("font_color", Art.IVORY)
+	row.get_child(0).add_theme_color_override("font_color", Look.INK)
 	var slider := row.get_child(1) as HSlider
-	slider.add_theme_icon_override("grabber", preload("res://ui/assets/worker/gold.png"))
-	slider.add_theme_icon_override("grabber_highlight", preload("res://ui/assets/worker/gold.png"))
+	slider.add_theme_icon_override("grabber", Look.knob(22))
+	slider.add_theme_icon_override("grabber_highlight", Look.knob(24))
 	for state in ["slider", "grabber_area", "grabber_area_highlight"]:
 		var track := StyleBoxFlat.new()
 		track.content_margin_top = 3
 		track.content_margin_bottom = 3
+		track.set_corner_radius_all(3)
 		track.set_border_width_all(1)
-		track.border_color = Color("#a58e53")
-		track.bg_color = Color("#29160e") if state == "slider" else Color("#ab5426")
+		track.border_color = Color("#a58e53") if state == "slider" else Look.GOLD
+		track.bg_color = Color("#1d120c") if state == "slider" else Color("#b0662c")
 		slider.add_theme_stylebox_override(state, track)
-	Art.caption(content, "游戏速度", Rect2(220, 238, 140, 30), Art.IVORY, false, 15)
+	Art.caption(content, "游戏速度", Rect2(220, 238, 140, 30), Look.INK, false, 15)
 	var speed := Art.link(content, "", 527, 253, _cycle_speed)
 	speed.name = "Speed"
-	Art.caption(content, "建筑遮挡透视", Rect2(220, 295, 160, 30), Art.IVORY, false, 15)
+	Art.caption(content, "建筑遮挡透视", Rect2(220, 295, 160, 30), Look.INK, false, 15)
 	var toggle := Art.link(content, "", 527, 310, _toggle_reveal)
 	toggle.name = "Reveal"
-	Art.caption(content, "对局时钟", Rect2(220, 352, 160, 30), Art.IVORY, false, 15)
+	Art.caption(content, "对局时钟", Rect2(220, 352, 160, 30), Look.INK, false, 15)
 	var clock := Art.link(content, "", 527, 367, _cycle_clock)
 	clock.name = "Clock"
 	clock.tooltip_text = "录像按实测速率推进。原版慢、中、快三档每帧最多更新一次，帧率低时会变慢。"
@@ -251,9 +255,9 @@ func configured_match() -> Control:
 func _progress(value: float) -> void:
 	var stage := roundi(value * 4)
 	var frame := roundi(value * 19)
-	if stage != roundi(progress * 4):
+	if stage != roundi(progress * 4) and is_instance_valid(camp):
 		camp.texture = Art.texture("camp%d" % stage)
-	if frame != roundi(progress * 19):
+	if frame != roundi(progress * 19) and is_instance_valid(scroll):
 		scroll.texture = Art.texture("scroll%02d" % frame)
 	progress = value
 

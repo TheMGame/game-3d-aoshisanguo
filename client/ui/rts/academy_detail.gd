@@ -4,6 +4,7 @@ extends Control
 signal closed
 
 const Art := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const PAPER := preload("res://ui/assets/opening/ledger.png")
 const BORDER := preload("res://ui/assets/worker/edge.png")
 const INK := Color("#59230e")
@@ -27,10 +28,12 @@ func configure() -> void:
 	hide()
 	name = "AcademyDetail"
 	set_anchors_preset(PRESET_CENTER)
-	size = PAPER.get_size()
+	# The ledger art is authored at 3x; keep the original 416x384 layout.
+	size = Vector2(416, 384)
 	# At 800 × 600 the original frame starts at (192, 45).
 	position = ((get_parent_control().size - size) * 0.5).round() - Vector2(0, 63)
-	heading = _text("Heading", Rect2(95, 40, 270, 20), 15, RED)
+	heading = _text("Heading", Rect2(95, 36, 270, 26), 19, RED)
+	heading.add_theme_font_override("font", Look.heading_font(0.25))
 	effect = _text("Effect", Rect2(95, 60, 270, 50), 13, INK)
 	body = _text("Body", Rect2(58, 120, 316, 204), 13, INK)
 	_counter = _text("Page", Rect2(58, 327, 300, 18), 12, RED)
@@ -109,7 +112,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	draw_texture(PAPER, Vector2.ZERO)
+	draw_texture_rect(PAPER, Rect2(Vector2.ZERO, size), false)
 	draw_texture_rect(BORDER, Rect2(38, 38, 44, 44), false)
 	draw_texture_rect(_icon, Rect2(40, 40, 40, 40), false)
 	for button in [previous_page, next_page]:

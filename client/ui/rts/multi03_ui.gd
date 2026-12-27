@@ -1539,7 +1539,7 @@ func _show_pause_menu() -> void:
 	var panel := _panel(center)
 	var body := VBoxContainer.new()
 	panel.add_child(body)
-	_label(body, source.player_name + "  ·  " + source.config.maps[source.active_map].label, 24, source.team_color)
+	Look.style_heading(_label(body, source.player_name + "  ·  " + source.config.maps[source.active_map].label, 26, Look.GOLD), Look.GOLD, 0.25)
 	if not source.skirmish.is_empty():
 		var rules := source.skirmish
 		var levels := preload("res://ui/rts/skirmish_lobby.gd").LEVELS

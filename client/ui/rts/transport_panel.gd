@@ -67,15 +67,16 @@ func _draw() -> void:
 	if not is_instance_valid(depot):
 		return
 	var targeting: bool = controller.order_mode == "haul"
-	draw_texture(preload("res://ui/assets/logistics/target.png") if targeting else preload("res://ui/assets/logistics/title.png"), Vector2(4, 0))
+	draw_texture_rect(preload("res://ui/assets/logistics/target.png") if targeting else preload("res://ui/assets/logistics/title.png"),
+			Rect2(4, 0, 40, 40), false)
 	_text(("持续运输" if continuous else "运输") if targeting else "选定物资", Vector2(52, 15))
 	_text("请选择目的仓库、行营或辎重车" if targeting else "左键增减 100，右键增减 1", Vector2(52, 35))
 	for i in 6:
 		var p := _slot(i)
-		draw_texture(icons[Market.GOODS[i]], p)
+		draw_texture_rect(icons[Market.GOODS[i]], Rect2(p, Vector2(15, 15)), false)
 		_text(str(draft[i]), p + Vector2(21, 13), 40)
-		draw_texture(icons.plus, p + Vector2(65, 2))
-		draw_texture(icons.minus, p + Vector2(83, 2))
+		draw_texture_rect(icons.plus, Rect2(p + Vector2(65, 2), Vector2(13, 13)), false)
+		draw_texture_rect(icons.minus, Rect2(p + Vector2(83, 2), Vector2(13, 13)), false)
 	_text("不选物资时，自动补足行营或辎重车的食物和酒。", Vector2(4, 115), 336)
 
 

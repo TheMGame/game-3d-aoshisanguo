@@ -1,6 +1,7 @@
 extends RefCounted
 
 const DIR := "res://ui/assets/skirmish/"
+const Look := preload("res://ui/rts/ui_skin.gd")
 const GOLD := Color("#e8e523")
 const IVORY := Color("#efdda4")
 const SILVER := Color("#d3cbb0")
@@ -87,21 +88,32 @@ static func flame(parent: Node, x: float) -> void:
 
 
 static func link(parent: Node, text: String, x: int, y: int, action: Callable, title := false) -> Button:
-	var width := 160 if title else 94
-	var button := hit(parent, Rect2(x - width * 0.5, y - 15, width, 30), action)
+	var width := 252 if title else 100
+	var height := 42 if title else 30
+	var button := hit(parent, Rect2(x - width * 0.5, y - height * 0.5, width, height), action)
 	if not text.is_empty():
 		button.name = text
-	var light := glow(button, Rect2(0, 1 if title else 5, width, 28 if title else 20))
+	var normal := Look.flat(Color("#1c120dd6") if title else Color("#1d130ec4"),
+			Color("#a5834c") if title else Color("#8d6d3e"), 4, 0, 1, 4 if title else 2)
+	var hot := Look.flat(Color("#4c2013eb") if title else Color("#4a2516e6"),
+			Look.GOLD_BRIGHT, 4, 0, 1, 6)
+	var down := Look.flat(Color("#6e2b17f2") if title else Color("#5e2a18f2"),
+			Look.GOLD, 4, 0, 1, 2)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hot)
+	button.add_theme_stylebox_override("pressed", down)
+	button.add_theme_stylebox_override("focus", hot)
+	button.add_theme_stylebox_override("disabled", normal)
+	var light := glow(button, Rect2(0, 1 if title else 5, width, height - 2 if title else 20))
 	if title:
 		flame(light, 0)
 		flame(light, width)
 	light.hide()
 	button.mouse_entered.connect(light.show)
 	button.mouse_exited.connect(light.hide)
-	var label := caption(button, text, Rect2(0, 0, width, 30), SILVER if title else GOLD, true, 15 if title else 13)
+	var label := caption(button, text, Rect2(0, 0, width, height), Look.GOLD_BRIGHT if title else Look.GOLD, true, 18 if title else 13)
 	if title:
-		var font := FontVariation.new()
-		font.base_font = ThemeDB.get_project_theme().default_font
-		font.variation_embolden = 0.65
-		label.add_theme_font_override("font", font)
+		label.add_theme_font_override("font", Look.heading_font(0.3))
+		label.add_theme_color_override("font_shadow_color", Color(0.1, 0.04, 0.02, 0.9))
+	label.add_theme_color_override("font_hover_color", Color.WHITE)
 	return button

@@ -75,6 +75,8 @@ func configure(match_game: RtsMatch) -> void:
 		var path: String = DIR + FIELDS[i] + ".png"
 		icon.texture = preload("res://ui/assets/academy/cost_gold.png") if i == 6 else load(path)
 		icon.tooltip_text = ["等级", "经验", "智力", "武力", "统帅力", "忠诚度", "金钱", "香火数"][i]
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.size = Vector2(20, 20)
 		attributes.append(icon)
 		add_child(icon)
@@ -187,12 +189,13 @@ func _draw() -> void:
 	var job: Dictionary = temple.jobs.get(site, {})
 	if not job.is_empty():
 		var revive: bool = job.index == Temple.REVIVE
-		draw_texture(preload("res://ui/assets/temple/officer.png") if revive else cards[job.index].icon, Vector2(3, 0))
+		draw_texture_rect(preload("res://ui/assets/temple/officer.png") if revive else cards[job.index].icon,
+				Rect2(3, 0, 40, 40), false)
 		_line("复活 " + str(game.config.generals[job.person].label) if revive else Temple.RITES[job.index][0], 49, 17)
 		_bar(Vector2(3, 46), float(job.elapsed) / job.ticks)
 		_line("等待出口腾空" if revive and job.elapsed == job.ticks else "香火数 %d" % site.incense, 3, 80)
 	elif page == MAIN:
-		draw_texture(preload("res://ui/assets/temple/incense.png"), Vector2(3, 3))
+		draw_texture_rect(preload("res://ui/assets/temple/incense.png"), Rect2(3, 3, 20, 20), false)
 		_line("香火数  %d / 100" % site.incense, 43, 17)
 		_line("国运  %d" % temple.fortune, 163, 17)
 		var x := 3
