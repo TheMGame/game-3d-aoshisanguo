@@ -136,7 +136,7 @@ func style_orders() -> void:
 	var icons := {"出城": "leave", "停止": "stop", "撤销末项": "back",
 			"取消施工": "back", "撤出": "back", "调整赋税": "tax",
 			"种田": "grain", "养猪": "meat", "休工": "resting", "复工": "grain",
-			"全部休工": "resting", "全部复工": "repeat", "制粮": "rations", "酿酒": "drink",
+			"全部休工": "resting", "全部复工": "repeat", "制粮": "rations_cmd", "酿酒": "drink_cmd",
 			"结队": "link", "解散": "cancel"}
 	for button: Button in _orders.get_children():
 		var key := button.text if not button.text.is_empty() else button.tooltip_text
