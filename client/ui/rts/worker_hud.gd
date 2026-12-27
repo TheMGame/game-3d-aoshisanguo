@@ -73,14 +73,14 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 		map.size = Vector2(130, 128)
 		map.position.y = 28
 	town_map.position.x = 10
-	var city_button := Art.button(bar, "city", Vector2(8, 12), Vector2(32, 32), ui._switch.bind(0),
+	var city_button := Art.button(bar, "city", Vector2(12, 16), Vector2(24, 24), ui._switch.bind(0),
 			ui.match_game.config.maps[0].label, true)
 	var city_caption := IconBadge.caption(city_button, str(ui.match_game.config.maps[0].label),
-			Rect2(35, 9, 76, 14), 10, IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
+			Rect2(28, 5, 76, 14), 10, IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
 	city_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var field_button := Art.button(bar, "battlefield", Vector2.ZERO, Vector2(32, 32), ui._switch.bind(1),
+	var field_button := Art.button(bar, "battlefield", Vector2.ZERO, Vector2(24, 24), ui._switch.bind(1),
 			"城外战场", true)
-	var field_caption := IconBadge.caption(field_button, "战场", Rect2(35, 9, 44, 14), 10,
+	var field_caption := IconBadge.caption(field_button, "战场", Rect2(28, 5, 44, 14), 10,
 			IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
 	field_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	Art.button(bar, "idle_worker", Vector2(10, -31), Vector2(30, 30), ui._focus_idle, "闲置民夫")
@@ -403,7 +403,7 @@ func _layout() -> void:
 	bar.position = Vector2(0, size.y - HEIGHT)
 	bar.size = Vector2(size.x, HEIGHT)
 	field_map.position.x = size.x - 140
-	bar.get_node("battlefield").position = Vector2(size.x - 142, 12)
+	bar.get_node("battlefield").position = Vector2(size.x - 134, 16)
 	var x := size.x - SIDE - ORDERS
 	commands.position = Vector2(x + 5, 10)
 	commander.position = Vector2.ZERO
