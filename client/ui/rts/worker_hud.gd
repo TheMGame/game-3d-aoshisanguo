@@ -38,9 +38,8 @@ var lord_commands := Control.new()
 var appoint_button: Button
 var appointments := preload("res://ui/rts/officer_appointments.gd").new()
 var _commander_info := Control.new()
-var _officer_label: Label
-var _ritual_label: Label
-var _officer_icon: TextureRect
+var _office_labels: Array[Label] = []
+var _office_icons: Array[TextureRect] = []
 var _commander_counts: Array[Label] = []
 var build_info := Control.new()
 var filters := Control.new()
@@ -240,22 +239,16 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 	for i in 4:
 		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(258 + i * 46, 51, 40, 40))
 		icon.material = Art.gray()
-		if i == 1:
-			_officer_icon = icon
-	# Officer lines sit straight on the tan parchment, so they use a deeper ink,
-	# a slightly heavier body face and a soft cream emboss instead of a black drop shadow.
-	var lines: Array[Label] = []
-	for y in [92, 114]:
-		var line := MenuArt.caption(_commander_info, "", Rect2(258, y, 292, 22), ink, false, 13)
-		line.add_theme_font_override("font", Look.body_font(0.42))
-		line.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
-		lines.append(line)
-	_officer_label = lines[0]
-	_ritual_label = lines[1]
+		_office_icons.append(icon)
+		var rect := Rect2(258 + (i % 2) * 148, 92 + floori(i / 2.0) * 22, 146, 22)
+		var label := MenuArt.caption(_commander_info, "", rect, ink, false, 13)
+		label.add_theme_font_override("font", Look.body_font(0.42))
+		label.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
+		_office_labels.append(label)
 	# Original command 0x499 occupies the fourth slot on the ruler's panel.
 	var actions := [
 		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
-		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命科技官或祭祀官", _open_appointments],
+		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命治安、科技、祭祀或政务官", _open_appointments],
 		["town", "城外战场", _ui._switch.bind(1)], ["treasury", "物资", _toggle_stock],
 		["laborer", "选中本城民夫", _select_workers], ["scrolls", "帮助", _toggle_help],
 	]
@@ -298,10 +291,10 @@ func _refresh_counts(game: RtsMatch) -> void:
 	_commander_counts[0].text = "%d/100" % game.morale
 	_commander_counts[1].text = str(soldiers)
 	_commander_counts[2].text = str(generals)
-	var assigned := game.research != null and game.research.has_officer()
-	_officer_icon.material = null if assigned else Art.gray()
-	_officer_label.text = "科技官员　" + (str(game.research.officer.data.label) if assigned else "未任命")
-	_ritual_label.text = "祭祀官员　" + (str(game.temples.officer.data.label) if game.temples.has_officer() else "未任命")
+	for i in _office_icons.size():
+		var officer := game.appointed(i)
+		_office_icons[i].material = null if officer != null else Art.gray()
+		_office_labels[i].text = RtsMatch.OFFICE_NAMES[i] + "官　" + (str(officer.data.label) if officer != null else "未任命")
 	appoint_button.disabled = game.research == null or game.paused or game.finished
 	appoint_button.material = Art.gray() if appoint_button.disabled else null
 	if appointments.visible:

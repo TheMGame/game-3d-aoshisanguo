@@ -5,7 +5,16 @@ func _settings() -> Dictionary:
 	return {"tech": 2, "map": 2, "cities": 3, "ai": 2, "fog": false, "terrain_3d": false}
 
 
+func _check_flags() -> void:
+	var flags := game._gate_posts[2].battlements.banners
+	check(not flags.is_empty() and flags.all(func(flag):
+		return flag.material_override.get_shader_parameter("team") == game.team_color), "Captured city flags use the new owner's color")
+
+
 func _play() -> void:
+	var general := game.units.filter(func(u): return u.side == 0 and u.kind == "general")[0] as RtsUnit
+	game.security_officer = general
+	game.administration_officer = general
 	var court := game.first_building("office", 2, 1)
 	var arch := game.first_building("arch", 2, 1)
 	var region := game.maps[2]
@@ -62,6 +71,7 @@ func _play() -> void:
 			break
 	if not check(game.owns_city(2) and not game.finished, "One remaining enemy"):
 		return
+	_check_flags()
 	check(arch.side == 0 and arch.queue.is_empty() and gate.side == 0 and not gate.locked, "Arch and gate switch control")
 	check(worker.side == 0 and worker.home_city == 2 and guard.side == 1, "Workers change sides, defenders do not")
 	check(stock.count("wood") == before and game.recruit(arch), "Local stock and recruitment")
@@ -113,7 +123,28 @@ func _play() -> void:
 	check(game.owns_city(2) and game.city_gate(2).side == 0 and game.first_building("arch", 2, 0) != null, "Restore city")
 	check(game.first_building("office", 2, 0).tax_rate == 39 and game.worker_count(0, 2) > 0, "Restore population and taxes")
 	check(game.city_morale(2) == 50 and game.first_building("office", 2, 0).local_order == 42, "Restore local morale and order")
+	_check_flags()
+	check(game.appointed(RtsMatch.Office.SECURITY) != null and game.security_officer == game.administration_officer, "Restore both officer assignments")
+	check(game.city_color(2) == game.team_color and game.city_color(3) == game.faction_color(2), "Ownership colors after reload")
+	for site in game.structures:
+		if site.kind == "village":
+			game.set_village_owner(site, 2)
+	game.elapsed = 2.0 * game.config.opponent_scout_seconds
+	game.opponents._campaign(game, 3, game.opponents.cities[3], false)
+	var marching := 0
+	for unit in game.units:
+		if unit.side == 2 and unit.map_index == 3 and not unit.orders.is_empty() and unit.orders[0].map_index == 0:
+			marching += 1
+	check(marching >= 3, "Idle home troops march directly against player after securing villages")
 	var post := game._gate_posts[0]
+	# Follow the actual sortie through both map transitions without teleporting troops.
+	for step in 9000:
+		if step % 312 == 52:
+			game.opponents._campaign(game, 3, game.opponents.cities[3], false)
+		game._advance_step(game.STEP_SECONDS)
+		if post.gate.health < post.gate.MAX_HEALTH:
+			break
+	check(post.gate.health < post.gate.MAX_HEALTH, "Home army reaches and damages the player gate")
 	var enemy := game.spawn_unit("swordsman", 2, 1, post.outside)
 	check(game.opponents._siege(game, enemy, 0) and enemy.orders[0].map_index == 0, "AI enters hostile city from field")
 	game._advance_step(game.STEP_SECONDS)

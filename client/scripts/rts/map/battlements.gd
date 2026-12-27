@@ -55,6 +55,7 @@ class Wing:
 		return lane
 
 
+var banners: Array[MeshInstance3D] = []
 var wings: Array[Wing] = []
 var towers: Array[Node3D] = []
 var ramp_heights: Dictionary[Vector2i, float] = {}
@@ -68,6 +69,12 @@ var _reserved_ground: Dictionary[Vector2i, bool] = {}
 var _masonry: Dictionary[Vector2i, bool] = {}
 var _traffic_time := -1.0
 var _traffic: Array[RtsUnit] = []
+
+
+func refresh_banners() -> void:
+	var color := _game.city_color(_gate.map_index)
+	for flag in banners:
+		Access.set_banner_color(flag, color)
 
 
 func _init(game: RtsMatch, gate: CityGate, wall: CityWall, inside: Vector3) -> void:
@@ -91,7 +98,7 @@ func _init(game: RtsMatch, gate: CityGate, wall: CityWall, inside: Vector3) -> v
 		var tower := root.get_node_or_null("Tower") as Node3D
 		if tower != null:
 			towers.append(tower)
-			Access.add_banner(root, Vector3(0, TowerPassage.ROOF_Y, 0), color)
+			banners.append(Access.add_banner(root, Vector3(0, TowerPassage.ROOF_Y, 0), color))
 			_block_ground(tower, Rect2(-3.18, -3.35, 6.36, 7.9))
 	spans.sort_custom(func(a, b): return a.a.x < b.a.x)
 	for east in [false, true]:
@@ -205,7 +212,7 @@ func _build_side(spans: Array[Dictionary], east: bool, color: Color) -> void:
 		if towers.any(func(t): return (t.global_position - point).slide(Vector3.UP).length() < 8.0):
 			continue
 		var root := _nearest_root(spans, point)
-		Access.add_banner(root, root.to_local(point), color)
+		banners.append(Access.add_banner(root, root.to_local(point), color))
 		previous = from_gate
 
 

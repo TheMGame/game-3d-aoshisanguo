@@ -292,6 +292,11 @@ func _connect_gates() -> void:
 			if visual != null:
 				var post := GatePost.new(self, visual, city.map, outer)
 				_gate_posts[int(city.map)] = post
+				var marker: Node3D = field.city_markers.get(city.map)
+				if marker != null:
+					# The world city's central roof ridge is 14.6 units above its origin.
+					var art := preload("res://scripts/rts/map/wall_access_art.gd")
+					post.battlements.banners.append(art.add_banner(marker, Vector3.UP * 14.45, city_color(city.map)))
 				post.toggled.connect(gate_toggled.emit.bind(city.map))
 				inner = post.inside
 				landing = post.land_goal
@@ -451,6 +456,7 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 		post.gate.rally = Vector3.INF
 		post.release([])
 		post.gate.side = owner
+		post.battlements.refresh_banners()
 		post.gate.locked = false
 	if opponents.cities.has(index) and former == index - 1:
 		court.villagers = opponents.cities[index].residents

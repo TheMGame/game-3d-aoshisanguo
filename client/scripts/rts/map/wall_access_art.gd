@@ -272,7 +272,7 @@ void fragment() {
 """
 
 
-static func add_banner(parent: Node3D, at: Vector3, color: Color) -> void:
+static func add_banner(parent: Node3D, at: Vector3, color: Color) -> MeshInstance3D:
 	if _mast == null:
 		var s := _start()
 		_beam(s, Vector3.DOWN * 0.28, Vector3.UP * 2.83, 0.078, 0.078, DARK)
@@ -290,15 +290,20 @@ static func add_banner(parent: Node3D, at: Vector3, color: Color) -> void:
 		_cloth = _make_cloth()
 		_silk = Shader.new()
 		_silk.code = FLAG_SHADER
+	var mast := _put(parent, _mast, "BannerPole", at)
+	var flag := _put(mast, _cloth, "Banner", Vector3(0.036, 2.55, 0))
+	flag.extra_cull_margin = 0.4
+	set_banner_color(flag, color)
+	return flag
+
+
+static func set_banner_color(flag: MeshInstance3D, color: Color) -> void:
 	if not _colors.has(color):
 		var material := ShaderMaterial.new()
 		material.shader = _silk
 		material.set_shader_parameter("team", color)
 		_colors[color] = material
-	var mast := _put(parent, _mast, "BannerPole", at)
-	var flag := _put(mast, _cloth, "Banner", Vector3(0.036, 2.55, 0))
 	flag.material_override = _colors[color]
-	flag.extra_cull_margin = 0.4
 
 
 static func _make_cloth() -> ArrayMesh:

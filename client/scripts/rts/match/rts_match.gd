@@ -31,6 +31,10 @@ var _opening_random := RandomNumberGenerator.new()
 var maps: Array[SkirmishRegion] = []
 var views: Array[SubViewportContainer] = []
 var units: Array[RtsUnit] = []
+enum Office { SECURITY, SCIENCE, RITUAL, ADMINISTRATION }
+const OFFICE_NAMES := ["治安", "科技", "祭祀", "政务"]
+var security_officer: RtsUnit
+var administration_officer: RtsUnit
 var structures: Array[RtsStructure] = []
 var stocks: Dictionary[int, RtsStock] = {}
 var team_color: Color = CITY_COLORS[0]
@@ -708,6 +712,18 @@ func city_morale(index: int) -> int:
 
 func local_city() -> int:
 	return active_map if owns_city(active_map) else 0
+
+
+func appointed(role: Office) -> RtsUnit:
+	var unit: RtsUnit
+	match role:
+		Office.SECURITY: unit = security_officer
+		Office.SCIENCE: unit = research.officer if research != null else null
+		Office.RITUAL: unit = temples.officer if temples != null else null
+		Office.ADMINISTRATION: unit = administration_officer
+	if is_instance_valid(unit) and unit.alive and unit.side == 0 and unit.kind == "general":
+		return unit
+	return null
 
 
 func owns_city(index: int) -> bool:

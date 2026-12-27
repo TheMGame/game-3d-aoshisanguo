@@ -1110,7 +1110,8 @@ func _refresh_text() -> void:
 	var stock := source.stocks[source.local_city()]
 	_map_name.text = source.config.maps[source.active_map].label
 	_map_name.tooltip_text = source.player_name
-	_map_name.add_theme_color_override("font_color", source.team_color.lightened(0.35))
+	var map_color := source.team_color if source.active_map == 1 else source.city_color(source.active_map)
+	_map_name.add_theme_color_override("font_color", map_color.lightened(0.35))
 	_resource_values.residents.text = str(source.residents)
 	_resource_values.workers.text = "%d/%d" % [source.worker_count(), source.population_limit()]
 	_resource_values.gold.text = str(source.treasury)

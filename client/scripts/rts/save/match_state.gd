@@ -96,6 +96,8 @@ func capture(ui: Control) -> Dictionary:
 		for key in RESEARCH:
 			data.research[key] = research.get(key)
 		data.research.officer = _id(research.officer)
+		data.research.security = _id(game.appointed(RtsMatch.Office.SECURITY))
+		data.research.administration = _id(game.appointed(RtsMatch.Office.ADMINISTRATION))
 		data.research.jobs = []
 		for site in research._jobs:
 			data.research.jobs.append([_id(site), research._jobs[site].duplicate()])
@@ -429,6 +431,7 @@ func restore(ui: Control, data: Dictionary) -> bool:
 	for i in data.gates:
 		if not game._gate_posts.has(i) or not World.restore_gate(game._gate_posts[i], data.gates[i], _resolve):
 			return false
+		game._gate_posts[i].battlements.refresh_banners()
 	var mounted := {}
 	for i in data.units.size():
 		if data.units[i].has("mount"):
@@ -467,6 +470,14 @@ func restore(ui: Control, data: Dictionary) -> bool:
 				game._gate_posts[unit.map_index].battlements.restore_legacy(unit)
 	if research != null:
 		research.officer = _resolve(data.research.officer) as RtsUnit
+		for role in [RtsMatch.Office.SECURITY, RtsMatch.Office.ADMINISTRATION]:
+			var key := "security" if role == RtsMatch.Office.SECURITY else "administration"
+			var ref: Variant = data.research.get(key, -1)
+			if not ref is int:
+				return false
+			game.set(key + "_officer", _resolve(ref) as RtsUnit)
+			if ref != -1 and game.appointed(role) == null:
+				return false
 		research.revision = data.research.revision
 		for entry in data.research.jobs:
 			var site := _resolve(entry[0]) as RtsStructure

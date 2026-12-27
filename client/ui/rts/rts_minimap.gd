@@ -98,12 +98,12 @@ func _draw() -> void:
 		if edge.terrain == "road" and map.is_explored(edge.point):
 			_mark("gate", _map(edge.point, bounds), Color("#cab179"), 9)
 	for city in _cities:
-		var icon := CITY if city.map == 0 else ENEMY
+		var icon := CITY if match_game.owns_city(city.map) else ENEMY
 		_city_marker(icon, city.map, _map(city.center, bounds))
 	for item in match_game.structures:
 		if item.destroyed or item.map_index != map_index or not map.is_explored(item.position):
 			continue
-		var ink := Color("#d98975") if item.side > 0 else (Color("#c1a779") if item.side < 0 else match_game.team_color)
+		var ink := Color("#c1a779") if item.side < 0 else match_game.faction_color(item.side)
 		var p := _map(item.position, bounds)
 		if item.kind == "village":
 			var village_color := Color("#99855b") if item.side < 0 else match_game.faction_color(item.side)
@@ -121,7 +121,7 @@ func _draw() -> void:
 			draw_rect(Rect2(pos, extent), ink, false, 1.0)
 	for unit in match_game.units:
 		if unit.visible and unit.alive and not unit.in_training and not unit.indoors and unit.map_index == map_index and map.is_explored(unit.position):
-			draw_circle(_map(unit.position, bounds), 2.2, Color("#e67f68") if unit.side > 0 else match_game.team_color)
+			draw_circle(_map(unit.position, bounds), 2.2, match_game.faction_color(unit.side) if unit.side >= 0 else Color("#c1a779"))
 	draw_rect(grid, Color("#776952"), false, 1.0)
 	var active := match_game.active_map == map_index
 	if not active and not show_inactive_view:

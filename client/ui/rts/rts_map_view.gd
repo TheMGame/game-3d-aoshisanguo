@@ -349,7 +349,7 @@ func _draw_siege(cam: Camera3D, index: int) -> void:
 	var font := get_theme_default_font()
 	var pixels := roundi(12 * factor)
 	draw_string_outline(font, start, label, HORIZONTAL_ALIGNMENT_CENTER, width, pixels, 3, Color.BLACK)
-	draw_string(font, start, label, HORIZONTAL_ALIGNMENT_CENTER, width, pixels, Color("#ffe6ad"))
+	draw_string(font, start, label, HORIZONTAL_ALIGNMENT_CENTER, width, pixels, match_game.city_color(index).lightened(0.24))
 	if not gate.broken:
 		_bar(at, gate.health / float(gate.MAX_HEALTH), width, Color("#d27761"))
 
@@ -373,7 +373,7 @@ func _draw_cities(cam: Camera3D, field: Node3D) -> void:
 			continue
 		var start := at - Vector2(48 * factor, 0)
 		draw_string_outline(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, 4, Color.BLACK)
-		draw_string(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, Color("#ffe6ad"))
+		draw_string(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, match_game.city_color(city.map).lightened(0.24))
 
 
 func _draw_brackets(rect: Rect2, color: Color) -> void:

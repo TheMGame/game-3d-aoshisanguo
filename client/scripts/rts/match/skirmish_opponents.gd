@@ -350,15 +350,15 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> 
 				assigned[slot] = 1
 	# Skirmish policy. A secured foothold frees the field army for a siege.
 	if game.elapsed >= 2.0 * game.config.opponent_scout_seconds:
-		var field_army: Array[RtsUnit] = []
+		var army: Array[RtsUnit] = []
 		for unit in troops.duplicate():
-			if unit.map_index == FIELD:
-				field_army.append(unit)
-			elif unit.map_index != index:
+			if unit.map_index in [FIELD, index]:
+				army.append(unit)
+			else:
 				if _siege(game, unit, unit.map_index):
 					troops.erase(unit)
-		if (holds_village or villages.is_empty()) and field_army.size() >= 3:
-			for unit in field_army:
+		if (holds_village or villages.is_empty()) and army.size() >= 3:
+			for unit in army:
 				if _siege(game, unit, 0):
 					troops.erase(unit)
 	var choice := Rules.target(scores, assigned)
@@ -375,7 +375,7 @@ func _siege(game: RtsMatch, unit: RtsUnit, city: int) -> bool:
 	var post: Variant = game.get("_gate_posts").get(city)
 	if court == null or post == null:
 		return false
-	if unit.map_index == FIELD:
+	if unit.map_index != city:
 		return game.command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, city, post.land_goal), false, unit.side)
 	if not post.gate.broken and post.wall.is_exterior(unit.position):
 		return game.command(unit, RtsOrder.new(RtsOrder.Kind.ATTACK, city, post.gate.global_position, post.gate), false, unit.side)

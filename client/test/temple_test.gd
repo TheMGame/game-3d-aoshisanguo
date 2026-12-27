@@ -122,7 +122,13 @@ func _play() -> void:
 	ui._refresh_text()
 	var hud: Control = ui.worker_hud
 	_click(hud.appoint_button)
-	_click(hud.appointments.switch_role)
+	for role in [RtsMatch.Office.SECURITY, RtsMatch.Office.ADMINISTRATION]:
+		_click(hud.appointments.tabs[role])
+		_click(hud.appointments.buttons[0])
+		_click(hud.appointments.confirm)
+		check(game.appointed(role) != null, "Appoint additional officer")
+		_click(hud.appoint_button)
+	_click(hud.appointments.tabs[RtsMatch.Office.RITUAL])
 	_click(hud.appointments.buttons[0])
 	_click(hud.appointments.confirm)
 	if not check(t.has_officer(), "Appoint ritual officer from the ruler screen"):
