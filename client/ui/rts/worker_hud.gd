@@ -422,9 +422,52 @@ func _draw_bar() -> void:
 	# The HUD frame art is authored at 3x (2400x486); keep the 800x600 slice grid.
 	var k := _footer.get_width() / 800.0
 	var h := _footer.get_height()
+	var w := bar.size.x
 	bar.draw_texture_rect_region(_footer, Rect2(0, 0, SIDE, HEIGHT), Rect2(0, 0, SIDE * k, h))
-	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, bar.size.x - SIDE - right, HEIGHT), Rect2(150 * k, 0, 416 * k, h))
-	bar.draw_texture_rect_region(_footer, Rect2(bar.size.x - right, 0, right, HEIGHT), Rect2(566 * k, 0, right * k, h))
+	bar.draw_texture_rect_region(_footer, Rect2(w - right, 0, right, HEIGHT), Rect2(566 * k, 0, right * k, h))
+	# Frame metrics on the native 800 grid. The wooden posts, the baked edge
+	# shading and the dragon medallion stay 1:1; only extra widescreen space is
+	# filled, with mirrored parchment wings (no stretching, no gaps).
+	var post := 32.0 / 3.0
+	var tail := 10.0 / 3.0
+	var inner_l := SIDE + post
+	var inner_r := w - right - tail
+	var edge := 24.0
+	var art_l := 482.0 / 3.0
+	var art_r := 1688.0 / 3.0
+	var extra := (inner_r - inner_l - (art_r - art_l)) * 0.5
+	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, post, HEIGHT), Rect2(150 * k, 0, post * k, h))
+	bar.draw_texture_rect_region(_footer, Rect2(inner_r, 0, tail, HEIGHT), Rect2(art_r * k, 0, tail * k, h))
+	if extra <= 0.01:
+		bar.draw_texture_rect_region(_footer, Rect2(inner_l, 0, inner_r - inner_l, HEIGHT),
+				Rect2(art_l * k, 0, (art_r - art_l) * k, h))
+		return
+	bar.draw_texture_rect_region(_footer, Rect2(inner_l, 0, edge, HEIGHT), Rect2(art_l * k, 0, edge * k, h))
+	bar.draw_texture_rect_region(_footer, Rect2(inner_r - edge, 0, edge, HEIGHT),
+			Rect2((art_r - edge) * k, 0, edge * k, h))
+	var s0 := art_l + edge
+	var s1 := art_r - edge
+	var mid_w := s1 - s0
+	bar.draw_texture_rect_region(_footer, Rect2(inner_l + extra + edge, 0, mid_w, HEIGHT),
+			Rect2(s0 * k, 0, mid_w * k, h))
+	var half := extra * 0.5
+	var wing := Rect2(s0 * k, 0, half * k, h)
+	_draw_wrap(Rect2(inner_l + edge, 0, half, HEIGHT), wing, false)
+	_draw_wrap(Rect2(inner_l + edge + half, 0, half, HEIGHT), wing, true)
+	var right_wing := Rect2((s1 - half) * k, 0, half * k, h)
+	_draw_wrap(Rect2(inner_r - edge - extra + half, 0, half, HEIGHT), right_wing, false)
+	_draw_wrap(Rect2(inner_r - edge - extra, 0, half, HEIGHT), right_wing, true)
+
+
+func _draw_wrap(dst: Rect2, src: Rect2, flipped: bool) -> void:
+	if dst.size.x <= 0.01:
+		return
+	if not flipped:
+		bar.draw_texture_rect_region(_footer, dst, src)
+		return
+	bar.draw_set_transform(Vector2(dst.end.x, 0.0), 0.0, Vector2(-1.0, 1.0))
+	bar.draw_texture_rect_region(_footer, Rect2(0.0, dst.position.y, dst.size.x, dst.size.y), src)
+	bar.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _toggle_plans() -> void:
