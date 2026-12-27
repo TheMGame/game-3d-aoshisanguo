@@ -22,6 +22,8 @@ const JOB_LABELS := {"": "待命", "grain": "种田", "meat": "养猪", "food": 
 const MATERIAL := {"grain": "field", "meat": "pig", "food": "rations", "wine": "drink"}
 const STOCK_ICONS := {"gold": "resource_gold", "grain": "resource_grain", "meat": "resource_meat",
 		"wood": "resource_wood", "iron": "resource_iron", "food": "resource_food", "wine": "resource_wine"}
+const STOCK_NAMES := {"gold": "黄金", "grain": "谷物", "meat": "生肉",
+		"wood": "木材", "iron": "镔铁", "food": "食物", "wine": "酒水"}
 const BUILDING_NAMES := {"office": "州府", "arch": "牌楼", "village": "村庄"}
 const RECRUIT_SHADER := preload("res://ui/rts/recruit_card.gdshader")
 const ORDER_POOL := "UIOJKLBNMQWERTYDFHZXCV"
@@ -250,15 +252,18 @@ func _draw_stock() -> void:
 		var y: int = 22 * i
 		_stock.draw_texture_rect(_drawer, Rect2(0, y, 80, 22), false)
 		_stock.draw_texture_rect(art(STOCK_ICONS.get(key, MATERIAL.get(key, key))), Rect2(2, y + 2, 18, 18), false)
+		var name := str(STOCK_NAMES.get(key, key))
 		var count := str(game.stocks[game.local_city()].count(key))
 		if _skin == "red":
 			# Dark lacquer row: gold numerals with a hard drop shadow.
-			_stock.draw_string(get_theme_default_font(), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color.BLACK)
-			_stock.draw_string(get_theme_default_font(), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, GOLD)
+			_stock.draw_string(get_theme_default_font(), Vector2(22, y + 15), name, HORIZONTAL_ALIGNMENT_LEFT, 24, 10, Color("#f1dfb6"))
+			_stock.draw_string(get_theme_default_font(), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_RIGHT, 54, 12, Color.BLACK)
+			_stock.draw_string(get_theme_default_font(), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_RIGHT, 54, 12, GOLD)
 		else:
 			# Light silver/jade rows: deep ink numerals with a cream emboss for contrast.
-			_stock.draw_string(Look.body_font(0.3), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color(1.0, 0.95, 0.82, 0.6))
-			_stock.draw_string(Look.body_font(0.3), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_LEFT, 54, 12, Color("#3a1307"))
+			_stock.draw_string(Look.body_font(0.3), Vector2(22, y + 15), name, HORIZONTAL_ALIGNMENT_LEFT, 24, 10, Color("#3a1307"))
+			_stock.draw_string(Look.body_font(0.3), Vector2(24, y + 17), count, HORIZONTAL_ALIGNMENT_RIGHT, 54, 12, Color(1.0, 0.95, 0.82, 0.6))
+			_stock.draw_string(Look.body_font(0.3), Vector2(23, y + 16), count, HORIZONTAL_ALIGNMENT_RIGHT, 54, 12, Color("#3a1307"))
 
 
 func report(message: String) -> void:
