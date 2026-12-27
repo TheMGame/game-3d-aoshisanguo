@@ -2,6 +2,7 @@ extends Control
 ## Draw in the 800 x 600 HUD coordinates, keeping the actual selection and orders in the controller.
 const Art := preload("res://ui/rts/worker_art.gd")
 const Look := preload("res://ui/rts/ui_skin.gd")
+const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const AcademyPanel := preload("res://ui/rts/academy_panel.gd")
 const InnPanel := preload("res://ui/rts/inn_panel.gd")
 const BarracksPanel := preload("res://ui/rts/barracks_panel.gd")
@@ -21,6 +22,38 @@ const JOB_LABELS := {"": "待命", "grain": "种田", "meat": "养猪", "food": 
 const MATERIAL := {"grain": "field", "meat": "pig", "food": "rations", "wine": "drink"}
 const BUILDING_NAMES := {"office": "州府", "arch": "牌楼", "village": "村庄"}
 const RECRUIT_SHADER := preload("res://ui/rts/recruit_card.gdshader")
+const PAD := 17
+const ORDER_POOL := "UIOJKLBNMQWERTYDFHZXCV"
+const ORDER_KEYS := {
+	"出城": "L", "返回本城": "B", "停止": "S", "攻击移动": "A", "建造": "Z", "采集": "C",
+	"交回": "D", "放弃工作": "X", "撤销末项": "U", "取消施工": "X", "撤出": "X", "移除预览": "X",
+	"调整赋税": "T", "种田": "F", "养猪": "P", "休工": "E", "复工": "E", "全部休工": "R", "全部复工": "R",
+	"制粮": "M", "酿酒": "W", "结队": "J", "解散": "J", "招募民夫": "R", "招募": "R",
+	"集结": "G", "集结点": "G", "模型图鉴": "K", "查看占地": "V", "人口更新": "N",
+	"确认赋税（Enter）": "Enter", "取消调整（Esc）": "Esc", "确认分工（Enter）": "Enter", "取消分工（Esc）": "Esc",
+	"买入": "B", "卖出": "S", "确定": "Enter", "取消": "Esc",
+	"推进一次": "T", "推进到交付": "T", "采集一步": "T", "采集一份": "T",
+	"城门开锁": "L", "城门上锁": "L", "离营": "E", "全体离营": "Q", "全体军士离营": "Q",
+	"移动码头": "K", "建造码头": "K", "饲养普通马匹": "M", "饲养战马": "W",
+	"循环饲养": "C", "停止循环": "C", "拔营": "P", "扎营": "P", "收梯": "L", "架梯": "L",
+	"放飞孔明灯": "F", "放飞天神鸢": "F", "离开": "L", "全部离开": "Q", "下船": "L", "全部下船": "Q", "下马": "M",
+}
+const ORDER_LABELS := {
+	"出城": "出城", "返回本城": "返城", "停止": "停止", "攻击移动": "攻击", "建造": "建造", "采集": "采集",
+	"交回": "交回", "放弃工作": "放弃", "撤销末项": "撤销", "取消施工": "取消", "撤出": "撤出", "移除预览": "移除",
+	"调整赋税": "赋税", "种田": "种田", "养猪": "养猪", "休工": "休工", "复工": "复工",
+	"全部休工": "全休", "全部复工": "全复", "制粮": "制粮", "酿酒": "酿酒",
+	"结队": "结队", "解散": "解散", "招募民夫": "招募", "招募": "招募", "集结": "集结", "集结点": "集结",
+	"模型图鉴": "图鉴", "查看占地": "占地", "人口更新": "人口",
+	"确认赋税（Enter）": "确认", "取消调整（Esc）": "取消", "确认分工（Enter）": "确认", "取消分工（Esc）": "取消",
+	"买入": "买入", "卖出": "卖出", "确定": "确定", "取消": "取消",
+	"推进一次": "推进", "推进到交付": "交付", "采集一步": "一步", "采集一份": "一份",
+	"城门开锁": "开锁", "城门上锁": "上锁", "离营": "离营", "全体离营": "全离", "全体军士离营": "全离",
+	"移动码头": "移码头", "建造码头": "建码头", "饲养普通马匹": "马匹", "饲养战马": "战马",
+	"循环饲养": "循环", "停止循环": "停环", "拔营": "拔营", "扎营": "扎营", "收梯": "收梯", "架梯": "架梯",
+	"放飞孔明灯": "孔明灯", "放飞天神鸢": "天神鸢", "离开": "离开", "全部离开": "全离",
+	"下船": "下船", "全部下船": "全下", "下马": "下马",
+}
 
 var controller: Control
 var game: RtsMatch
@@ -122,12 +155,14 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 
 
 func layout() -> void:
-	size = hud.bar.size
-	academy.layout(hud.commands.position)
-	temple.layout(hud.commands.position)
+	position = Vector2(0, PAD)
+	size = Vector2(hud.bar.size.x, 162)
+	var command_at: Vector2 = hud.commands.position - position
+	academy.layout(command_at)
+	temple.layout(command_at)
 	inn.layout(hud.commands.position.x)
 	barracks.layout(hud.commands.position.x)
-	_stock.position = Vector2(hud.size.x - 80, 20)
+	_stock.position = Vector2(hud.size.x - 80, 20 + PAD)
 	_notices.position = Vector2(10, hud.size.y - 210)
 	if _orders.get_parent() == hud.bar:
 		_orders.position = hud.commands.position
@@ -141,8 +176,11 @@ func style_orders() -> void:
 			"种田": "grain", "养猪": "meat", "休工": "resting", "复工": "grain",
 			"全部休工": "resting", "全部复工": "repeat", "制粮": "rations_cmd", "酿酒": "drink_cmd",
 			"结队": "link", "解散": "cancel"}
+	var used := {}
 	for button: Button in _orders.get_children():
-		var key := button.text if not button.text.is_empty() else button.tooltip_text
+		var key := str(button.get_meta("caption", ""))
+		if key.is_empty():
+			key = button.text if not button.text.is_empty() else button.tooltip_text
 		if key in icons:
 			button.icon = art(icons[key])
 		if button.disabled or (key == "招募民夫" and arch and _selected.repeat_recruit):
@@ -160,8 +198,35 @@ func style_orders() -> void:
 			edge.border_color = Color("#574331") if state in ["normal", "disabled"] else Color("#ffe480")
 			edge.bg_color = Color("#301e13")
 			button.add_theme_stylebox_override(state, edge)
+		var hotkey := _order_hotkey(key)
+		if used.has(hotkey):
+			for letter in ORDER_POOL:
+				if not used.has(letter):
+					hotkey = letter
+					break
+		used[hotkey] = true
+		IconBadge.decorate(button, hotkey, _order_label(key), Rect2(0, 35, 35, 11), 9, false)
 	_orders.reset_size()
 	_orders.position = hud.commands.position
+
+
+func _order_hotkey(caption: String) -> String:
+	if ORDER_KEYS.has(caption):
+		return str(ORDER_KEYS[caption])
+	if caption.begins_with("生产"):
+		return "P"
+	if caption.begins_with("制造"):
+		return "M"
+	return "U"
+
+
+func _order_label(caption: String) -> String:
+	if ORDER_LABELS.has(caption):
+		return str(ORDER_LABELS[caption])
+	if caption.begins_with("生产") or caption.begins_with("制造"):
+		var rest := caption.substr(2)
+		return rest if rest.length() <= 3 else rest.substr(rest.length() - 3)
+	return caption.substr(0, mini(3, caption.length()))
 
 
 func art(id: String) -> Texture2D:
@@ -238,7 +303,7 @@ func sync(enabled: bool, show_orders: bool) -> void:
 		_orders.reparent(hud.bar if enabled else _legacy_parent, false)
 		_orders.columns = 2 if enabled else 3
 		_orders.add_theme_constant_override("h_separation", 2 if enabled else 4)
-		_orders.add_theme_constant_override("v_separation", 2 if enabled else 4)
+		_orders.add_theme_constant_override("v_separation", 11 if enabled else 4)
 		_orders.reset_size()
 		layout()
 	_orders.visible = not enabled or show_orders

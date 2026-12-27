@@ -1,6 +1,7 @@
 extends Control
 ## Worker manifest. The draft is UI-only until a valid destination is picked.
 const Art := preload("res://ui/rts/worker_art.gd")
+const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const Market := preload("res://scripts/rts/economy/market.gd")
 const INK := Color("#651e0f")
 var worker: RtsUnit
@@ -17,12 +18,14 @@ func configure(ui: Control) -> void:
 	size = Vector2(340, 128)
 	for key in Market.GOODS + ["plus", "minus"]:
 		icons[key] = load("res://ui/assets/market/%s.png" % key)
-	Art.icon_button(self, "once", preload("res://ui/assets/logistics/once.png"),
+	var once := Art.icon_button(self, "once", preload("res://ui/assets/logistics/once.png"),
 			Vector2.ZERO, Vector2(35, 35), _target.bind(false), "运输", true)
-	Art.icon_button(self, "repeat", preload("res://ui/assets/logistics/repeat.png"),
+	var repeat := Art.icon_button(self, "repeat", preload("res://ui/assets/logistics/repeat.png"),
 			Vector2.ZERO, Vector2(35, 35), _target.bind(true), "持续运输", true)
-	Art.icon_button(self, "cancel", preload("res://ui/assets/market/cancel.png"),
+	var cancel := Art.icon_button(self, "cancel", preload("res://ui/assets/market/cancel.png"),
 			Vector2.ZERO, Vector2(35, 35), ui._set_mode.bind(""), "取消", true)
+	for entry: Array in [[once, "T", "运输"], [repeat, "G", "持续"], [cancel, "Esc", "取消"]]:
+		IconBadge.decorate(entry[0], entry[1], entry[2], Rect2(0, 35, 35, 11), 9, false)
 	hide()
 
 

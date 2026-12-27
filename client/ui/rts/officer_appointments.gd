@@ -4,6 +4,7 @@ signal closed
 
 const Art := preload("res://ui/rts/worker_art.gd")
 const MenuArt := preload("res://ui/rts/skirmish_art.gd")
+const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const ICONS := "res://ui/assets/academy/"
 const PER_PAGE := 8
 const INK := Color("#60230f")
@@ -41,8 +42,12 @@ func configure(match_game: RtsMatch) -> void:
 	add_child(switch_role)
 	confirm = command(_actions, "confirm", Vector2.ZERO, _appoint, "确认任命科技官")
 	cancel = Art.button(_actions, "back", Vector2(37, 0), Vector2(35, 35), closed.emit, "取消任命并返回", true)
-	previous_page = command(_actions, "prev", Vector2(0, 37), _turn.bind(-1), "上一页")
-	next_page = command(_actions, "next", Vector2(37, 37), _turn.bind(1), "下一页")
+	previous_page = command(_actions, "prev", Vector2(0, 47), _turn.bind(-1), "上一页")
+	next_page = command(_actions, "next", Vector2(37, 47), _turn.bind(1), "下一页")
+	IconBadge.decorate(confirm, "Y", "确认", Rect2(0, 35, 35, 11), 9, false)
+	IconBadge.decorate(cancel, "Esc", "返回", Rect2(0, 35, 35, 11), 9, false)
+	IconBadge.decorate(previous_page, "Q", "上页", Rect2(0, 35, 35, 11), 9, false)
+	IconBadge.decorate(next_page, "E", "下页", Rect2(0, 35, 35, 11), 9, false)
 	for i in PER_PAGE:
 		var b := MenuArt.hit(self, Rect2((i % 4) * 75, 28 + floori(i / 4.0) * 35, 71, 31), _choose.bind(i))
 		b.toggle_mode = true

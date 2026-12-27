@@ -6,6 +6,7 @@ const ConstructionArt := preload("res://scripts/rts/map/source_construction_art.
 const SourceMatch := preload("res://scripts/rts/map/multi03_opening.gd")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
 const SaveDialog := preload("res://ui/rts/save_dialog.gd")
+const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const GATE_ID := "MODEL-051"
 @onready var source: SourceMatch = $Match
 var catalog := Catalog.new()
@@ -318,6 +319,32 @@ func _unhandled_input(event: InputEvent) -> void:
 			worker_hud.ledger.hide()
 			get_viewport().set_input_as_handled()
 			return
+	if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed and not source.paused and not source.finished:
+		var badge := IconBadge.key_name(event)
+		if worker_hud.appointments.visible and _press_marked(worker_hud.appointments._actions, badge):
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
+		if _build_menu and badge == "Tab":
+			worker_hud._toggle_plans()
+			get_viewport().set_input_as_handled()
+			return
+		if worker_hud.transport.is_visible_in_tree() and _press_marked(worker_hud.transport, badge):
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
+		if _command_row.is_visible_in_tree() and _press_marked(_command_row, badge):
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
+		if worker_hud.commander.visible and _press_marked(worker_hud.lord_commands, badge):
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
+		if worker_hud.commands.is_visible_in_tree() and not _build_menu and _press_marked(worker_hud.commands, badge):
+			_refresh_text()
+			get_viewport().set_input_as_handled()
+			return
 	if _has_workers() and not _build_menu and not source.paused and not source.finished:
 		if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.alt_pressed:
 			if event.physical_keycode == KEY_Z and source.owns_city(source.active_map):
@@ -350,6 +377,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	super._unhandled_input(event)
+
+
+func _press_marked(container: Node, badge: String) -> bool:
+	for child in container.get_children():
+		var button := child as Button
+		if button == null or button.disabled or not button.is_visible_in_tree():
+			continue
+		if str(button.get_meta("hotkey", "")) == badge:
+			button.pressed.emit()
+			return true
+	return false
 
 
 func _explain_plan(kind: String, reason: String) -> void:
@@ -1233,12 +1271,14 @@ func _building_icon(kind: String) -> String:
 
 func _command(caption: String, icon: String, callback: Callable, detail := "") -> Button:
 	var button := super._command(caption, icon, callback, detail)
+	button.set_meta("caption", caption)
 	button.custom_minimum_size = Vector2(76, 33)
 	return button
 
 
 func _office_button(icon: String, tip: String, callback: Callable) -> void:
 	var button := _hud_button(_command_row, "", tip, callback, icon, Vector2(48, 48))
+	button.set_meta("caption", tip)
 	button.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	button.add_theme_constant_override("icon_max_width", 40)
 	button.add_theme_stylebox_override("normal", _style(Color("#241611"), Color("#ba9156"), 3))

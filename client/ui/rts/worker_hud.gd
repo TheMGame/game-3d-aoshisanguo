@@ -1,13 +1,25 @@
 extends Control
 ## Native UI coordinates are 800 x 600. Widescreen adds space to the parchment.
 const Art := preload("res://ui/rts/worker_art.gd")
-const Look := preload("res://ui/rts/ui_skin.gd")
 const MenuArt := preload("res://ui/rts/skirmish_art.gd")
 const Plans := preload("res://ui/rts/construction_panel.gd")
+const IconBadge := preload("res://ui/rts/icon_badge.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const GOLD := Color("#fff33f")
 const SIDE := 150
 const ORDERS := 84
-const HEIGHT := 162
+const HEIGHT := 196
+const PAD := 17
+const COMMAND_KEYS := {
+	"stop": "S", "build": "Z", "leave": "L", "repeat": "C", "return": "D",
+	"repair": "R", "cancel": "X", "unhitch": "M", "haul": "T",
+}
+const COMMAND_NAMES := {
+	"stop": "停止", "build": "建造", "leave": "出城", "repeat": "采集", "return": "撤出",
+	"repair": "修理", "cancel": "撤销", "unhitch": "解马", "haul": "运载",
+}
+const COMMANDER_KEYS := ["O", "J", ".", "P", "T", "V", "C", "K"]
+const COMMANDER_NAMES := ["县衙", "军士", "民夫", "任命", "出城", "物资", "本城", "帮助"]
 
 var top := TextureRect.new()
 var bar := Control.new()
@@ -60,13 +72,13 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 		map.custom_minimum_size = Vector2.ZERO
 		map.show_inactive_view = true
 		map.size = Vector2(130, 128)
-		map.position.y = 28
+		map.position.y = 28 + PAD
 	town_map.position.x = 10
-	Art.button(bar, "city", Vector2(8, 8), Vector2(16, 16), ui._switch.bind(0), ui.match_game.config.maps[0].label)
+	Art.button(bar, "city", Vector2(8, 8 + PAD), Vector2(16, 16), ui._switch.bind(0), ui.match_game.config.maps[0].label)
 	Art.button(bar, "hourglass", Vector2.ZERO, Vector2(25, 21), ui._switch.bind(1), "城外战场")
 	Art.button(bar, "idle_worker", Vector2(10, -31), Vector2(30, 30), ui._focus_idle, "闲置民夫")
 	bar.add_child(portraits)
-	portraits.position = Vector2(170, 29)
+	portraits.position = Vector2(170, 29 + PAD)
 	portraits.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	portraits.add_child(cards)
 	cards.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -80,8 +92,8 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 			Vector2(0, 50), Vector2(28, 28), ui._open_haul, "运载", true).hide()
 	bar.add_child(commands)
 	commands.columns = 2
-	commands.add_theme_constant_override("h_separation", 2)
-	commands.add_theme_constant_override("v_separation", 2)
+	commands.add_theme_constant_override("h_separation", 4)
+	commands.add_theme_constant_override("v_separation", 12)
 	# Laborer hotkeys in DATA/chinesetaiwan.txs: Z (8246) builds, R (8245) repairs.
 	_command("stop", ui._stop, "停止")
 	_command("build", ui._open_build_menu, "建造 [Z]")
@@ -98,38 +110,47 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 				ui._return_cargo())
 	_command("repair", ui._set_mode.bind("repair"), "修理 [R]")
 	_command("cancel", ui._undo_worker_order, "撤销末项")
-	Art.icon_button(commands, "unhitch", preload("res://ui/assets/stable/unhitch.png"),
-			Vector2.ZERO, Vector2(35, 35), ui._release_mounts, "解马", true).hide()
-	Art.icon_button(commands, "haul", preload("res://ui/assets/logistics/load.png"),
-			Vector2.ZERO, Vector2(35, 35), ui._open_haul, "运载", true).hide()
+	var unhitch := Art.icon_button(commands, "unhitch", preload("res://ui/assets/stable/unhitch.png"),
+			Vector2.ZERO, Vector2(35, 35), ui._release_mounts, "解马", true)
+	IconBadge.decorate(unhitch, COMMAND_KEYS["unhitch"], COMMAND_NAMES["unhitch"], Rect2(0, 35, 35, 11), 9, false)
+	unhitch.hide()
+	var haul := Art.icon_button(commands, "haul", preload("res://ui/assets/logistics/load.png"),
+			Vector2.ZERO, Vector2(35, 35), ui._open_haul, "运载", true)
+	IconBadge.decorate(haul, COMMAND_KEYS["haul"], COMMAND_NAMES["haul"], Rect2(0, 35, 35, 11), 9, false)
+	haul.hide()
 	bar.add_child(plans)
-	plans.position = Vector2(170, 26)
+	plans.position = Vector2(170, 18)
 	plans.configure(ui.match_game, ui._cost_text)
 	plans.picked.connect(ui._set_mode)
 	bar.add_child(build_info)
-	build_info.size = Vector2(74, 138)
-	Art.button(build_info, "back", Vector2.ZERO, Vector2(35, 35), ui._close_build_menu, "返回", true)
+	build_info.size = Vector2(78, 142)
+	var back := Art.button(build_info, "back", Vector2.ZERO, Vector2(35, 35), ui._close_build_menu, "返回", true)
+	IconBadge.decorate(back, "Esc", "返回", Rect2(0, 35, 35, 11), 9, false)
 	build_info.add_child(page)
 	page.flat = false
 	page.focus_mode = FOCUS_NONE
-	page.size = Vector2(35, 35)
-	page.position = Vector2(37, 0)
+	page.size = Vector2(39, 35)
+	page.position = Vector2(39, 0)
+	page.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	page.tooltip_text = "金锁表示尚未解锁。无锁的灰色图标表示缺少物资或本城不支持造船。"
-	page.add_theme_font_size_override("font_size", 12)
+	page.add_theme_font_size_override("font_size", 10)
 	page.add_theme_color_override("font_color", Color("#ffdf76"))
 	for state in ["normal", "pressed", "hover"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("#421d10")
 		style.set_border_width_all(1)
 		style.border_color = Color("#996533") if state == "normal" else Color("#ffe06e")
+		style.content_margin_left = 18
+		style.content_margin_right = 1
 		page.add_theme_stylebox_override(state, style)
+	IconBadge.badge(page, "Tab", Vector2(1, 1), 10.0, 7)
 	page.pressed.connect(_toggle_plans)
 	build_info.add_child(build_status)
-	build_status.position = Vector2(0, 41)
-	build_status.size = Vector2(72, 91)
+	build_status.position = Vector2(1, 50)
+	build_status.size = Vector2(76, 86)
 	build_status.mouse_filter = MOUSE_FILTER_PASS
 	build_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	build_status.add_theme_font_size_override("font_size", 11)
+	build_status.add_theme_font_size_override("font_size", 10)
 	build_status.add_theme_color_override("font_color", Color("#ffdc87"))
 	build_status.add_theme_color_override("font_shadow_color", Color.BLACK)
 	for id in ["portrait", "logger", "miner", "builder", "porter"]:
@@ -232,12 +253,15 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 		["laborer", "选中本城民夫", _select_workers], ["scrolls", "帮助", _toggle_help],
 	]
 	for i in actions.size():
-		var rect := Rect2(37 * (i % 2), 37 * floori(i / 2.0), 35, 35)
+		var rect := Rect2(39 * (i % 2), 47 * floori(i / 2.0), 35, 35)
+		var button: Button
 		if actions[i][0] == "appoint":
 			appoint_button = appointments.command(lord_commands, "appoint", rect.position, actions[i][2], actions[i][1])
-			continue
-		Art.icon_button(lord_commands, actions[i][0], MenuArt.texture(actions[i][0]),
-				rect.position, Vector2(35, 35), actions[i][2], actions[i][1], true)
+			button = appoint_button
+		else:
+			button = Art.icon_button(lord_commands, actions[i][0], MenuArt.texture(actions[i][0]),
+					rect.position, Vector2(35, 35), actions[i][2], actions[i][1], true)
+		IconBadge.decorate(button, COMMANDER_KEYS[i], COMMANDER_NAMES[i], Rect2(0, 35, 35, 11), 9, false)
 	_refresh_counts(_ui.match_game)
 
 
@@ -305,7 +329,9 @@ func _select_workers() -> void:
 
 
 func _command(id: String, action: Callable, tip: String) -> Button:
-	return Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
+	var button := Art.button(commands, id, Vector2.ZERO, Vector2(35, 35), action, tip, true)
+	IconBadge.decorate(button, str(COMMAND_KEYS.get(id, "")), str(COMMAND_NAMES.get(id, "")), Rect2(0, 35, 35, 11), 9, false)
+	return button
 
 
 func _build_top() -> void:
@@ -370,15 +396,16 @@ func _layout() -> void:
 	bar.position = Vector2(0, size.y - HEIGHT)
 	bar.size = Vector2(size.x, HEIGHT)
 	field_map.position.x = size.x - 140
-	bar.get_node("hourglass").position = Vector2(size.x - 141, 7)
+	bar.get_node("hourglass").position = Vector2(size.x - 141, 7 + PAD)
 	var x := size.x - SIDE - ORDERS
-	commands.position = Vector2(x + 5, 10)
-	lord_commands.position = commands.position
-	appointments.layout(commands.position)
+	commands.position = Vector2(x + 5, 4)
+	commander.position = Vector2(0, 24)
+	lord_commands.position = commands.position - commander.position
+	appointments.layout(commands.position - commander.position)
 	if opening.is_inside_tree() and opening.controller != null:
 		opening.layout()
 	build_info.position = commands.position
-	filters.position = Vector2(x - 45, 31)
+	filters.position = Vector2(x - 45, 58)
 	portraits.size = Vector2(filters.position.x - portraits.position.x - 4, 122)
 	bar.queue_redraw()
 
@@ -387,10 +414,20 @@ func _draw_bar() -> void:
 	var right := SIDE + ORDERS
 	# The HUD frame art is authored at 3x (2400x486); keep the 800x600 slice grid.
 	var k := _footer.get_width() / 800.0
-	var h := _footer.get_height()
-	bar.draw_texture_rect_region(_footer, Rect2(0, 0, SIDE, HEIGHT), Rect2(0, 0, SIDE * k, h))
-	bar.draw_texture_rect_region(_footer, Rect2(SIDE, 0, bar.size.x - SIDE - right, HEIGHT), Rect2(150 * k, 0, 416 * k, h))
-	bar.draw_texture_rect_region(_footer, Rect2(bar.size.x - right, 0, right, HEIGHT), Rect2(566 * k, 0, right * k, h))
+	var top_edge := 14.0
+	var bottom_edge := 14.0
+	var middle := HEIGHT - top_edge - bottom_edge
+	var source_middle := (162.0 - top_edge - bottom_edge) * k
+	for strip: Array in [[0.0, SIDE, 0.0], [150.0, 416.0, SIDE], [566.0, right, bar.size.x - right]]:
+		var src_x: float = strip[0] * k
+		var dst_x: float = strip[2]
+		var width: float = strip[1]
+		bar.draw_texture_rect_region(_footer, Rect2(dst_x, 0, width, top_edge),
+				Rect2(src_x, 0, width * k, top_edge * k))
+		bar.draw_texture_rect_region(_footer, Rect2(dst_x, top_edge, width, middle),
+				Rect2(src_x, top_edge * k, width * k, source_middle))
+		bar.draw_texture_rect_region(_footer, Rect2(dst_x, HEIGHT - bottom_edge, width, bottom_edge),
+				Rect2(src_x, (162.0 - bottom_edge) * k, width * k, bottom_edge * k))
 
 
 func _toggle_plans() -> void:
@@ -511,14 +548,15 @@ func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: Stri
 	build_info.visible = building
 	plans.visible = building
 	if building:
-		plans.position.x = 260 if single else 170
-		var columns := 6 if single and bar.size.x < 900 else 8
+		plans.refresh(game, choice)
+		var shown := plans.get_children().filter(func(item: Node) -> bool: return (item as Button).visible).size()
+		var columns := 6 if single and bar.size.x < 900 and shown <= 12 else 8
 		if plans.columns != columns:
 			plans.columns = columns
 			plans.reset_size()
+		plans.position.x = 170 if columns == 8 and single and bar.size.x < 900 else (260 if single else 170)
 		if game.research == null and not plans.expanded and choice in plans.buttons and not plans.buttons[choice].visible:
 			plans.show_all_plans(true)
-		plans.refresh(game, choice)
 		page.text = "可建" if plans.expanded else "全部"
 		build_status.text = _construction_status(game, choice)
 		build_status.tooltip_text = plans.Rules.research_hint(game)
