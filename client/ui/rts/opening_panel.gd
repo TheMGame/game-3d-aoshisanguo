@@ -20,6 +20,8 @@ const PORTRAIT_FILES := {"gate": "market", "market": "gate"}
 const JOBS := {"grain": "grain", "meat": "meat", "food": "wine", "wine": "brewing", "": "resting"}
 const JOB_LABELS := {"": "待命", "grain": "种田", "meat": "养猪", "food": "制粮", "wine": "酿酒"}
 const MATERIAL := {"grain": "field", "meat": "pig", "food": "rations", "wine": "drink"}
+const STOCK_ICONS := {"gold": "resource_gold", "grain": "resource_grain", "meat": "resource_meat",
+		"wood": "resource_wood", "iron": "resource_iron", "food": "resource_food", "wine": "resource_wine"}
 const BUILDING_NAMES := {"office": "州府", "arch": "牌楼", "village": "村庄"}
 const RECRUIT_SHADER := preload("res://ui/rts/recruit_card.gdshader")
 const PAD := 17
@@ -102,6 +104,7 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 	if game.config.has("skirmish"):
 		for key: String in game.STORES:
 			art(MATERIAL.get(key, key))
+			art(STOCK_ICONS.get(key, MATERIAL.get(key, key)))
 		for id in ["farm", "labor", JOBS[""], JOBS.grain, JOBS.meat]:
 			art(id)
 	# Only the individual cards intercept clicks. Blank parchment stays with the bar.
@@ -249,7 +252,7 @@ func _draw_stock() -> void:
 		var key: String = game.STORES[i]
 		var y: int = 22 * i
 		_stock.draw_texture_rect(_drawer, Rect2(0, y, 80, 22), false)
-		_stock.draw_texture_rect(art(MATERIAL.get(key, key)), Rect2(3, y + 3, 16, 16), false)
+		_stock.draw_texture_rect(art(STOCK_ICONS.get(key, MATERIAL.get(key, key))), Rect2(2, y + 2, 18, 18), false)
 		var count := str(game.stocks[game.local_city()].count(key))
 		if _skin == "red":
 			# Dark lacquer row: gold numerals with a hard drop shadow.
