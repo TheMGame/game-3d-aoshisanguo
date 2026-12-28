@@ -103,6 +103,58 @@ func _preview(key: String) -> void:
 		root.get_texture().get_image().save_png("res://../temp/temple_" + key + ".png")
 
 
+func _appoint_ritual_officer(hud: Control) -> bool:
+	var roster: Control = hud.appointments
+	for role in RtsMatch.OFFICE_NAMES.size():
+		for target in [hud._office_icons[role], hud._office_labels[role]]:
+			_click(target, Vector2(16, 10))
+			if not check(roster.is_visible_in_tree() and roster.role == role and roster.tabs[role].button_pressed,
+					"Open %s from %s" % [RtsMatch.OFFICE_NAMES[role], target.get_class()]):
+				return false
+			_click(roster.cancel)
+	_click(hud.appoint_button)
+	if not check(roster.is_visible_in_tree() and roster.buttons[0].is_visible_in_tree(), "Ruler command opens the roster"):
+		return false
+	_click(roster.tabs[RtsMatch.Office.SECURITY])
+	_click(roster.buttons[0])
+	check(game.appointed(RtsMatch.Office.SECURITY) == null and not roster.confirm.disabled, "Selection awaits confirmation")
+	_click(roster.confirm)
+	var holder := game.appointed(RtsMatch.Office.SECURITY)
+	if not check(holder != null, "Appoint the security officer"):
+		return false
+	ui._refresh_text()
+	var label: Label = hud._office_labels[RtsMatch.Office.SECURITY]
+	_click(label, Vector2(16, 28))
+	if not check(label.text.contains(holder.data.label) and roster.is_visible_in_tree() and roster.role == RtsMatch.Office.SECURITY,
+			"Reopen an occupied office by clicking the holder's name"):
+		return false
+	_click(roster.tabs[RtsMatch.Office.ADMINISTRATION])
+	_click(roster.buttons[0])
+	_click(roster.cancel)
+	if not check(not roster.visible and game.appointed(RtsMatch.Office.SECURITY) == holder
+			and game.appointed(RtsMatch.Office.ADMINISTRATION) == null, "Cancelling a transfer keeps the original post"):
+		return false
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_P
+		event.physical_keycode = KEY_P
+		event.pressed = down
+		root.push_input(event, true)
+	if not check(roster.is_visible_in_tree(), "P opens appointments"):
+		return false
+	_click(roster.tabs[RtsMatch.Office.ADMINISTRATION])
+	_click(roster.buttons[0])
+	_click(roster.confirm)
+	if not check(game.appointed(RtsMatch.Office.ADMINISTRATION) == holder and game.appointed(RtsMatch.Office.SECURITY) == null,
+			"Confirming a transfer vacates the previous post"):
+		return false
+	_click(hud._office_icons[RtsMatch.Office.RITUAL])
+	_click(roster.buttons[0])
+	_click(roster.confirm)
+	return check(game.temples.has_officer() and game.temples.officer == holder and game.appointed(RtsMatch.Office.ADMINISTRATION) == null,
+			"Appoint the ritual officer directly from the ruler screen")
+
+
 func _play() -> void:
 	var t := game.temples
 	check(_place("house", Vector2i(78, 23)) != null, "House")
@@ -121,17 +173,7 @@ func _play() -> void:
 	ui._choose([] as Array[RtsUnit], false)
 	ui._refresh_text()
 	var hud: Control = ui.worker_hud
-	_click(hud.appoint_button)
-	for role in [RtsMatch.Office.SECURITY, RtsMatch.Office.ADMINISTRATION]:
-		_click(hud.appointments.tabs[role])
-		_click(hud.appointments.buttons[0])
-		_click(hud.appointments.confirm)
-		check(game.appointed(role) != null, "Appoint additional officer")
-		_click(hud.appoint_button)
-	_click(hud.appointments.tabs[RtsMatch.Office.RITUAL])
-	_click(hud.appointments.buttons[0])
-	_click(hud.appointments.confirm)
-	if not check(t.has_officer(), "Appoint ritual officer from the ruler screen"):
+	if not _appoint_ritual_officer(hud):
 		return
 	var general := t.officer
 	var id: int = general.get_meta("person_id")

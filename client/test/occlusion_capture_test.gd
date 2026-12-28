@@ -36,8 +36,8 @@ func _run() -> void:
 	worker.delivery_target = arch
 	worker.position = arch.position + Vector3.LEFT
 	var mesh := arch._model.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
-	var trim := StandardMaterial3D.new()
-	mesh.material_overlay = trim
+	var original_overlay := StandardMaterial3D.new()
+	mesh.material_overlay = original_overlay
 	var main := game.camera()
 	var screen := main.get_viewport().get_visible_rect().size
 	for zoom in [22.0, 42.0]:
@@ -61,13 +61,22 @@ func _run() -> void:
 	game.center_camera(Vector3(12, 0, 12))
 	reveal._process(0.0)
 	check(reveal.passes.is_empty() and worker._capture_layers == 0, "Off-screen buildings release their layers")
-	check(previous.is_queued_for_deletion() and mesh.material_overlay == trim, "Free the buffer and restore the original overlay")
+	check(previous.is_queued_for_deletion() and mesh.material_overlay == original_overlay, "Free the buffer and restore the original overlay")
+	arch.apply_faction(game.team_color)
 	game.center_camera(arch.position)
 	reveal._process(0.0)
 	check(reveal.passes.size() == 1, "Returning to town resumes the capture")
+	var trim := mesh.get_active_material(0).next_pass as ShaderMaterial
+	check(trim != null and trim.get_shader_parameter("faction") == game.team_color, "Keep the arch trim during delivery")
+	check(mesh.mesh.surface_get_material(0).next_pass == null, "Leave the shared arch material uncolored")
+	arch.apply_faction(game.faction_color(1))
+	check(reveal.passes.has(arch.get_instance_id()) and mesh.material_overlay == reveal.passes[arch.get_instance_id()].material,
+			"Changing ownership keeps the worker visible")
 	game.set_occlusion_reveal_enabled(false)
 	reveal._process(0.0)
-	check(reveal.passes.is_empty() and worker._capture_layers == 0 and mesh.material_overlay == trim, "Turning reveal off releases the capture")
+	check(reveal.passes.is_empty() and worker._capture_layers == 0 and mesh.material_overlay == original_overlay, "Turning reveal off releases the capture")
+	trim = mesh.get_active_material(0).next_pass as ShaderMaterial
+	check(trim != null and trim.get_shader_parameter("faction") == game.faction_color(1), "Keep the new owner's trim after release")
 	ui.queue_free()
 	await process_frame
 	await process_frame

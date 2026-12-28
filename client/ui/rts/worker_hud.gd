@@ -38,6 +38,7 @@ var lord_commands := Control.new()
 var appoint_button: Button
 var appointments := preload("res://ui/rts/officer_appointments.gd").new()
 var _commander_info := Control.new()
+var _office_buttons: Array[Button] = []
 var _office_labels: Array[Label] = []
 var _office_icons: Array[TextureRect] = []
 var _commander_counts: Array[Label] = []
@@ -237,13 +238,19 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 		count.add_theme_font_override("font", Look.body_font(0.3))
 		_commander_counts.append(count)
 	# Legacy filenames follow the officer slots 30260–30263: 治安、科技、祭祀、政务.
-	for i in 4:
+	var hover := Look.flat(Color("#ffdf7b38"), Color("#92531e"), 2, 0)
+	for i in RtsMatch.OFFICE_NAMES.size():
 		var at := Vector2(258 + (i % 2) * 148, 49 + floori(i / 2.0) * 46)
-		var icon := MenuArt.picture(_commander_info, ["bow", "formation", "cavalry", "army"][i], Rect2(at, Vector2(38, 38)))
+		var slot := MenuArt.hit(_commander_info, Rect2(at - Vector2(2, 2), Vector2(146, 42)), _open_appointments.bind(i))
+		slot.add_theme_stylebox_override("hover", hover)
+		slot.add_theme_stylebox_override("pressed", hover)
+		slot.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		slot.tooltip_text = "任命" + RtsMatch.OFFICE_NAMES[i] + "官"
+		_office_buttons.append(slot)
+		var icon := MenuArt.picture(slot, ["bow", "formation", "cavalry", "army"][i], Rect2(2, 2, 38, 38))
 		icon.material = Art.gray()
 		_office_icons.append(icon)
-		var rect := Rect2(at + Vector2(44, 0), Vector2(102, 38))
-		var label := MenuArt.caption(_commander_info, "", rect, ink, false, 13)
+		var label := MenuArt.caption(slot, "", Rect2(46, 2, 100, 38), ink, false, 13)
 		label.add_theme_font_override("font", Look.body_font(0.42))
 		label.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
 		_office_labels.append(label)
@@ -267,12 +274,12 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 	_refresh_counts(_ui.match_game)
 
 
-func _open_appointments() -> void:
+func _open_appointments(role: RtsMatch.Office = appointments.role) -> void:
 	if appoint_button.disabled or not commander.is_visible_in_tree():
 		return
 	lord_commands.hide()
 	_commander_info.hide()
-	appointments.open()
+	appointments.open(role)
 
 
 func _close_appointments() -> void:
@@ -293,12 +300,13 @@ func _refresh_counts(game: RtsMatch) -> void:
 	_commander_counts[0].text = "%d/100" % game.morale
 	_commander_counts[1].text = str(soldiers)
 	_commander_counts[2].text = str(generals)
-	for i in _office_icons.size():
-		var officer := game.appointed(i)
-		_office_icons[i].material = null if officer != null else Art.gray()
-		_office_labels[i].text = RtsMatch.OFFICE_NAMES[i] + "官\n" + (str(officer.data.label) if officer != null else "未任命")
 	appoint_button.disabled = game.research == null or game.paused or game.finished
 	appoint_button.material = Art.gray() if appoint_button.disabled else null
+	for i in _office_icons.size():
+		var officer := game.appointed(i)
+		_office_buttons[i].disabled = appoint_button.disabled
+		_office_icons[i].material = null if officer != null else Art.gray()
+		_office_labels[i].text = RtsMatch.OFFICE_NAMES[i] + "官\n" + (str(officer.data.label) if officer != null else "未任命")
 	if appointments.visible:
 		appointments.refresh()
 

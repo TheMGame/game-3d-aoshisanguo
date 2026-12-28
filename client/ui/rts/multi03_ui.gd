@@ -6,6 +6,7 @@ const ConstructionArt := preload("res://scripts/rts/map/source_construction_art.
 const SourceMatch := preload("res://scripts/rts/map/multi03_opening.gd")
 const CityGate := preload("res://scripts/rts/map/source_city_gate.gd")
 const SaveDialog := preload("res://ui/rts/save_dialog.gd")
+const PauseMenu := preload("res://ui/rts/pause_menu.gd")
 const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const GATE_ID := "MODEL-051"
 @onready var source: SourceMatch = $Match
@@ -190,16 +191,20 @@ func _key(event: InputEventKey) -> void:
 			_refresh_text()
 			get_viewport().set_input_as_handled()
 			return
-	if code in [KEY_F2, KEY_F3] and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty():
+	if code in [KEY_F2, KEY_F3, KEY_F5] and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty():
 		if event.shift_pressed:
 			if not source.paused and source.can_view(code - KEY_F1):
 				_switch(code - KEY_F1)
+		elif code == KEY_F5:
+			if not source.paused:
+				_toggle_pause()
+			(_pause_overlay as PauseMenu).open_settings()
 		else:
 			_open_saves(code == KEY_F2)
 		get_viewport().set_input_as_handled()
 		return
 	if (code == KEY_G and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
-			and not _build_menu and _keys.find_key(code) == null
+			and not _build_menu and not source.paused and _keys.find_key(code) == null
 			and source.can_control_gate(source.active_map)):
 		_select_gate()
 		get_viewport().set_input_as_handled()
@@ -1578,52 +1583,30 @@ func _return_from_saves(saved_name: String, was_paused: bool) -> void:
 
 func _show_pause_menu() -> void:
 	sounds.stop_world()
-	_pause_overlay = ColorRect.new()
-	_pause_overlay.color = Color(0.04, 0.06, 0.04, 0.66)
-	add_child(_pause_overlay)
-	_pause_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center := CenterContainer.new()
-	_pause_overlay.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel := _panel(center)
-	var body := VBoxContainer.new()
-	panel.add_child(body)
-	Look.style_heading(_label(body, source.player_name + "  ·  " + source.config.maps[source.active_map].label, 26, Look.GOLD), Look.GOLD, 0.25)
-	if not source.skirmish.is_empty():
-		var rules := source.skirmish
-		var levels := preload("res://ui/rts/skirmish_lobby.gd").LEVELS
-		_label(body, "%s　%d 城　%d 名对手　难度%s" % [
-			source.config.scenario_name, rules.cities, rules.ai, levels[rules.difficulty]], 15, INK)
-		_label(body, "当前科技%s　外交%s　%s灾祸　%s黑雾" % [levels[source.research.level], "可变" if rules.diplomacy else "固定",
-				"有" if rules.disasters else "无", "有" if rules.fog else "无"], 14, MUTED)
-	var reveal := CheckButton.new()
-	reveal.text = "显示被建筑遮挡的人物"
-	reveal.button_pressed = source.occlusion_reveal_enabled
-	reveal.toggled.connect(source.set_occlusion_reveal_enabled)
-	body.add_child(reveal)
-	var fast := CheckButton.new()
-	fast.text = "双倍速度"
-	fast.button_pressed = source.speed == 2.0
-	fast.toggled.connect(func(enabled: bool):
+	var menu := PauseMenu.new()
+	_pause_overlay = menu
+	add_child(menu)
+	menu.configure(source, sounds, show_debug_controls)
+	menu.reveal.toggled.connect(source.set_occlusion_reveal_enabled)
+	menu.fast.toggled.connect(func(enabled: bool):
 		source.speed = 2.0 if enabled else 1.0
 		_speed_button.text = String.num(source.speed) + "×")
-	body.add_child(fast)
-	sounds.add_volume_control(body)
-	var debug_btn := CheckButton.new()
-	debug_btn.text = "显示研究调试按钮"
-	debug_btn.button_pressed = show_debug_controls
-	debug_btn.toggled.connect(func(v: bool):
-		show_debug_controls = v
+	menu.debug.toggled.connect(func(enabled: bool):
+		show_debug_controls = enabled
 		_state_key = ""
 		_refresh_text())
-	body.add_child(debug_btn)
-	var progress := HBoxContainer.new()
-	body.add_child(progress)
-	for saving in [true, false]:
-		var title := "保存进度" if saving else "载入进度"
-		var button := _button(progress, title, _open_saves.bind(saving))
-		button.name = title
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.tooltip_text = title + (" · F2" if saving else " · F3")
-	_button(body, "回到游戏", _toggle_pause)
-	_button(body, "返回主菜单", func(): get_tree().change_scene_to_file("res://scenes/mvp/game_setup.tscn"))
+	menu.save.pressed.connect(_open_saves.bind(true))
+	menu.load_game.pressed.connect(_open_saves.bind(false))
+	menu.resume.pressed.connect(_toggle_pause)
+	menu.restart_requested.connect(_restart)
+	menu.exit_requested.connect(func(): get_tree().change_scene_to_file("res://scenes/mvp/game_setup.tscn"))
+
+
+func _restart() -> void:
+	# A plain scene reload would discard the map and lobby options.
+	var fresh := (load(scene_file_path) as PackedScene).instantiate() as Control
+	fresh.saves.directory = saves.directory
+	var game := fresh.get_node("Match") as SourceMatch
+	var snapshot := preload("res://scripts/rts/save/match_state.gd").new()
+	snapshot.prepare(game, snapshot.opening_settings(source))
+	get_tree().change_scene_to_node(fresh)

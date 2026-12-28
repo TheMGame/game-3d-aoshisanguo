@@ -227,8 +227,10 @@ func _play() -> void:
 	check(hud.appoint_button.is_visible_in_tree() and hud.lord_commands.get_child(3) == hud.appoint_button
 			and hud.lord_commands.get_child(7).tooltip_text == "帮助", "Ruler's appointment and help commands")
 	_click(hud.appoint_button)
-	check(appointments.visible and not appointments.next_page.visible and not appointments.previous_page.visible,
-			"Short roster needs no page controls")
+	check(appointments.visible and appointments.role == RtsMatch.Office.SECURITY
+			and not appointments.next_page.visible and not appointments.previous_page.visible,
+			"Start on security without page controls for a short roster")
+	_click(appointments.tabs[RtsMatch.Office.SCIENCE])
 	_click(appointments.buttons[1])
 	game.combat._hit(recruit, 10000)
 	ui._refresh_text()
@@ -264,13 +266,26 @@ func _play() -> void:
 	ui._choose([] as Array[RtsUnit], false)
 	ui._refresh_text()
 	_click(hud.appoint_button)
-	check(appointments.previous_page.disabled and appointments.confirm.disabled, "Reopen at page one with no pending choice")
+	check(appointments.role == RtsMatch.Office.SCIENCE and appointments.previous_page.disabled and appointments.confirm.disabled,
+			"Reopen the selected office at page one with no pending choice")
 	_click(appointments.next_page)
 	_click(appointments.buttons[0])
 	check(not game.research.has_officer(), "Selecting a candidate awaits confirmation")
 	_click(appointments.confirm)
 	check(game.research.officer == game.units.back() and hud.appoint_button.is_visible_in_tree(),
 			"Confirm appoints the newest general from page two and returns to the ruler")
+	_click(hud._office_icons[RtsMatch.Office.SECURITY])
+	_click(appointments.buttons[0])
+	_click(appointments.confirm)
+	var incumbent := game.appointed(RtsMatch.Office.SECURITY)
+	check(incumbent != null and incumbent != game.research.officer and game.research.has_officer(),
+			"Different generals can serve at the same time")
+	_click(hud._office_labels[RtsMatch.Office.SECURITY])
+	_click(appointments.next_page)
+	_click(appointments.buttons[0])
+	_click(appointments.confirm)
+	check(game.appointed(RtsMatch.Office.SECURITY) == game.units.back() and not game.research.has_officer(),
+			"Transferring the science officer replaces the incumbent and clears science")
 	game.inns.refresh(func(): return 0)
 	var former := a.inn_guests[0]
 	game.destroy_structure(a)

@@ -714,6 +714,10 @@ func local_city() -> int:
 	return active_map if owns_city(active_map) else 0
 
 
+func can_hold_office(unit: RtsUnit) -> bool:
+	return is_instance_valid(unit) and unit.alive and unit.side == 0 and unit.kind == "general"
+
+
 func appointed(role: Office) -> RtsUnit:
 	var unit: RtsUnit
 	match role:
@@ -721,9 +725,25 @@ func appointed(role: Office) -> RtsUnit:
 		Office.SCIENCE: unit = research.officer if research != null else null
 		Office.RITUAL: unit = temples.officer if temples != null else null
 		Office.ADMINISTRATION: unit = administration_officer
-	if is_instance_valid(unit) and unit.alive and unit.side == 0 and unit.kind == "general":
-		return unit
-	return null
+	return unit if can_hold_office(unit) else null
+
+
+func appoint_officer(role: Office, unit: RtsUnit) -> bool:
+	if paused or finished or research == null or role not in Office.values() \
+			or not can_hold_office(unit) or unit not in units or appointed(role) == unit:
+		return false
+	# 0x460AD0 replaces the incumbent and releases the general's previous post.
+	# A legacy save can have more than one previous post for the same general.
+	for i in OFFICE_NAMES.size():
+		if i != role and appointed(i) != unit:
+			continue
+		var holder := unit if i == role else null
+		match i:
+			Office.SECURITY: security_officer = holder
+			Office.SCIENCE: research.officer = holder
+			Office.RITUAL: temples.officer = holder
+			Office.ADMINISTRATION: administration_officer = holder
+	return true
 
 
 func owns_city(index: int) -> bool:

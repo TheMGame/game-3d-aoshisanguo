@@ -45,6 +45,13 @@ func _register_map(game: Opening) -> void:
 			_register(gate)
 
 
+func opening_settings(game: Opening) -> Dictionary:
+	var initial := {}
+	for key in INITIAL:
+		initial[key] = game.get(key)
+	return {"initial": initial, "seed": game._opening_random.seed, "clock": game.clock.profile}
+
+
 func capture(ui: Control) -> Dictionary:
 	var game := ui.get_node("Match") as Opening
 	_register_map(game)
@@ -55,8 +62,7 @@ func capture(ui: Control) -> Dictionary:
 	for item in game.structures:
 		if game._visits.has(item):
 			_register(game._visits[item])
-	var data := {"initial": {}, "running": {}, "seed": game._opening_random.seed,
-			"clock": game.clock.profile, "fraction": game.clock._fraction, "active": game.active_map,
+	var data := {"running": {}, "fraction": game.clock._fraction, "active": game.active_map,
 			"inn_pool": game.inns.pool.duplicate(), "opponents": game.opponents.cities.duplicate(true),
 			"build_phase": game.economy._build_phase, "field_rng": game.economy._field_rng.state,
 			"scouts": game.combat.scouts_dispatched, "alert_period": game.combat.alert_period,
@@ -69,8 +75,7 @@ func capture(ui: Control) -> Dictionary:
 			"bonuses": temple.bonuses.duplicate(true), "disasters": temple.disasters.duplicate(true),
 			"relief": temple.relief.duplicate(true),
 			"officer": _id(temple.officer) if temple.has_officer() else -1}
-	for key in INITIAL:
-		data.initial[key] = game.get(key)
+	data.merge(opening_settings(game))
 	for key in RUNNING:
 		data.running[key] = game.get(key)
 	for i in game.maps.size():

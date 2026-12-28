@@ -282,19 +282,25 @@ func add_volume_control(parent: Control) -> void:
 	title.text = "语音和音效 %d%%" % roundi(level * 100.0)
 	title.custom_minimum_size.x = 130
 	row.add_child(title)
+	var slider := volume_slider()
+	row.add_child(slider)
+	slider.value_changed.connect(func(value: float):
+		title.text = "语音和音效 %d%%" % roundi(value))
+
+
+func volume_slider() -> HSlider:
 	var slider := HSlider.new()
 	slider.custom_minimum_size.x = 150
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.value = roundf(level * 100.0)
-	row.add_child(slider)
 	slider.value_changed.connect(func(value: float):
-		title.text = "语音和音效 %d%%" % roundi(value)
 		set_level(value / 100.0))
 	slider.drag_ended.connect(func(changed: bool):
 		if changed:
 			click())
 	slider.tree_exiting.connect(_save_level.bind(level))
+	return slider
 
 
 func _save_level(previous: float) -> void:

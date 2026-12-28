@@ -1,13 +1,14 @@
 extends Control
-## Both appointments use the same roster and confirmation controls.
+## The four offices share a roster. Only confirmation changes assignments.
 signal closed
 
 const Art := preload("res://ui/rts/worker_art.gd")
 const MenuArt := preload("res://ui/rts/skirmish_art.gd")
+const Look := preload("res://ui/rts/ui_skin.gd")
 const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const ICONS := "res://ui/assets/academy/"
 const PER_PAGE := 8
-const INK := Color("#60230f")
+const INK := Color("#3a1307")
 
 var game: RtsMatch
 var buttons: Array[Button] = []
@@ -15,7 +16,7 @@ var confirm: Button
 var cancel: Button
 var previous_page: Button
 var next_page: Button
-var role := RtsMatch.Office.SCIENCE
+var role := RtsMatch.Office.SECURITY
 var tabs: Array[Button] = []
 var _page := 0
 var _roster: Array[RtsUnit] = []
@@ -33,18 +34,22 @@ func configure(match_game: RtsMatch) -> void:
 	size = Vector2(298, 131)
 	hide()
 	add_child(_actions)
+	var active := Look.flat(Color("#8b2917"), Look.GOLD_BRIGHT, 3, 0, 2)
 	for i in RtsMatch.OFFICE_NAMES.size():
 		var tab := Button.new()
 		tab.focus_mode = FOCUS_NONE
 		tab.toggle_mode = true
 		tab.text = RtsMatch.OFFICE_NAMES[i] + "官"
+		Look.style_button(tab, false, 2, 1)
+		tab.add_theme_stylebox_override("pressed", active)
+		tab.add_theme_stylebox_override("hover_pressed", active)
 		tab.add_theme_font_size_override("font_size", 12)
 		tab.position = Vector2(i * 75, -2)
 		tab.size = Vector2(71, 25)
 		tab.pressed.connect(_switch_role.bind(i))
 		add_child(tab)
 		tabs.append(tab)
-	confirm = command(_actions, "confirm", Vector2.ZERO, _appoint, "确认任命科技官")
+	confirm = command(_actions, "confirm", Vector2.ZERO, _appoint, "确认任命")
 	cancel = Art.button(_actions, "back", Vector2(37, 0), Vector2(35, 35), closed.emit, "取消任命并返回", true)
 	previous_page = command(_actions, "prev", Vector2(0, 37), _turn.bind(-1), "上一页")
 	next_page = command(_actions, "next", Vector2(37, 37), _turn.bind(1), "下一页")
@@ -53,7 +58,7 @@ func configure(match_game: RtsMatch) -> void:
 	IconBadge.decorate(previous_page, "Q", "上页")
 	IconBadge.decorate(next_page, "E", "下页")
 	for i in PER_PAGE:
-		var b := MenuArt.hit(self, Rect2((i % 4) * 75, 28 + floori(i / 4.0) * 35, 71, 31), _choose.bind(i))
+		var b := MenuArt.hit(self, Rect2((i % 4) * 75, 28 + floori(i / 4.0) * 32, 71, 28), _choose.bind(i))
 		b.toggle_mode = true
 		b.clip_text = true
 		b.add_theme_font_size_override("font_size", 13)
@@ -77,8 +82,8 @@ func _switch_role(next: RtsMatch.Office) -> void:
 	refresh()
 
 
-func open() -> void:
-	role = RtsMatch.Office.SCIENCE
+func open(initial_role: RtsMatch.Office = role) -> void:
+	role = initial_role
 	_page = 0
 	_selected = null
 	show()
@@ -89,7 +94,7 @@ func refresh() -> void:
 	if game.research == null or game.finished:
 		closed.emit()
 		return
-	var roster := game.units.filter(func(u: RtsUnit): return u.side == 0 and u.kind == "general" and u.alive)
+	var roster := game.units.filter(game.can_hold_office)
 	if roster != _roster:
 		_roster = roster
 		_page = mini(_page, maxi(0, ceili(_roster.size() / float(PER_PAGE)) - 1))
@@ -128,31 +133,38 @@ func _choose(index: int) -> void:
 
 
 func _appoint() -> void:
-	if not is_visible_in_tree() or game.paused or game.finished or game.research == null:
+	if not is_visible_in_tree():
 		return
 	refresh()
-	if confirm.disabled:
+	if confirm.disabled or not game.appoint_officer(role, _selected):
 		return
-	match role:
-		RtsMatch.Office.SECURITY: game.security_officer = _selected
-		RtsMatch.Office.SCIENCE: game.research.officer = _selected
-		RtsMatch.Office.RITUAL: game.temples.officer = _selected
-		RtsMatch.Office.ADMINISTRATION: game.administration_officer = _selected
 	game.notice.emit("%s已出任%s。" % [_selected.data.label, tabs[role].text])
 	closed.emit()
 
 
 func _draw() -> void:
-	var font := get_theme_default_font()
-	draw_texture(preload("res://ui/assets/academy/officer.png"), Vector2.ZERO)
+	var font := Look.body_font(0.35)
+	draw_texture_rect(preload("res://ui/assets/academy/officer.png"), Rect2(0, 94, 20, 20), false)
 	if next_page.visible:
 		var pages := ceili(_roster.size() / float(PER_PAGE))
-		draw_string(font, Vector2(222, 117), "%d / %d" % [_page + 1, pages], HORIZONTAL_ALIGNMENT_RIGHT, 72, 12, INK)
-	var detail := tabs[role].tooltip_text + "　请选择武将"
+		draw_string(font, Vector2(250, 103), "%d / %d" % [_page + 1, pages], HORIZONTAL_ALIGNMENT_RIGHT, 46, 12, INK)
+	var detail := tabs[role].tooltip_text
+	var hint := "请选择武将，再点右侧「确认」。"
 	if _roster.is_empty():
-		detail = "暂无可任命的武将。"
+		hint = "暂无可任命的武将，可前往客栈招募。"
 	elif _selected != null:
 		var data := _selected.data
 		detail = "%s　智力 %d　武力 %d　统帅 %d" % [
 			data.label, data.get("intelligence", 0), data.get("strength", 0), data.get("leadership", 0)]
-	draw_string(font, Vector2(0, 117), detail, HORIZONTAL_ALIGNMENT_LEFT, 220 if next_page.visible else 298, 12, INK)
+		var previous := PackedStringArray()
+		for i in tabs.size():
+			if game.appointed(i) == _selected:
+				previous.append(tabs[i].text)
+		if _selected == game.appointed(role):
+			hint = "该武将已担任%s。" % tabs[role].text
+		elif not previous.is_empty():
+			hint = "改任%s后，%s将空缺。" % [tabs[role].text, "、".join(previous)]
+		else:
+			hint = "确认任命%s为%s。" % [data.label, tabs[role].text]
+	draw_string(font, Vector2(24, 103), detail, HORIZONTAL_ALIGNMENT_LEFT, 224 if next_page.visible else 274, 12, INK)
+	draw_string(font, Vector2(24, 119), hint, HORIZONTAL_ALIGNMENT_LEFT, 274, 12, INK)

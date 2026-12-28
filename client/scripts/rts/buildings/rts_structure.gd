@@ -165,25 +165,31 @@ func configure(building_kind: String, team: int, region: int, definition: Dictio
 	_update_visuals()
 
 
+# Unit reveal temporarily owns material_overlay. Keep faction trim on the
+# building's own surface, reusing the stencil override when one exists.
+static func _set_faction_trim(mesh: MeshInstance3D, surface: int, trim: ShaderMaterial) -> void:
+	var base := mesh.get_surface_override_material(surface)
+	if base == null:
+		var source := mesh.get_active_material(surface)
+		base = source.duplicate() as Material if source != null else StandardMaterial3D.new()
+		mesh.set_surface_override_material(surface, base)
+	base.next_pass = trim
+
+
 func apply_faction(color: Color) -> void:
 	if kind == "village":
 		for mesh: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
 			var cloth := mesh.get_active_material(0) as BaseMaterial3D
 			if cloth == null or cloth.albedo_texture == null:
 				continue
-			# The unit reveal pass borrows material_overlay while troops are
-			# under the arch. Keep the trim on this village's surface instead.
-			if mesh.get_surface_override_material(0) == null:
-				cloth = cloth.duplicate() as BaseMaterial3D
-				mesh.set_surface_override_material(0, cloth)
 			if side < 0:
-				cloth.next_pass = null
+				_set_faction_trim(mesh, 0, null)
 				continue
 			var border := ShaderMaterial.new()
 			border.shader = preload("res://scripts/rts/buildings/village_trim.gdshader")
 			border.set_shader_parameter("fabric", cloth.albedo_texture)
 			border.set_shader_parameter("faction", color)
-			cloth.next_pass = border
+			_set_faction_trim(mesh, 0, border)
 		return
 	# Normalized eave heights are specific to these GLBs. Do not recolor the
 	# entire texture atlas or mutate a shared surface used by another city.
@@ -193,6 +199,8 @@ func apply_faction(color: Color) -> void:
 	if not levels.has(kind):
 		return
 	for mesh: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			continue
 		var trim := ShaderMaterial.new()
 		trim.shader = preload("res://scripts/rts/buildings/faction_trim.gdshader")
 		trim.set_shader_parameter("height_limits", Vector2(mesh.get_aabb().position.y, mesh.get_aabb().size.y))
@@ -204,7 +212,8 @@ func apply_faction(color: Color) -> void:
 				continue
 			trim.set_shader_parameter("workshop", true)
 			trim.set_shader_parameter("fabric", cloth.albedo_texture)
-		mesh.material_overlay = trim
+		for surface in mesh.mesh.get_surface_count():
+			_set_faction_trim(mesh, surface, trim)
 
 
 const WORKSHOP_STATIONS := [Vector3(-0.197, 0, -0.303), Vector3(0.067, 0, -0.002),

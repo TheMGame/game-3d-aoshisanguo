@@ -298,9 +298,10 @@ func _run() -> void:
 	game.treasury = funds
 	ui._choose([] as Array[RtsUnit], false)
 	ui._refresh_text()
-	click(ui.worker_hud.appoint_button)
+	click(ui.worker_hud._office_labels[RtsMatch.Office.SCIENCE])
 	var appointment: Control = ui.worker_hud.appointments
-	check(appointment.visible and not appointment.buttons.is_empty(), "Officer appointment lives on the ruler panel")
+	check(appointment.visible and appointment.role == RtsMatch.Office.SCIENCE and not appointment.buttons.is_empty(),
+			"Clicking the science office opens its roster")
 	if not appointment.buttons.is_empty():
 		click(appointment.buttons[0])
 		click(appointment.confirm)
