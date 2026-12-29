@@ -145,7 +145,7 @@ func _wait(unit: RtsUnit) -> void:
 
 
 func _hostile(unit: RtsUnit) -> bool:
-	return gate.side >= 0 and gate.side != unit.side
+	return gate.side >= 0 and game.hostile(gate.side, unit.side)
 
 
 func travel(unit: RtsUnit, order: RtsOrder, delta: float, speed: float) -> void:
@@ -193,6 +193,11 @@ func approach_gate(unit: RtsUnit, order: RtsOrder, delta: float) -> bool:
 		if not _walkable:
 			_wait(unit)
 		return not _walkable
+	if exterior and gate.side >= 0 and game.diplomacy.relation(gate.side, unit.side) == "neutral":
+		unit.finish_order()
+		if unit.side == 0:
+			game.notice.emit("中立城池禁止入城，须先结盟。")
+		return true
 	if _hostile(unit):
 		# A defender opening the leaves to march out does not admit besiegers.
 		if exterior and order.kind == RtsOrder.Kind.MOVE:
@@ -230,7 +235,8 @@ func _pass_gate(unit: RtsUnit, order: RtsOrder, delta: float, speed: float, head
 	var entry := inside if heading_out else approach
 	var exit := approach if heading_out else inside
 	unit.intent = "前往城门"
-	var allowed := gate.broken or (not gate.locked and not _hostile(unit))
+	var entry_right := gate.side < 0 or game.diplomacy.relation(gate.side, unit.side) == "ally"
+	var allowed := gate.broken or (not gate.locked and (entry_right or (heading_out and not _hostile(unit))))
 	var near := game._flat_distance(unit.position, entry) <= (2.5 if allowed else 4.0)
 	if not allowed:
 		order.passing_gate = false
@@ -294,7 +300,8 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 		return
 	if order.kind == RtsOrder.Kind.ATTACK:
 		var contact := _contact if wall.is_exterior(unit.position) else inside
-		unit.cooldown = maxf(0, unit.cooldown - delta)
+		if game.combat.action_step(unit):
+			unit.cooldown = maxf(0, unit.cooldown - delta)
 		game.combat._fight(unit, gate, delta, true, contact + Vector3.UP)
 		return
 	var repair := order.kind == RtsOrder.Kind.REPAIR

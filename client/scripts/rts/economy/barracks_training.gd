@@ -3,6 +3,7 @@ extends RefCounted
 ## The elite hall promotes regular soldiers in one mixed queue. Only its head pays.
 
 const STEP := preload("res://scripts/rts/map/worker_clock.gd").STEP
+const Supply := preload("res://scripts/rts/economy/military_supply.gd")
 const CAPACITY := 10
 const DISMISS_LOSS := 33
 const TRAIN_SECONDS := 1000 * STEP
@@ -11,7 +12,7 @@ const PROMOTIONS := {"swordsman": "axeman", "spearman": "gold_spearman", "archer
 const UPGRADE_GOLD := {"axeman": 35, "gold_spearman": 40, "crossbowman": 60}
 const UPGRADE_SECONDS := 500 * STEP
 const RECOVERY_PERIOD := 26 * STEP
-const SUPPLY_STEPS := 12 * 26
+const SUPPLY_STEPS := Supply.DAY
 const STAMINA_PERIOD := SUPPLY_STEPS * STEP
 const STAMINA_GAIN := 5
 
@@ -44,7 +45,7 @@ func course(site: RtsStructure, unit: RtsUnit) -> String:
 
 
 func _eligible(site: RtsStructure, unit: RtsUnit) -> bool:
-	return is_instance_valid(site) and site.is_complete() and site.is_barracks() \
+	return unit.summon_id < 0 and is_instance_valid(site) and site.is_complete() and site.is_barracks() \
 			and unit.map_index == site.map_index and site.side == unit.side \
 			and unit.alive and not unit.in_training and unit.garrison_gate == null \
 			and (site.kind != "elite_barracks" or unit.kind in PROMOTIONS) \
@@ -66,27 +67,8 @@ func fee(definition: Dictionary, training: float) -> Dictionary:
 	return cost
 
 
-## Local supply approximation. Use the city's food availability without a
-## second debit. Long shortages reduce training only after exhaustion.
-func update_readiness() -> void:
-	for unit in _game.units:
-		if not unit.alive or unit.kind not in RtsUnit.SOLDIERS or unit.in_training:
-			continue
-		# Garrison supply follows the office, including after a change of owner.
-		var local := _game.first_building("office", unit.map_index, unit.side) != null
-		var supplied := local and (unit.aboard == null or unit.home_city == unit.map_index) and _game.stocks[unit.map_index].count("food") > 0
-		if not supplied and unit.aboard != null and unit.aboard.kind == "supply_cart" and unit.aboard.deployed:
-			if unit.aboard.cargo_food > 0:
-				supplied = true
-				if unit.stamina < 100:
-					unit.aboard.cargo_food -= 1
-		if not supplied:
-			var camp := _game.first_building("camp", unit.map_index, unit.side)
-			supplied = camp != null and camp.food_stock > 0 and unit.position.distance_to(camp.position) <= 26.0
-		unit.stamina = clampf(unit.stamina + (STAMINA_GAIN if supplied else -1), 0.0, 100.0)
-		unit.hungry = not supplied and unit.stamina < 20.0
-		if unit.hungry:
-			unit.training = maxf(0.0, unit.training - 1.0)
+func advance_supply(step: int) -> void:
+	Supply.advance(_game, step)
 
 
 func enter(site: RtsStructure, unit: RtsUnit) -> void:
@@ -116,6 +98,7 @@ func enter(site: RtsStructure, unit: RtsUnit) -> void:
 		duration = maxf(RECOVERY_PERIOD * (100.0 - unit.training),
 				STAMINA_PERIOD * ceilf((100.0 - unit.stamina) / STAMINA_GAIN))
 		unit.hungry = false
+		unit.lacks_rations = false
 	elif promotion:
 		cost = definition.cost.duplicate()
 	else:
@@ -194,6 +177,9 @@ func _convert(unit: RtsUnit, kind: String) -> void:
 		unit.health = maxf(1.0, floorf(fraction * unit.data.hp))
 	unit.cooldown = 0.0
 	unit.hungry = false
+	unit.lacks_rations = false
+	if kind not in RtsUnit.ELITES:
+		unit.combat_condition = 50
 	if kind == "worker":
 		unit.training = retained
 		unit.commander = null

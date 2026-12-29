@@ -3,6 +3,7 @@ extends RefCounted
 ## Runtime reader for locally generated client/data/original/ files.
 
 const DATA_DIR := "res://data/original"
+var root_dir: String
 
 var catalog: Dictionary = {}
 var models_by_id: Dictionary = {}
@@ -13,14 +14,18 @@ var _scene_cache: Dictionary = {}
 var _mission_cache: Dictionary = {}
 
 
+func _init(directory: String = DATA_DIR) -> void:
+	root_dir = directory
+
+
 func is_available() -> bool:
-	return FileAccess.file_exists(DATA_DIR + "/catalog.json")
+	return FileAccess.file_exists(root_dir.path_join("catalog.json"))
 
 
 func load_catalog() -> bool:
 	if not is_available():
 		return false
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(DATA_DIR + "/catalog.json"))
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(root_dir.path_join("catalog.json")))
 	if not (parsed is Dictionary):
 		return false
 	catalog = parsed
@@ -37,7 +42,7 @@ func get_atlas_texture() -> ImageTexture:
 		return _atlas_texture
 	var atlas_info: Dictionary = catalog.get("ground_atlas", {})
 	var file_name: String = str(atlas_info.get("file", "ground_atlas.png"))
-	var path := ProjectSettings.globalize_path(DATA_DIR + "/" + file_name)
+	var path := ProjectSettings.globalize_path(root_dir.path_join(file_name))
 	if not FileAccess.file_exists(path):
 		return null
 	var img := Image.load_from_file(path)
@@ -50,7 +55,7 @@ func get_atlas_texture() -> ImageTexture:
 func load_scene(scene_id: String) -> Dictionary:
 	if _scene_cache.has(scene_id):
 		return _scene_cache[scene_id]
-	var path := "%s/scenes/%s.json" % [DATA_DIR, scene_id]
+	var path := "%s/scenes/%s.json" % [root_dir, scene_id]
 	if not FileAccess.file_exists(path):
 		return {}
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -65,7 +70,7 @@ func load_scene(scene_id: String) -> Dictionary:
 func load_mission(mission_id: String) -> Dictionary:
 	if _mission_cache.has(mission_id):
 		return _mission_cache[mission_id]
-	var path := "%s/missions/%s.json" % [DATA_DIR, mission_id]
+	var path := "%s/missions/%s.json" % [root_dir, mission_id]
 	if not FileAccess.file_exists(path):
 		return {}
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))

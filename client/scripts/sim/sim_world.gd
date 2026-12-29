@@ -29,6 +29,9 @@ var events: Array[Dictionary] = []
 
 
 func init_catalog(data_dir: String = "res://data/original") -> bool:
+	# Use the same root for maps and tables. A new reader also drops the old scene caches.
+	if data.root_dir != data_dir:
+		data = OriginalData.new(data_dir)
 	var ok_cat := data.load_catalog()
 	var ok_tables := rules.load_tables(data_dir + "/handoff")
 	return ok_cat and ok_tables

@@ -39,6 +39,7 @@ var facility_started := false
 var capture := 0.0
 var villagers := 500
 var local_morale := 90
+var merchant_block_until := 0
 var local_order := 77
 var village_hits := 0
 var tax_rate := 30
@@ -487,6 +488,13 @@ func advance_work(seconds: float) -> bool:
 	progress = minf(1.0, progress + seconds / float(data.seconds))
 	_update_visuals()
 	return progress >= 1.0
+
+
+func sync_construction_damage() -> void:
+	if is_complete() or destroyed or not data.get("staged_construction", false):
+		return
+	progress = clampf(health / float(data.hp), 0.0, 1.0)
+	_update_visuals()
 
 
 func construction_stage() -> int:

@@ -218,7 +218,7 @@ func _draw() -> void:
 		_line("确定拆除寺庙吗？", 3, 30)
 	elif page == REVIVAL:
 		if person >= 0:
-			var stats: Dictionary = game.config.generals[person]
+			var stats := temple.revival_stats(person)
 			for i in attributes.size():
 				var value: int = stats.get(FIELDS[i], 0)
 				if i == 6:

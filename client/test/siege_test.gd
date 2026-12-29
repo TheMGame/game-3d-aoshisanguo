@@ -74,21 +74,33 @@ func _play() -> void:
 	check(site.queue.is_empty(), "All delivered")
 	var supply := _vehicle("supply_cart")
 	check(supply.cargo_food == 150, "Supply starts loaded")
+	check(supply.supply_limit() == 400, "50ABB5 sets food and wine limits independently")
 	game.research._complete({"family": 22, "slot": 0})
 	Ops.load_food(game, supply)
-	check(supply.cargo_food == 250, "Wooden ox increases capacity")
+	check(supply.supply_limit() == 500 and supply.cargo_food == 500, "Wooden ox increases capacity by 100")
 	ui._choose([supply] as Array[RtsUnit], false)
 	ui._refresh_text()
 	await process_frame
+	game.stocks[0].amounts.wine = 437
+	var load_wine := _button("装酒")
+	if not check(load_wine != null and load_wine.icon != null, "Load wine command and icon"):
+		return
+	_click(load_wine)
+	check(supply.cargo_wine == 437 and game.stocks[0].count("wine") == 0, "Load available city wine")
 	_click(_button("扎营"))
 	check(supply.deployed and supply._model.tent.visible, "Camp button and tent")
+	check(supply.supply_limit() == 500 and supply.cargo_food == 500 and supply.cargo_wine == 437,
+			"4E92D7 sets the same research-adjusted camp capacity, retaining actual cargo")
 	var guest := await _passenger(supply)
 	guest.stamina = 20
 	guest.home_city = 1
-	game.barracks.update_readiness()
-	check(guest.stamina > 20 and supply.cargo_food == 249, "Field rations")
+	game.barracks.advance_supply(3)
+	check(guest.stamina == 25 and supply.cargo_food == 500, "Camp readiness precedes ration debit")
+	game.barracks.advance_supply(11)
+	check(guest.stamina > 20 and supply.cargo_food == 499, "Field rations")
 	Ops.deploy(game, supply)
 	check(guest.aboard == null and guest.visible, "Break camp")
+	check(supply.cargo_food == 499 and supply.cargo_wine == 437, "Packing preserves partial stocks, no refill")
 	var kite := _vehicle("kite_cart")
 	var rider := await _passenger(kite)
 	check(rider.aboard == kite and rider.indoors, "Kite passenger")

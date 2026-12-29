@@ -35,6 +35,11 @@ var show_debug_controls := false
 var saves := preload("res://scripts/rts/save/save_store.gd").new()
 var save_dialog: SaveDialog
 var selected_plot: Dictionary = {}
+const BattlePanel := preload("res://ui/rts/battle_panel.gd")
+var battle_panel := BattlePanel.new()
+var skill_id := -1
+var skill_user: RtsUnit
+var _skill_range: MeshInstance3D
 
 
 func _ready() -> void:
@@ -50,6 +55,8 @@ func _ready() -> void:
 	add_child(worker_hud)
 	move_child(worker_hud, _hud.get_index())
 	worker_hud.configure(self, _create_minimap(0), _create_minimap(1))
+	add_child(battle_panel)
+	battle_panel.setup(self)
 	add_child(group_bar)
 	group_bar.configure(self)
 	resized.connect(_position_report)
@@ -280,6 +287,11 @@ func _select_inn() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if battle_panel.visible and event.is_pressed():
+		if (event is InputEventKey and event.keycode == KEY_ESCAPE) or event is InputEventMouseButton:
+			battle_panel.hide()
+			get_viewport().set_input_as_handled()
+			return
 	if is_instance_valid(save_dialog):
 		return
 	var academy := worker_hud.opening.academy
@@ -457,7 +469,40 @@ func _open_haul(site: RtsStructure = null) -> void:
 	_refresh_text()
 
 
+func begin_skill(hero: RtsUnit, id: int) -> void:
+	_set_mode("")
+	skill_user = hero
+	skill_id = id
+	order_mode = "skill"
+	var radius := BattlePanel.Rules.cast_range(hero.combat_level)
+	_skill_range = MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = radius - 0.055
+	ring.outer_radius = radius + 0.055
+	ring.rings = 96
+	ring.ring_segments = 5
+	_skill_range.mesh = ring
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color("#efd071")
+	_skill_range.material_override = mat
+	hero.add_child(_skill_range)
+	_skill_range.position.y = 0.14
+	var who: String = {"enemy": "敌军", "ground": "地面", "ally": "友军", "own": "己方部队"}[BattlePanel.Rules.describe(id).target]
+	if id == 4:
+		who = "有遗体的地格"
+	elif id in [5, 23, 27, 30, 42]:
+		who = "地面（会伤及友军）"
+	_announce("%s　左键选择%s，超出%d格会走近施法，右键取消。" % [RtsUnit.Skills.label(id), who, radius])
+
+
 func _set_mode(mode: String) -> void:
+	if order_mode == "skill":
+		if is_instance_valid(_skill_range):
+			_skill_range.queue_free()
+		skill_id = -1
+		skill_user = null
+		order_mode = ""
 	if mode in ["manifest", "haul"]:
 		super._set_mode(mode)
 		worker_hud.transport.queue_redraw()
@@ -555,6 +600,7 @@ func _return_cargo() -> void:
 
 
 func _switch(index: int) -> void:
+	battle_panel.hide()
 	if source.can_view(index) and index != source.active_map:
 		sounds.stop_world()
 		if order_mode == "haul":
@@ -790,6 +836,13 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 			super._context(screen, point, index, queued)
 			return
 		if enemy == null and friendly == null and _can_attack_at(index):
+			var cell := source.maps[index].world_to_cell(point)
+			var trap := source.fields.trap_at(source, index, cell, 0)
+			if not trap.is_empty() and trap.visible and source.hostile(0, trap.side):
+				for member in selected_units:
+					source.command(member, RtsOrder.new(RtsOrder.Kind.ATTACK_TRAP, index, point), queued)
+				attack_order_accepted.emit(screen)
+				return
 			for visit in source._visits.values():
 				if visit.map_index != index or not visit.attackable():
 					continue
@@ -892,6 +945,22 @@ func _study_label() -> String:
 
 
 func _use_mode(screen: Vector2, queued: bool) -> void:
+	if order_mode == "skill":
+		var target: String = BattlePanel.Rules.describe(skill_id).target
+		var reason: String
+		if target == "ground":
+			var cell := source.maps[source.active_map].world_to_cell(source.ground_point(screen))
+			reason = RtsMatch.SkillCast.request(source, skill_user, skill_id, null, cell)
+		else:
+			var recipient := _unit_at(screen, 1 if target == "enemy" else 0)
+			if recipient == null and target == "ally":
+				recipient = _unit_at(screen, 1)
+			reason = RtsMatch.SkillCast.request(source, skill_user, skill_id, recipient)
+		if reason.is_empty() or not is_instance_valid(skill_user) or not skill_user.alive:
+			_set_mode("")
+		if not reason.is_empty():
+			_announce(reason)
+		return
 	if order_mode == "manifest":
 		_announce("请点击运输或持续运输。")
 		return
@@ -1001,6 +1070,9 @@ func _group(index: int, save: bool, center := false) -> void:
 
 
 func _choose(picked: Array[RtsUnit], additive: bool) -> void:
+	battle_panel.hide()
+	if order_mode == "skill":
+		_set_mode("")
 	hand.invalidate_target()
 	selected_plot = {}
 	gate_members.clear()
@@ -1083,6 +1155,8 @@ func _selected_profile() -> String:
 
 
 func _refresh_text() -> void:
+	if order_mode == "skill" and (not is_instance_valid(skill_user) or not skill_user.alive or skill_user.map_index != source.active_map):
+		_set_mode("")
 	if order_mode in ["manifest", "haul"]:
 		var panel = worker_hud.transport
 		if not _selectable(panel.worker) or not is_instance_valid(panel.depot) or panel.depot.destroyed:
@@ -1258,6 +1332,8 @@ func _refresh_text() -> void:
 	for member in selected_units:
 		members.append("%d:%s" % [member.get_instance_id(), member.kind])
 	var member_key := "/".join(members)
+	if not selected_units.is_empty():
+		commands_key += "/" + member_key + "/" + str(selected_units[0].stance)
 	if member_key != _portrait_key:
 		_portrait_key = member_key
 		_refresh_portraits()
@@ -1287,6 +1363,12 @@ func _command(caption: String, icon: String, callback: Callable, detail := "") -
 	var button := super._command(caption, icon, callback, detail)
 	button.set_meta("caption", caption)
 	button.custom_minimum_size = Vector2(76, 33)
+	return button
+
+
+func _battle_button(caption: String, motif: String, callback: Callable, tone := "jade") -> Button:
+	var button := _command(caption, "", callback)
+	button.icon = BattlePanel.Art.texture(motif, tone)
 	return button
 
 
@@ -1445,6 +1527,8 @@ func _refresh_actions() -> void:
 				show_study_at(source.maps[source.active_map].world_to_cell(b.position)))
 		if _can_edit_tax():
 			_office_button("opening/tax", "调整赋税", _edit_tax)
+			if b.kind == "office" and not source.skirmish.is_empty() and source.skirmish.ai > 0:
+				_battle_button("外交", "treaty", battle_panel.open_treaties, "bronze")
 			if show_debug_controls and b == source.home:
 				_command("人口更新", "hud/worker", source.step_population, "执行一次人口更新")
 		elif b.kind == "inn" and b.side == 0:
@@ -1467,13 +1551,16 @@ func _refresh_actions() -> void:
 	elif not selected_units.is_empty():
 		if not source.skirmish.is_empty() and not _has_workers():
 			_command("停止", "orders/stop", _stop)
+			if selected_units.all(func(member): return member.summon_id >= 0):
+				return
 			if selected_units.size() == 1 and selected_units[0].kind in RtsUnit.UTILITY:
 				var cart := selected_units[0]
 				match cart.kind:
 					"supply_cart":
 						_command("拔营" if cart.deployed else "扎营", "arsenal/pack" if cart.deployed else "arsenal/camp",
-								RtsMatch.Siege.deploy.bind(source, cart), "扎营后选中步兵右键入营恢复体力")
+								RtsMatch.Siege.deploy.bind(source, cart), "扎营后选中未骑乘的武将或士兵，右键入营补给")
 						_command("装粮", "opening/rations_cmd", RtsMatch.Siege.load_food.bind(source, cart), "在己方城内补充食物").disabled = not source.owns_city(cart.map_index)
+						_command("装酒", "opening/resource_wine", RtsMatch.Siege.load_wine.bind(source, cart), "在己方城内补充酒").disabled = not source.owns_city(cart.map_index)
 					"ladder":
 						_command("收梯" if cart.deployed else "架梯", "arsenal/ladder", RtsMatch.Siege.deploy.bind(source, cart),
 								"靠近敌城外墙架梯，选中步兵右键云梯登城")
@@ -1496,9 +1583,19 @@ func _refresh_actions() -> void:
 			if selected_units.any(func(member): return member.kind in RtsUnit.ARTILLERY):
 				_command("攻击移动", "hud/attack", _set_mode.bind("attack_move"), _key_name("attack_move"))
 			var leader := _general()
+			if selected_units.size() == 1 and worker_hud.opening.combat_card.is_visible_in_tree():
+				_command("查看", "academy/topic_61", worker_hud.opening.combat_card.toggle_details, "切换人物详情与战况")
+			elif selected_units.any(func(member): return member.kind == "general" or member.kind in RtsUnit.SOLDIERS):
+				var stance := selected_units[0].stance
+				_battle_button(BattlePanel.STANCES[stance], BattlePanel.SYMBOLS[stance], battle_panel.open_stances)
+			if leader != null and selected_units.size() == 1 and leader.side == 0:
+				_command("武将技", "academy/topic_63", battle_panel.open_skills.bind(leader), "施放或分配技能点")
+				_command("封赏", "academy/topic_64", preload("res://ui/rts/title_panel.gd").open.bind(self, leader))
 			if leader != null and selected_units.size() > 1:
-				var linked := selected_units.all(func(member): return member == leader or member.commander == leader)
-				_command("解散" if linked else "结队", "orders/disband" if linked else "opening/link", _link_troops.bind(leader, not linked))
+				var troops := _linkable_troops()
+				if not troops.is_empty():
+					var linked := troops.all(func(member): return member.commander == leader)
+					_command("解散" if linked else "结队", "orders/disband" if linked else "opening/link", _link_troops.bind(leader, not linked))
 			if source.active_map != RtsMatch.CityConnections.FIELD:
 				_command("出城", "orders/door", _depart_city)
 			else:
@@ -1527,17 +1624,50 @@ func _general() -> RtsUnit:
 	return null
 
 
+func _linkable_troops() -> Array[RtsUnit]:
+	return selected_units.filter(func(member): return (member.kind in RtsUnit.SOLDIERS or member.kind in RtsUnit.ENGINES) \
+			and member.alive and member.summon_id < 0 and member.side == 0 and not member.in_training and member.aboard == null)
+
+
 func _link_troops(leader: RtsUnit, attached: bool) -> void:
-	for member in selected_units:
-		if member.kind not in ["worker", "general"]:
-			member.commander = leader if attached else null
+	if not is_instance_valid(leader) or not leader.alive or leader.kind != "general" or leader.side != 0:
+		return
+	var count := source.units.filter(func(u): return u.alive and u.commander == leader).size()
+	for member in _linkable_troops():
+		if attached and member.commander != leader:
+			if count >= preload("res://scripts/rts/units/general_titles.gd").MAX_FOLLOWERS:
+				source.notice.emit("一队最多容纳一名武将和二十二名随员，器械也占名额。")
+				break
+			count += 1
+		member.commander = leader if attached else null
 	_state_key = ""
 
 
 func _return_home() -> void:
-	for i in selected_units.size():
-		var at := source.home.position + Vector3(-9, 0, 6) + _formation(i, selected_units.size())
-		source.command(selected_units[i], RtsOrder.new(RtsOrder.Kind.MOVE, 0, at))
+	var groups := {}
+	for unit in selected_units:
+		var court := source.first_building("office", unit.home_city, unit.side)
+		if court == null:
+			court = source.home
+		if not groups.has(court):
+			groups[court] = []
+		groups[court].append(unit)
+	for court: RtsStructure in groups:
+		var troops: Array = groups[court]
+		var region := source.maps[court.map_index]
+		var gate = source._gate_posts.get(court.map_index)
+		var entry: Vector3 = gate.inside if gate != null else court.position
+		var reserved: Array[Vector2i] = []
+		for i in troops.size():
+			var at := court.position + Vector3(-9, 0, 6) + _formation(i, troops.size())
+			var cell := region.nearest_open(at, entry)
+			if cell in reserved or region.route(entry, cell).is_empty():
+				cell = region.reachable_contact(Rect2i(cell, Vector2i.ONE), entry, reserved)
+				if not region.is_open(cell):
+					cell = region.nearest_open(entry, entry)
+			if region.is_open(cell):
+				reserved.append(cell)
+				source.command(troops[i], RtsOrder.new(RtsOrder.Kind.MOVE, court.map_index, region.cell_center(cell)))
 
 
 func _depart_city() -> void:

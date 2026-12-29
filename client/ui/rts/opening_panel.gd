@@ -80,6 +80,7 @@ var academy: AcademyPanel
 var inn: InnPanel
 var barracks: BarracksPanel
 var _grid: Control
+var combat_card := preload("res://ui/rts/combat_card.gd").new()
 var _stock: Control
 var stock_open := false
 var _drawer: Texture2D
@@ -115,6 +116,8 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 	_grid.position = Vector2(166, 24)
 	_grid.size = Vector2(350, 130)
 	_grid.mouse_filter = MOUSE_FILTER_STOP
+	_grid.add_child(combat_card)
+	combat_card.setup(self)
 	add_child(market)
 	market.configure(ui)
 	academy = AcademyPanel.new()
@@ -161,6 +164,8 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 
 func layout() -> void:
 	size = hud.bar.size
+	if combat_card.visible:
+		_grid.size.x = hud.commands.position.x - _grid.position.x - 16
 	academy.layout(hud.commands.position)
 	temple.layout(hud.commands.position)
 	inn.layout(hud.commands.position.x)
@@ -362,7 +367,13 @@ func sync(enabled: bool, show_orders: bool) -> void:
 			var progress := Arsenal.progress(site) if manufacturing else float(site.queue[0].progress) / 250.0
 			card.material.set_shader_parameter("progress", progress)
 	_grid.visible = not market.visible and not controller._build_menu and not temple.visible and not academy.visible and not inn.visible and not barracks.visible
-	_grid.size.x = hud.commands.position.x - _grid.position.x - 9 if controller.prop_id == controller.GATE_ID else 350
+	var combatant: bool = units.size() == 1 and (units[0].kind == "general" or units[0].kind in RtsUnit.SOLDIERS) \
+			and units[0].summon_id < 0 and site == null and not hud.transport.visible and _grid.visible
+	combat_card.sync(units[0] if combatant else null)
+	if combatant:
+		_grid.size.x = hud.commands.position.x - _grid.position.x - 16
+	else:
+		_grid.size.x = hud.commands.position.x - _grid.position.x - 9 if controller.prop_id == controller.GATE_ID else 350
 	_jobs.clear()
 	if not controller.selected_plot.is_empty() and (site == null or controller.selected_plot not in site.plots):
 		controller.selected_plot = {}
@@ -378,6 +389,20 @@ func sync(enabled: bool, show_orders: bool) -> void:
 		_grid.tooltip_text = "右键头像让民夫离岗"
 	if units.size() == 1 and units[0].is_ship():
 		_grid.tooltip_text = "靠岸后点击乘员头像下船"
+	elif units.size() == 1 and (units[0].kind == "general" or units[0].kind in RtsUnit.SOLDIERS):
+		var member: RtsUnit = units[0]
+		var lines := PackedStringArray()
+		if not member.unlocked_skills.is_empty():
+			lines.append("已解锁　" + _skill_names(member))
+			lines.append("点击武将技可查看效果、施放或分配技能点。")
+		if member.lacks_rations:
+			lines.append("缺粮，士气下降")
+		for effect: Dictionary in member.magic.effects.values():
+			var timer := "剩余 %d 步" % effect.left if effect.left >= 0 else "长期"
+			if effect.id == 38:
+				timer += "，可抵挡 %d" % effect.absorb
+			lines.append("%s %d 级　%s" % [RtsUnit.Skills.label(effect.id), effect.rank + 1, timer])
+		_grid.tooltip_text = "\n".join(lines)
 	if workshop_member not in _jobs:
 		workshop_member = _jobs[0] if not _jobs.is_empty() else null
 	_people.assign(units)
@@ -526,7 +551,13 @@ func _card(id: String, x: int, y: int, ratio: float, selected := false, edge := 
 	var box := Rect2(x, y, edge, edge)
 	_hotspots.append(box)
 	draw_rect(Rect2(x + 3, y + 3, edge, edge), Color.BLACK)
-	draw_texture_rect(art(id), box, false)
+	if id.begins_with("inn/"):
+		var portrait := art(id)
+		var width := portrait.get_width()
+		draw_texture_rect(art("dusk"), box, false)
+		draw_texture_rect_region(portrait, box, Rect2(0, 0, width, width))
+	else:
+		draw_texture_rect(art(id), box, false)
 	if selected:
 		draw_rect(box, GOLD, false, 1)
 	if ratio >= 0:
@@ -596,10 +627,52 @@ func _draw() -> void:
 			_heading(game.config.profiles.get(id, {}).get("label", ""))
 
 
+func _skill_names(unit: RtsUnit, max_count := 14) -> String:
+	var names := PackedStringArray()
+	for id in unit.unlocked_skills.slice(0, max_count):
+		names.append(RtsUnit.Skills.label(id))
+	if names.size() < unit.unlocked_skills.size():
+		names.append("等%d项" % unit.unlocked_skills.size())
+	return "、".join(names)
+
+
+func _summoned(u: RtsUnit) -> void:
+	var status := game.summons.status(u)
+	if status.is_empty():
+		return
+	var card := "inn/" + str(u.data.model) if status.hero else u.kind
+	_portrait(card, u.health, u.data.hp, "dusk")
+	draw_arc(Vector2(213, 36), 15, 0, TAU, 24, status.color, 2.0, true)
+	var role := "幽魂" if u.summon_id == 4 else "%d 级%s" % [status.level, "武将" if status.hero else "军士"]
+	_text(role, 262, 42, 98)
+	_text("剩余 %d 秒" % status.seconds, 372, 42, 120)
+	_stat("health", "%d/%d" % [u.health, u.data.hp], 262, 57)
+	_stat("speed", str(u.travel_speed()), 372, 57)
+	if u.summon_id == 35:
+		_text("兵偶可移动，无法攻击", 262, 98, 240)
+	else:
+		_stat("attack", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 85)
+		_stat("range", str(u.data.range), 372, 85)
+	_text("临时部队，时间结束后消失", 262, 132, 245)
+
+
 func _units() -> void:
 	var u := _people[0]
 	if _people.size() == 1:
+		if combat_card.visible:
+			var nameplate := str(u.data.label)
+			if u.kind == "general" and u.military_title >= 0:
+				nameplate = combat_card.Titles.label(u.military_title) + "　" + nameplate
+			if combat_card.details:
+				nameplate += "　详情"
+			var span := size.x - 394
+			draw_string_outline(Look.body_font(0.3), Vector2(160, 19), nameplate, HORIZONTAL_ALIGNMENT_CENTER, span, 13, 3, Color("#291809"))
+			draw_string(Look.body_font(0.3), Vector2(160, 19), nameplate, HORIZONTAL_ALIGNMENT_CENTER, span, 13, Color("#fff5df"))
+			return
 		_heading("战马" if u.warhorse else u.data.label)
+		if u.summon_id >= 0:
+			_summoned(u)
+			return
 		if u.is_ship():
 			_portrait("shipyard/" + u.kind, u.health, u.data.hp, "sky")
 			_text("乘员 %d/%d    %s" % [u.passengers.size(), u.data.berths, u.intent], 260, 39, 270)
@@ -621,12 +694,14 @@ func _units() -> void:
 			_portrait("arsenal/" + u.kind, u.health, u.data.hp, "dusk")
 			_text(u.data.label, 262, 43, 240)
 			match u.kind:
-				"supply_cart": _text("粮 %d/%d 酒 %d/%d 驻军 %d/10" % [u.cargo_food, u.supply_limit(), u.cargo_wine, u.supply_limit(), u.passengers.size()], 262, 133, 246)
+				"supply_cart":
+					_text("粮 %d/%d 酒 %d/%d" % [u.cargo_food, u.supply_limit(), u.cargo_wine, u.supply_limit()], 262, 133, 246)
+					_text("驻军 %d/%d" % [u.passengers.size(), RtsMatch.Siege.CAMP_SEATS], 371, 103, 135)
 				"kite_cart": _text("步兵右键登车  %d/2" % u.passengers.size(), 262, 133, 246)
 				"ladder": _text("敌墙外架梯，步兵右键登城", 262, 133, 246)
 				"lantern_cart": _text("放飞孔明灯侦察目标", 262, 133, 246)
 			_text("生命 %d/%d" % [u.health, u.data.hp], 262, 73, 240)
-			_text(u.intent if not u.intent.is_empty() else "待命", 262, 103, 240)
+			_text(u.intent if not u.intent.is_empty() else "待命", 262, 103, 106 if u.kind == "supply_cart" else 240)
 			return
 		var card := "huangfu" if u.data.label == "皇甫嵩" else u.kind
 		if u.kind in RtsUnit.ARTILLERY:
@@ -634,7 +709,7 @@ func _units() -> void:
 		elif card == "general":
 			card = "inn/" + str(u.data.model)
 		_portrait(card, u.health, u.data.hp, "sky" if u.kind == "worker" else "dusk")
-		if u.mount != null:
+		if u.mount != null and u.kind != "general":
 			_text("%s  %d/%d" % ["战马" if u.mount.warhorse else "普通马", u.mount.health, u.mount.data.hp], 262, 135, 235)
 		if u.kind in RtsUnit.ARTILLERY:
 			_text("远程器械", 262, 43, 105)
@@ -667,38 +742,47 @@ func _units() -> void:
 			if u.training > 0:
 				_text("保留训练度 %d" % u.training, 365, 94, 145)
 		else:
-			_stat("level", str(u.data.get("level", 1)), 262, 32)
-			if u.kind == "general" and u.data.has("intelligence"):
-				_text("智力 %d　武力 %d　统帅 %d" % [u.data.intelligence, u.data.strength, u.data.leadership], 310, 45, 240)
-			_stat("troops", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 62)
-			_stat("health", "%d/%d" % [u.health, u.data.hp], 262, 92)
+			_stat("level", str(u.combat_level), 262, 26)
+			_stat("attack", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)], 262, 62)
+			_stat("health", "%d/%d" % [u.health, u.data.hp], 262, 81)
 			_stat("speed", str(u.travel_speed()), 365, 62)
 			_stat("range", str(u.data.range), 449, 62)
-			if u.kind in RtsUnit.SOLDIERS:
-				_text("体力 %d　训练度 %d" % [u.stamina, u.training], 365, 105, 188)
-				if u.mount != null:
-					return
-				if u.kind in RtsUnit.ELITES:
-					_text("可回普通兵营休整，精锐不能解职", 262, 135, 248)
-				else:
-					var promoted: String = game.barracks.PROMOTIONS[u.kind]
-					_text("精锐兵营可升%s（%d 金）" % [game.config.units[promoted].label,
-							game.barracks.UPGRADE_GOLD[promoted]], 306, 45, 230)
-					_text("右键己方兵营可回营休整或解职", 262, 135, 248)
+			var status := "士气 %d" % u.combat_condition
+			if u.magic.locked():
+				status += " 冰封" if u.magic.effects.has(40) else " 受困"
+			elif u.lacks_rations:
+				status += " 缺粮"
+			_text(status, 425, 112, 94)
 		return
 	var lead := u.kind == "general" and _people.any(func(member): return member.commander == u)
+	var compact := _people.size() > (8 if lead else 14)
+	var columns := (11 if lead else 9) if compact else 7
+	var edge := (28 if lead else 34) if compact else 40
+	var spacing := (31 if lead else 38) if compact else 51
+	var row_height := 38 if compact else 48
 	for i in _people.size():
 		var member := _people[i]
 		var slot := i - 1 if lead else i
-		var x := 170 + (slot % 7) * 51
-		var y := (76 if lead else 29) + floori(slot / 7.0) * 48
+		var x := 170 + (slot % columns) * spacing
+		var y := (76 if lead else 29) + floori(float(slot) / columns) * row_height
 		if lead and i == 0:
 			x = 170
 			y = 27
-			_text(member.data.label, 218, 41, 165)
-			_stat("level", str(member.data.get("level", 1)), 218, 48)
-		if y < 119:
-			_card("arsenal/" + member.kind if member.kind in Arsenal.TYPES else ROLES.get(member.kind, "portrait"), x, y, member.health / float(member.data.hp))
+			var rank := preload("res://scripts/rts/units/general_titles.gd").label(member.military_title)
+			_text("%s　%s" % [member.data.label, rank], 218, 41, 286)
+			_stat("level", str(member.combat_level), 218, 48)
+			var followers := _people.filter(func(troop): return troop.commander == member).size()
+			_text("随队 %d　忠诚 %d" % [followers, member.data.get("loyalty", 100)], 277, 61, 184)
+		if y + edge <= 154:
+			var badge: String = ROLES.get(member.kind, "portrait")
+			if member.kind in Arsenal.TYPES:
+				badge = "arsenal/" + member.kind
+			elif member.kind == "general" and member.data.has("model"):
+				badge = "inn/" + str(member.data.model)
+			_card(badge, x, y, member.health / float(member.data.hp), false, 40 if lead and i == 0 else edge)
+			if member.kind == "general" or member.kind in RtsUnit.SOLDIERS:
+				draw_rect(Rect2(x, y, 14, 15), Color("#311a0c"))
+				_text(str(member.combat_level), x, y + 12, 14, true, GOLD)
 
 
 func _building(b: RtsStructure) -> void:

@@ -91,7 +91,11 @@ func _run() -> void:
 		return
 	var game := current_scene.get_node("Match") as Opening
 	game.set_physics_process(false)
-	check(game.maps.size() == 5 and game.config.maps[0].label == "潼关", "Home city for map 1")
+	var cities: Array = Maps.missions()[0].cities
+	var expected := Maps.city_slots({"cities": 4, "city_seed": game.skirmish.get("city_seed")}, cities.size())
+	check(game.skirmish.map == 0 and game.maps.size() == 5 and expected.size() == 4 \
+			and game.skirmish.get("city_slots") == expected and game.config.maps[0].label == cities[expected[0]].label,
+			"Home city and all three rival slots follow the actual lobby seed")
 	check(game.skirmish.terrain_3d, "3D terrain choice reaches the match")
 	check(game.player_name == "ABC" and game.team_color == Color(Maps.COLORS[1]), "Identity transferred")
 	check(game.worker_count() == 5 and game.treasury == 150 and game.population_limit() == 8, "Opening resources")
@@ -124,8 +128,12 @@ func _run() -> void:
 func _check_opening_assets(game: Opening) -> void:
 	var panel: Control = current_scene.worker_hud.opening
 	for key: String in game.STORES:
-		check(panel._art.get(panel.MATERIAL.get(key, key)) is Texture2D, "Stock icon ready before first draw " + key)
-	for id in ["farm", "labor", "resting", "grain", "meat"]:
+		var card: Texture2D = panel._art.get(panel.MATERIAL.get(key, key))
+		var glyph: Texture2D = panel._art.get(panel.STOCK_ICONS[key])
+		check(card != null, "Resource card ready before first draw " + key)
+		check(glyph != null and glyph != card and glyph.resource_path.ends_with("/resource_%s.png" % key),
+				"Stock drawer uses the small resource glyph for " + key)
+	for id in ["farm", "labor", "resting", "grain", "meat", "stat_level", "stat_sack", "stat_speed"]:
 		check(panel._art.get(id) is Texture2D, "Farm card ready before first assignment " + id)
 	var wheat := preload("res://scripts/rts/buildings/wheat_rows.gd")._rows
 	check(wheat != null and wheat.has_meta(RtsStructure.Occlusion.PICK_SURFACE), "Wheat geometry and picking prepared")

@@ -115,7 +115,7 @@ func _draw() -> void:
 		return
 	var status: String = ["商队进场", "商队驻留", "商队离场", "等待商队"][visit.phase]
 	if visit.phase == Visit.Phase.AWAY:
-		status = "%d 日后派商队" % game.exchange.days_to_dispatch(game)
+		status = "%d 日后派商队" % game.exchange.days_to_dispatch(game, site.map_index)
 	if mode == OVERVIEW:
 		if visit.present():
 			draw_texture_rect(icons.visitor, Rect2(3, 3, 40, 40), false)

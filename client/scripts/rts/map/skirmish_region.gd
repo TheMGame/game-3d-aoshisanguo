@@ -605,10 +605,10 @@ func reset_exploration() -> void:
 	minimap_revision += 1
 
 
-func reveal(point: Vector3, radius: int) -> void:
+func reveal(point: Vector3, radius: int, strict := false) -> void:
 	if not scouting:
 		return
-	_mark_sight(world_to_cell(point), radius, 0)
+	_mark_sight(world_to_cell(point), radius, 0, strict)
 
 
 func observe(point: Vector3, radius: int) -> void:
@@ -619,11 +619,13 @@ func observe(point: Vector3, radius: int) -> void:
 
 
 # A zero change explores terrain without contributing to current vision.
-func _mark_sight(center: Vector2i, radius: int, change: int) -> void:
+func _mark_sight(center: Vector2i, radius: int, change: int, strict := false) -> void:
 	var width := fog_mask.get_width()
 	for y in range(maxi(playable_cells.position.y, center.y - radius), mini(playable_cells.end.y, center.y + radius + 1)):
 		var span := floori(sqrt(radius * radius - (y - center.y) * (y - center.y)))
 		for x in range(maxi(playable_cells.position.x, center.x - span), mini(playable_cells.end.x, center.x + span + 1)):
+			if strict and roundi(center.distance_to(Vector2i(x, y))) >= radius:
+				continue
 			if change != 0:
 				var index := y * width + x
 				_sight_counts[index] += change

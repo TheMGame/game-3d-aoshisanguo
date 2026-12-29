@@ -16,14 +16,18 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	for path in ["res://data/original/catalog.json", "res://data/original/handoff/persons.json",
-			"res://data/original/handoff/skills.json", "res://data/original/handoff/technology.json"]:
+	var directory := "res://data/original"
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--data-dir="):
+			directory = arg.trim_prefix("--data-dir=")
+	for name in ["catalog.json", "handoff/persons.json", "handoff/skills.json", "handoff/technology.json"]:
+		var path := directory.path_join(name)
 		if not FileAccess.file_exists(path):
 			print("sim_core_test: SKIP — missing %s (run tools/original/import_all.py <install>)" % path)
 			quit(0)
 			return
 	var world := SimWorld.new()
-	check(world.init_catalog(), "init_catalog loads original catalog + handoff tables")
+	check(world.init_catalog(directory), "init_catalog loads original catalog + handoff tables")
 
 	# Load Multi03(4) mission purely in logic (4 cities + 1 battlefield, zero scene nodes).
 	world.reset(12345)

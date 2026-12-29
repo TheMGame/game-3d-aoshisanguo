@@ -72,8 +72,58 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 	_fight(unit, order.target, delta, true)
 
 
+## Manual 9.1 and 9.2. The project uses the unit's sight radius as the
+## guard perimeter. Explicit orders always take precedence over automatic ones.
+func idle_command(unit: RtsUnit, delta: float) -> bool:
+	if unit.summon_id == 35:
+		return false
+	if unit.stance == RtsUnit.Stance.REST:
+		unit.intent = "休息"
+		unit.play("idle")
+		return true
+	if unit.stance == RtsUnit.Stance.MANUAL:
+		unit.intent = "手动"
+		unit.play("idle")
+		return true
+	var region := game.maps[unit.map_index]
+	if unit.stance == RtsUnit.Stance.GUARD:
+		if unit.guard_map != unit.map_index:
+			unit.guard_origin = unit.position
+			unit.guard_map = unit.map_index
+		var offset := game._flat_distance(unit.position, unit.guard_origin)
+		if offset >= unit.sight_radius() or (unit.transient_target == null and offset > 1.0):
+			unit.returning_to_post = true
+		if unit.returning_to_post:
+			unit.cancel_bow()
+			unit.transient_target = null
+			var post := region.nearest_open(unit.guard_origin, unit.position)
+			if offset > 1.0 and unit.walk(region, post, delta) == RtsUnit.Walk.MOVING:
+				unit.intent = "返回驻地"
+				return true
+			unit.returning_to_post = false
+		return false
+	var leader := unit.commander
+	if not is_instance_valid(leader) or leader.side != unit.side or not leader.alive:
+		unit.commander = null
+		return false
+	if not leader.on_ground() or not unit.on_ground() or (unit.kind not in RtsUnit.SOLDIERS and unit.kind not in RtsUnit.ENGINES):
+		return false
+	if leader.orders.is_empty() and leader.magic.pending.is_empty():
+		return false
+	if unit.map_index != leader.map_index:
+		# Keep a real cross-map order so gate and path checks stay authoritative.
+		return game.command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, leader.map_index, leader.position), false, unit.side)
+	if game._flat_distance(unit.position, leader.position) > 3.0:
+		unit.transient_target = null
+		unit.cancel_bow()
+		unit.intent = "跟随" + str(leader.data.label)
+		unit.walk(region, region.nearest_open(leader.position, unit.position), delta)
+		return true
+	return false
+
+
 func opportunistic_attack(unit: RtsUnit, delta: float) -> bool:
-	if unit.indoors or unit.data.get("damage", 0) <= 0:
+	if unit.summon_id == 35 or unit.indoors or unit.data.get("damage", 0) <= 0:
 		return false
 	var target := unit.transient_target
 	var sight := unit.sight_radius()
@@ -122,6 +172,8 @@ func defend_wall(unit: RtsUnit, delta: float) -> void:
 				return
 			target = null
 	if target == null:
+		if unit.stance in [RtsUnit.Stance.MANUAL, RtsUnit.Stance.REST]:
+			return
 		target = unit.transient_target as RtsUnit
 		if not _wall_target(unit, target):
 			target = null
@@ -145,7 +197,9 @@ func defend_wall(unit: RtsUnit, delta: float) -> void:
 
 
 func _wall_target(unit: RtsUnit, target: RtsUnit) -> bool:
-	if not is_instance_valid(target) or target.map_index != unit.map_index or target.side == unit.side:
+	if is_instance_valid(target) and target.magic.effects.has(37):
+		return false
+	if not is_instance_valid(target) or target.map_index != unit.map_index or not game.hostile(unit.side, target.side):
 		return false
 	var distance := game._flat_distance(unit.position, target.position)
 	var maximum := float(unit.data.range) if unit.kind in RtsUnit.RANGED or target.on_wall() else STONE_RANGE
@@ -315,7 +369,30 @@ func _fight(unit: RtsUnit, target: Node3D, delta: float, explicit: bool, aim := 
 	_attack(unit, target, aim, delta)
 
 
+func dismantle(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
+	var region := game.maps[unit.map_index]
+	var cell := region.world_to_cell(order.point)
+	var trap := game.fields.trap_at(game, unit.map_index, cell, unit.side)
+	if trap.is_empty() or not trap.visible or str(trap.stamp) != order.option or not game.hostile(unit.side, trap.side):
+		unit.finish_order()
+		return
+	if unit.bow_target == null and unit._draw_time > 0.0:
+		unit.bow_target = trap.art
+	_fight(unit, trap.art, delta, true, region.cell_center(cell) + Vector3.UP * 0.16)
+	if unit.intent == "攻击":
+		unit.intent = "拆除陷阱"
+
+
+func action_step(unit: RtsUnit) -> bool:
+	if not game.config.has("skirmish") or (unit.kind != "general" and unit.kind not in RtsUnit.SOLDIERS):
+		return true
+	return not unit.magic.locked() and RtsMatch.SkillCast.Rules.action_step(roundi(game.elapsed / game.STEP_SECONDS),
+			unit.stamina_points(), unit.magic.effects.has(52))
+
+
 func _attack(unit: RtsUnit, target: Node3D, aim: Vector3, delta: float, stone := false) -> void:
+	if unit.summon_id == 35 or not action_step(unit):
+		return
 	unit.intent = "投石防守" if stone else "攻击"
 	unit.face(aim)
 	if unit.kind in RtsUnit.RANGED and unit.bow_target == target:
@@ -349,7 +426,10 @@ func _attack(unit: RtsUnit, target: Node3D, aim: Vector3, delta: float, stone :=
 				sound_requested.emit(51, unit.map_index, aim)
 			elif target.kind != "worker":
 				sound_requested.emit(59 if target.kind in RtsUnit.ENGINES else 52, unit.map_index, aim)
-			_hit(target, damage, false, unit.side, Vector3.INF, unit.kind)
+			if target.has_meta("trap_stamp"):
+				game.fields.hit_trap(game, unit.map_index, game.maps[unit.map_index].world_to_cell(aim), int(damage), unit.side)
+			else:
+				_hit(target, damage, false, unit.side, Vector3.INF, unit.kind, unit)
 
 
 func _open_distance(unit: RtsUnit, aim: Vector3, delta: float) -> void:
@@ -370,15 +450,29 @@ func _open_distance(unit: RtsUnit, aim: Vector3, delta: float) -> void:
 func _damage(unit: RtsUnit, target: Node3D) -> float:
 	var base := float(unit.data.damage)
 	if unit.data.has("min_damage"):
-		base = randi_range(int(unit.data.min_damage), int(unit.data.max_damage))
-	var mod := SimRules.combat_damage_modifier(0, int(round(base)), [], false, 0)
+		if game.config.has("skirmish") and (unit.kind == "general" or unit.kind in RtsUnit.SOLDIERS):
+			# 5E8D90 interpolates the actual interval using the independent condition byte.
+			var spread := float(unit.data.max_damage - unit.data.min_damage)
+			base = unit.data.min_damage + floorf(spread * unit.combat_condition / 100.0)
+		else:
+			base = randi_range(int(unit.data.min_damage), int(unit.data.max_damage))
+	var flags := 0
+	for effect: Dictionary in unit.magic.ordered():
+		if (effect.id == 45 and unit.mount == null) or (effect.id == 46 and unit.kind not in ["archer", "crossbowman"]):
+			continue
+		base = floorf(base * (100 + int(effect.get("attack_pct", 0))) / 100.0)
+		flags |= int(effect.get("flags", 0))
+	var strike: Dictionary = unit.magic.effects.get(51, {})
+	var roll := not strike.is_empty() and (flags & 0x20000) != 0 and (flags & 0x2040) == 0
+	var sample := int(game.call("_draw_sample")) if roll else 0
+	var mod := SimRules.combat_damage_modifier(flags, int(round(base)), [strike.rank] if roll else [], roll, sample)
 	var damage := float(mod["damage"])
 	if target is RtsStructure and target.kind == "gate":
 		damage *= 0.5
 	elif target is RtsUnit and damage > 0.0:
 		# 46fb20 / 5ec750. Round down retained damage, then apply the minimum.
 		var ranged := unit.kind in RtsUnit.RANGED or unit.kind == "worker"
-		var defense: int = target.research_defense(ranged) + int(target.data.get("shield" if ranged else "armour", 0))
+		var defense: int = target.defense(ranged)
 		if defense > 0:
 			damage = maxf(1.0, floorf(damage * (100 - mini(defense, 100)) / 100.0))
 	return damage
@@ -405,10 +499,16 @@ func _shoot(unit: RtsUnit, target: Node3D, origin: Vector3, aim: Vector3, stone 
 	# and a stone replaces the melee hit entirely until it lands.
 	for i in (3 if unit.kind == "crossbowman" else 1):
 		var arrow := {
-			"target": target, "map": unit.map_index, "side": unit.side, "weapon": unit.kind,
+			"target": target, "map": unit.map_index, "side": unit.side, "weapon": unit.kind, "shooter": unit,
 			"remaining": flight, "damage": _damage(unit, target), "aim": aim,
 			"bolt": bolt, "origin": origin, "delay": BOLT_INTERVAL * i,
 		}
+		if unit.magic.controlled() and target is RtsUnit and not game.hostile(unit.side, target.side):
+			arrow.bewitched = true
+		if target.has_meta("trap_stamp"):
+			# Keep the shot independent of the render node's lifetime.
+			arrow.target = null
+			arrow.trap_stamp = target.get_meta("trap_stamp")
 		if unit.kind == "ballista":
 			arrow.heavy = true
 		if i > 0 and unit.garrison_gate != null:
@@ -487,15 +587,24 @@ func tick_arrows(delta: float) -> void:
 			sound_requested.emit(69, arrow.map, arrow.aim)
 			if arrow.get("weapon") == "thunder_cart":
 				game.flash(arrow.map, arrow.aim, Color("#ff6a19"), 0.54)
+		if arrow.has("trap_stamp"):
+			var cell := game.maps[arrow.map].world_to_cell(arrow.aim)
+			var trap := game.fields.trap_at(game, arrow.map, cell, arrow.side)
+			if trap.get("stamp") == arrow.trap_stamp and game.hostile(arrow.side, trap.side):
+				game.fields.hit_trap(game, arrow.map, cell, int(arrow.damage), arrow.side)
+			continue
 		var target: Node3D = arrow.target
-		if not is_instance_valid(target) or target.side == arrow.side or target.map_index != arrow.map:
+		if not is_instance_valid(target) or target.map_index != arrow.map:
+			continue
+		if not game.hostile(arrow.side, target.side) and not (target is RtsUnit and arrow.get("bewitched", false)):
 			continue
 		if arrow.get("high_target", false) and (not target is RtsUnit or not target.on_wall()):
 			continue
+		var shooter: RtsUnit = arrow.shooter if is_instance_valid(arrow.get("shooter")) else null
 		if target is MerchantVisit:
 			if target.attackable():
 				projectile_hit.emit(arrow.map, arrow.aim, false)
-				_hit(target, arrow.damage, false, arrow.side)
+				_hit(target, arrow.damage, false, arrow.side, arrow.aim, arrow.get("weapon", ""), shooter)
 			continue
 		if target is CityGate:
 			if not target.broken:
@@ -512,7 +621,7 @@ func tick_arrows(delta: float) -> void:
 			# same surface the projectile flew to, not at the map anchor.
 			var impact: Vector3 = arrow.aim if target is RtsStructure else target.position + Vector3.UP * 0.8
 			projectile_hit.emit(arrow.map, impact, target is RtsStructure)
-			_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, impact, arrow.get("weapon", ""))
+			_hit(target, arrow.damage, arrow.get("bolt", false), arrow.side, impact, arrow.get("weapon", ""), shooter)
 
 
 func _is_enemy(unit: RtsUnit, target: Node3D) -> bool:
@@ -523,7 +632,7 @@ func _is_enemy(unit: RtsUnit, target: Node3D) -> bool:
 	if target is RtsUnit:
 		return target.map_index == unit.map_index and game.can_target_unit(unit, target)
 	if target is RtsStructure:
-		return not target.destroyed and target.side != unit.side and target.map_index == unit.map_index
+		return not target.destroyed and game.hostile(unit.side, target.side) and target.map_index == unit.map_index
 	return false
 
 
@@ -533,7 +642,7 @@ static func village_requires_attack(item: RtsStructure) -> bool:
 
 
 static func can_take_village(unit: RtsUnit) -> bool:
-	return (unit.kind in RtsUnit.SOLDIERS or unit.kind in ["general", "commander"]) \
+	return unit.summon_id < 0 and (unit.kind in RtsUnit.SOLDIERS or unit.kind in ["general", "commander"]) \
 			and unit.alive and not unit.in_training and not unit.indoors and unit.aboard == null and unit.garrison_gate == null
 
 
@@ -551,14 +660,15 @@ static func _horse_damage(damage: float, weapon: String) -> float:
 	return share if share > 0 else floorf(damage * 0.5)
 
 
-func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact := Vector3.INF, weapon := "") -> void:
-	if damage <= 0.0:
+func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact := Vector3.INF,
+		weapon := "", shooter: RtsUnit = null) -> void:
+	if damage <= 0.0 or (is_instance_valid(shooter) and shooter.summon_id == 35):
 		return
 	if target is MerchantVisit:
 		if target.attackable():
 			target.health = maxf(0.0, target.health - damage)
 			if target.health <= 0.0:
-				game.exchange.lose_caravan(game, target)
+				game.exchange.lose_caravan(game, target, shooter)
 		return
 	if target is CityGate:
 		if target.broken:
@@ -577,8 +687,12 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 			if target.mount.health <= 0.0:
 				target.set_mount(null)
 				sound_requested.emit(71, target.map_index, target.position)
+		damage = target.magic.absorb(damage)
 		target.health -= damage
 		if target.health <= 0.0:
+			if target.summon_id < 0 and game.config.has("skirmish") and is_instance_valid(shooter) and shooter.side == attacker \
+					and attacker >= 0 and target.side >= 0 and game.hostile(attacker, target.side):
+				shooter.gain_combat_xp(RtsUnit.Progress.award(weapon, target.kind))
 			var voice := 65
 			if target.is_ship():
 				voice = 50
@@ -600,6 +714,7 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 			target.fall(game.maps[target.map_index], game.elapsed, damage)
 			sound_requested.emit(voice, target.map_index, target.position)
 			if target.kind == "general" and target.has_meta("person_id"):
+				game.temples.remember(target)
 				general_fallen.emit(target.get_meta("person_id"), target.side)
 			return
 	elif target is RtsStructure:
@@ -615,6 +730,7 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 				game.destroy_structure(target)
 				sound_requested.emit(50, target.map_index, target.position)
 				return
+			target.sync_construction_damage()
 	# 0x4601E0: the first surviving local victim raises a global warning.
 	# The faction latch clears at the calendar boundary (0x45DFD4).
 	if attacker > 0 and target.side == 0:

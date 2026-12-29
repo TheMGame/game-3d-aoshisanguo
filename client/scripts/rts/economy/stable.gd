@@ -68,7 +68,7 @@ static func advance(game: RtsMatch, site: RtsStructure) -> void:
 
 
 static func accepts(rider: RtsUnit, horse: RtsUnit) -> bool:
-	return is_instance_valid(horse) and horse.kind == "horse" and horse.on_ground() and rider.on_ground() \
+	return rider.summon_id < 0 and is_instance_valid(horse) and horse.kind == "horse" and horse.on_ground() and rider.on_ground() \
 			and rider.side == horse.side and rider.map_index == horse.map_index and rider.mount == null \
 			and (rider.kind == "worker" or (rider.kind in RtsUnit.MILITARY and rider.kind not in RtsUnit.ENGINES))
 
@@ -93,8 +93,8 @@ static func approach_mount(game: RtsMatch, rider: RtsUnit, horse: RtsUnit, delta
 	rider.finish_order()
 
 
-static func release(game: RtsMatch, rider: RtsUnit) -> bool:
-	if game.paused or game.finished or rider.side != 0 or rider.mount == null or not rider.on_ground():
+static func release(game: RtsMatch, rider: RtsUnit, forced := false) -> bool:
+	if game.paused or game.finished or (not forced and rider.side != 0) or rider.mount == null or not rider.on_ground():
 		return false
 	var region := game.maps[rider.map_index]
 	var taken: Array[Vector2i] = []
@@ -103,7 +103,8 @@ static func release(game: RtsMatch, rider: RtsUnit) -> bool:
 			taken.append(region.world_to_cell(other.position))
 	var cell := region.reachable_contact(Rect2i(region.world_to_cell(rider.position), Vector2i.ONE), rider.position, taken)
 	if cell == Vector2i(-1, -1):
-		game.notice.emit("周围没有空地可以放马。")
+		if not forced:
+			game.notice.emit("周围没有空地可以放马。")
 		return false
 	var horse := rider.mount
 	rider.set_mount(null)

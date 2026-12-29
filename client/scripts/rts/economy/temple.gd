@@ -4,7 +4,8 @@ signal completed
 
 const Inn := preload("res://scripts/rts/economy/inn_recruitment.gd")
 const Search := preload("res://scripts/rts/map/opening_workers.gd")
-const START_FORTUNE := 50 # Neutral reference of 472740 until map-specific values are available.
+const START_FORTUNE := 60 # Ordinary skirmish, 628794 -> 45E3A1 -> 472740.
+const LEGACY_FORTUNE := 50 # Standalone missions and slots predating temple state.
 const REVIVE := 12
 const PERIOD := 26 * 12
 # 4655E0, 34-byte entries, fields +24 through +32. Icons use the same order.
@@ -27,7 +28,10 @@ var game: RtsMatch
 var inns: Inn
 var officer: RtsUnit
 var fallen := {}
-var fortune := START_FORTUNE
+# Retain a general's level and XP while listed or reserved by a revival.
+var revival_progress: Dictionary[int, Vector2i] = {}
+var revival_ranks: Dictionary[int, Dictionary] = {}
+var fortune := LEGACY_FORTUNE
 var bonuses := {}
 var disasters := {}
 var relief := {}
@@ -42,12 +46,24 @@ func has_officer() -> bool:
 	return is_instance_valid(officer) and officer.alive and officer.side == 0 and officer.kind == "general"
 
 
+func remember(unit: RtsUnit) -> void:
+	if unit.side != 0 or unit.kind != "general" or not unit.has_meta("person_id"):
+		return
+	var id: int = unit.get_meta("person_id")
+	if game.config.generals.has(id):
+		revival_progress[id] = Vector2i(unit.combat_level, unit.combat_xp)
+		if not unit.magic.ranks.is_empty():
+			revival_ranks[id] = unit.magic.ranks.duplicate()
+
+
 func on_fallen(id: int, side: int) -> void:
 	inns.on_fallen(id)
 	if side == 0 and inns.pool.has(id):
 		fallen[id] = true
 	else:
 		fallen.erase(id)
+		revival_progress.erase(id)
+		revival_ranks.erase(id)
 	if not has_officer():
 		officer = null
 
@@ -61,21 +77,31 @@ static func cost(index: int) -> Dictionary:
 	return {"food": row[3], "wine": row[4], "meat": row[5]}
 
 
+func revival_stats(id: int) -> Dictionary:
+	var stats: Dictionary = game.config.generals[id].duplicate()
+	var progress: Vector2i = revival_progress.get(id, Vector2i(1, 0))
+	stats.level = progress.x
+	stats.experience = progress.y
+	RtsUnit.Progress.apply(stats, true, progress.x)
+	return stats
+
+
 func revive_price(id: int) -> int:
 	# 61AD20 calls 61ABC0 without the city morale surcharge.
-	return floori(Inn.fee(game.config.generals[id], 100) / 5.0)
+	return floori(Inn.fee(revival_stats(id), 100) / 5.0)
 
 
-func block_reason(site: RtsStructure, index: int, id := -1) -> String:
+func block_reason(site: RtsStructure, index: int, id := -1, side := 0) -> String:
 	if game.finished or game.paused or not is_instance_valid(site) or site.kind != "temple" \
-			or site.side != 0 or not site.is_complete() or jobs.has(site) or site not in game.structures:
+			or site.side != side or not site.is_complete() or jobs.has(site) or site not in game.structures \
+			or (side != 0 and (not game.rival_factions.has(side) or index == REVIVE)):
 		return "寺庙当前不可用。"
 	if index < 0 or index > REVIVE:
 		return "请选择祭祀项目。"
 	if index == REVIVE:
 		if id not in candidates():
 			return "请选择阵亡武将。"
-	elif index >= 6 and not has_officer():
+	elif index >= 6 and not (has_officer() if side == 0 else game.appointed(RtsMatch.Office.RITUAL, side) != null):
 		return "进行国家祭祀必须任命祭祀官员！"
 	var need: int = 50 if index == REVIVE else RITES[index][6]
 	if site.incense < need:
@@ -86,10 +112,11 @@ func block_reason(site: RtsStructure, index: int, id := -1) -> String:
 	return ""
 
 
-func start(site: RtsStructure, index: int, id := -1) -> bool:
-	var reason := block_reason(site, index, id)
+func start(site: RtsStructure, index: int, id := -1, side := 0) -> bool:
+	var reason := block_reason(site, index, id, side)
 	if not reason.is_empty():
-		game.notice.emit(reason)
+		if side == 0:
+			game.notice.emit(reason)
 		return false
 	var revive := index == REVIVE
 	var price := {"gold": revive_price(id)} if revive else cost(index)
@@ -138,10 +165,12 @@ func tick(step: int) -> void:
 		for id in fallen.keys():
 			if inns.pool.get(id, 0) <= 0:
 				fallen.erase(id)
+				revival_progress.erase(id)
+				revival_ranks.erase(id)
 	if jobs.is_empty():
 		return
 	for site in jobs.keys():
-		if not site.is_complete() or site.side != 0:
+		if not site.is_complete() or (site.side != 0 and not game.rival_factions.has(site.side)):
 			cancel(site)
 			continue
 		var job := jobs[site]
@@ -154,11 +183,12 @@ func tick(step: int) -> void:
 			if not _revive(site, job.person):
 				continue
 		else:
-			_apply(site.map_index, job.index)
+			_apply(site.map_index, job.index, site.side)
 		jobs.erase(site)
 		site.set_temple_stage(0)
-		completed.emit()
-		game.notice.emit("祭祀完成！")
+		if site.side == 0:
+			completed.emit()
+			game.notice.emit("祭祀完成！")
 
 
 static func stage(job: Dictionary) -> int:
@@ -171,6 +201,12 @@ func _revive(site: RtsStructure, id: int) -> bool:
 		return false
 	var point := game.maps[site.map_index].cell_center(cell)
 	var unit := game.spawn_unit("general", 0, site.map_index, point, id)
+	var progress: Vector2i = revival_progress.get(id, Vector2i(1, 0))
+	unit.restore_combat(progress.x, progress.y)
+	unit.magic.ranks = revival_ranks.get(id, {}).duplicate()
+	revival_ranks.erase(id)
+	unit.health = float(unit.data.hp)
+	revival_progress.erase(id)
 	unit.set_meta("spawn_search_cell", cell)
 	if not game.config.has("skirmish"):
 		unit.add_general_nameplate()
@@ -192,23 +228,28 @@ func clear_affliction(city: int, index: int) -> void:
 				unit.intent = ""
 
 
-func _apply(city: int, index: int) -> void:
+func _apply(city: int, index: int, side := 0) -> void:
 	# 423E80. Local rites end existing disasters, with no immunity timer.
 	match index:
 		0, 1, 2, 3, 4, 5:
 			if disasters.has(city) and disasters[city].erase(index):
 				relief.get(city, {}).erase(index)
 				clear_affliction(city, index)
-				game.notice.emit("%s已解除。" % str(RITES[index][1]).trim_prefix("抑制"))
+				if side == 0:
+					game.notice.emit("%s已解除。" % str(RITES[index][1]).trim_prefix("抑制"))
 		7, 8:
 			if not bonuses.has(city):
 				bonuses[city] = {}
 			bonuses[city][index] = 60
 		11:
-			fortune = mini(100, fortune + 3)
+			if side == 0:
+				fortune = mini(100, fortune + 3)
+			else:
+				var faction: Dictionary = game.rival_factions[side]
+				faction.fortune = mini(100, faction.fortune + 3)
 		6, 9, 10:
 			for unit in game.units:
-				if unit.side != 0 or not unit.alive:
+				if unit.side != side or not unit.alive or unit.summon_id >= 0:
 					continue
 				if index == 9:
 					if unit.mount != null:

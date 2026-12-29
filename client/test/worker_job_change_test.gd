@@ -185,6 +185,8 @@ func _facilities(worker: RtsUnit) -> void:
 	if not check(game.command(worker, mill_order) and not farm.reserved_jobs.has(worker)
 			and worker.assigned == mill, "Moving to a workshop frees the farm slot"):
 		return
+	# Start empty so military rations cannot change the inventory comparison while the batch cooks.
+	stock.amounts.food = 0
 	game.economy.assign_job(mill, worker, "food")
 	var food := stock.count("food")
 	if not check(_until(func(): return worker.cargo_material > 0) and worker.indoors

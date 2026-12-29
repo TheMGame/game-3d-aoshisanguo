@@ -9,8 +9,8 @@ const MONTH := WEEK * 4
 const LOT := 100
 const LIMIT := 9000
 const EMPTY := [0, 0, 0, 0, 0, 0]
+const Rules := preload("res://scripts/sim/sim_rules.gd")
 var prices := []
-var avoided_until := 0
 
 
 func _init() -> void:
@@ -21,7 +21,7 @@ func _init() -> void:
 
 func dispatch(game, step: int) -> void:
 	# 4718CF and 471BA0. Each city gets one caravan at the start of week two.
-	if step % MONTH != WEEK or step < avoided_until:
+	if step % MONTH != WEEK:
 		return
 	var busy := {}
 	for site: RtsStructure in game._visits:
@@ -29,25 +29,45 @@ func dispatch(game, step: int) -> void:
 			busy[site.map_index] = true
 	for site: RtsStructure in game._visits:
 		if site.side == 0 and site.is_complete() and not busy.has(site.map_index):
+			var office: RtsStructure = game.first_building("office", site.map_index, 0)
+			if office == null or step < office.merchant_block_until:
+				continue
+			office.merchant_block_until = 0
 			game._visits[site].dispatch()
 			busy[site.map_index] = true
 
 
-func lose_caravan(game, visit) -> void:
+func lose_caravan(game, visit, shooter: RtsUnit) -> void:
 	visit.withdraw()
-	# 4793A8 subtracts one third of morale. 471BF6 counts calendar days.
-	var loss := floori(game.city_morale(visit.map_index) / 3.0)
-	if visit.map_index == 0:
-		game.morale -= loss
-	else:
-		game.first_building("office", visit.map_index, 0).local_morale -= loss
-	avoided_until = (floori(game.elapsed / (DAY * game.STEP_SECONDS) + 0.000001) + 100) * DAY
-	game.notice.emit("错误攻击商队，导致民心下降。商队将在百日内避开我方城市。")
+	if not is_instance_valid(shooter) or not shooter.alive or shooter.side < 0:
+		return
+	# COMBAT-R001. Only cities held by the attacker at this instant are affected.
+	var day := floori(game.elapsed / (DAY * game.STEP_SECONDS) + 0.000001)
+	for court: RtsStructure in game.structures:
+		if court.kind != "office" or court.side != shooter.side or not court.is_complete():
+			continue
+		var index := court.map_index
+		var ai_home: bool = shooter.side > 0 and index == shooter.side + 1 and game.opponents.cities.has(index)
+		var morale := court.local_morale
+		if court == game.home:
+			morale = game.morale
+		elif ai_home:
+			morale = game.opponents.cities[index].morale
+		court.merchant_block_until = (day + 100) * DAY
+		var penalty := Rules.merchant_attacked({"operation": "cities", "now": day, "morale": [morale]})
+		court.local_morale = penalty.morale[0]
+		if court == game.home:
+			game.morale = court.local_morale
+		elif ai_home:
+			game.opponents.cities[index].morale = court.local_morale
+	if shooter.side == 0:
+		game.notice.emit("错误攻击商队，导致民心下降。商队将在百日内避开我方城市。")
 
 
-func days_to_dispatch(game) -> int:
+func days_to_dispatch(game, index := 0) -> int:
 	var step := roundi(game.elapsed / game.STEP_SECONDS)
-	var earliest := maxi(step + 1, avoided_until)
+	var court: RtsStructure = game.first_building("office", index, 0)
+	var earliest := maxi(step + 1, court.merchant_block_until if court != null else 0)
 	var dispatch_step := earliest + posmod(WEEK - earliest, MONTH)
 	return ceili(float(dispatch_step - step) / DAY)
 

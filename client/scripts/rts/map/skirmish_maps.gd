@@ -1,6 +1,7 @@
 extends RefCounted
 ## Missions refer to source slots. Runtime maps always start with home, then the exterior.
 const DATA := "res://data/skirmish/"
+const SimMath := preload("res://scripts/sim/sim_math.gd")
 const COLORS := ["#b72127", "#f4da17", "#38924e", "#347bcb", "#996ace", "#42b7b3", "#e27b37", "#e0d8c2"]
 # MODEL-145 +0xB4. The combined M/J footprint also includes walkable stalls
 # and roads. Only cells with byte 0x81 block ground movement (0x482BA9).
@@ -26,15 +27,57 @@ static func supports_terrain_3d(index: int) -> bool:
 	return index in [0, 2]
 
 
+# 465DE0 draws from the full field, rejecting duplicates. 6283DE keeps
+# the requested prefix. This stream stays separate from the city fixture.
+static func city_slots(settings: Dictionary, capacity: int) -> Array:
+	if not settings.get("cities") is int or settings.cities < 2 or settings.cities > capacity:
+		return []
+	if settings.has("city_seed") and (not settings.city_seed is int or settings.city_seed < 0 or settings.city_seed > SimMath.U32_MASK):
+		return []
+	var order := []
+	if settings.has("city_slots"):
+		if not settings.city_slots is Array or settings.city_slots.size() != settings.cities:
+			return []
+		for slot in settings.city_slots:
+			if not slot is int or slot < 0 or slot >= capacity or slot in order:
+				return []
+			order.append(slot)
+	elif settings.has("city_seed"):
+		var state: int = settings.city_seed
+		while order.size() < capacity:
+			var draw := SimMath.rng_step(state)
+			state = draw.seed_state
+			var slot: int = draw.value % capacity
+			if slot not in order:
+				order.append(slot)
+		order.resize(settings.cities)
+	else:
+		# Direct scripts and older saves have home at slot 1.
+		order = range(settings.cities)
+		order[0] = 1
+		order[1] = 0
+	return order
+
+
 static func configure(config: Dictionary, settings: Dictionary) -> Array:
 	var mission: Dictionary = missions()[settings.map]
 	var relief := supports_terrain_3d(settings.map) and bool(settings.get("terrain_3d", false))
 	var models: Dictionary = _read("models")
-	var slots := {1: 0, 0: 2}
-	for slot in range(2, settings.cities):
-		slots[slot] = slot + 1
+	var order := city_slots(settings, mission.cities.size())
+	if order.is_empty():
+		push_warning("Invalid city selection, using the legacy opening.")
+		settings = settings.duplicate()
+		settings.erase("city_slots")
+		settings.erase("city_seed")
+		settings.cities = clampi(settings.cities if settings.get("cities") is int else 2, 2, mission.cities.size())
+		order = city_slots(settings, mission.cities.size())
+	var slots := {}
+	for i in order.size():
+		slots[order[i]] = 0 if i == 0 else i + 1
 	config.scenario_name = mission.title
 	config.skirmish = settings.duplicate()
+	if settings.has("city_seed") or settings.has("city_slots"):
+		config.skirmish.city_slots = order
 	config.maps = []
 	config.cities = []
 	config.setup = []
@@ -44,6 +87,13 @@ static func configure(config: Dictionary, settings: Dictionary) -> Array:
 	config.commander_stats = defaults.units.commander
 	for kind in config.units:
 		config.units[kind].merge(defaults.units[kind])
+	# 5E65D2 / 5E8352. The original MVP uses a fixed spear attack and
+	# omits the regulars' protection. Keep those defaults out of skirmishes.
+	config.units.spearman.merge({"damage": 22.5, "min_damage": 20, "max_damage": 25}, true)
+	var protection := {"spearman": 8, "swordsman": 5, "archer": 4}
+	for kind in protection:
+		config.units[kind].shield = protection[kind]
+		config.units[kind].armour = protection[kind]
 	var village: Dictionary = config.profiles["MODEL-145"]
 	config.buildings.village = {"label": "村庄", "model_id": "MODEL-145", "asset": "village",
 			"class_index": village.class_index, "sight": 12,

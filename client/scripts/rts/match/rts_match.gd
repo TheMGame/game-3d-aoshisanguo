@@ -19,6 +19,7 @@ const Stable := preload("res://scripts/rts/economy/stable.gd")
 const Siege := preload("res://scripts/rts/economy/siege_operations.gd")
 const Arsenal := preload("res://scripts/rts/economy/arsenal_production.gd")
 const CrossbowFX := preload("res://scripts/rts/combat/crossbow_fx.gd")
+const SkillCast := preload("res://scripts/rts/combat/skill_cast.gd")
 const RECRUIT_LIMIT := 10
 const MAP_SCENE := preload("res://scenes/maps/skirmish_region.tscn")
 @export_file("*.json") var mission_file := "res://data/mvp/mission.json"
@@ -56,9 +57,17 @@ var speed := 1.0
 var economy: RtsEconomy
 var barracks := preload("res://scripts/rts/economy/barracks_training.gd").new(self)
 var research: AcademyResearch
+# Computer factions outlive individual city ownership. City stocks stay on the map.
+var rival_factions: Dictionary[int, Dictionary] = {}
 var navy := preload("res://scripts/rts/economy/shipyard.gd").new(self)
 var temples := preload("res://scripts/rts/economy/temple.gd").new(self)
 var combat: RtsCombat
+const Diplomacy := preload("res://scripts/rts/match/diplomacy.gd")
+var diplomacy := Diplomacy.new()
+var ice := preload("res://scripts/rts/combat/ice_projectile.gd").new()
+const Summons := preload("res://scripts/rts/combat/summoned_units.gd")
+var summons := Summons.new()
+var fields := preload("res://scripts/rts/combat/spell_fields.gd").new()
 var _effects: Array[Dictionary] = []
 
 
@@ -97,9 +106,18 @@ func _ready() -> void:
 		for tree: WoodSource in maps[index].wood_sources.get_children():
 			if tree.resource_kind == "wood" and (nearest_tree == null or arch.position.distance_to(tree.position) < arch.position.distance_to(nearest_tree.position)):
 				nearest_tree = tree
-		for n in 5:
-			var worker := spawn_unit("worker", side, index, arch.position + Vector3(n - 2, 0, 6))
-			if nearest_tree != null:
+		# The generated skirmish already chose each worker's cell before the
+		# officer and soldier searches. Story scenarios retain their formation.
+		var workers: Array[RtsUnit] = []
+		if config.has("skirmish"):
+			for unit in units:
+				if unit.kind == "worker" and unit.side == side and unit.map_index == index:
+					workers.append(unit)
+		else:
+			for n in 5:
+				workers.append(spawn_unit("worker", side, index, arch.position + Vector3(n - 2, 0, 6)))
+		if nearest_tree != null:
+			for worker in workers:
 				command(worker, RtsOrder.new(RtsOrder.Kind.GATHER, index, nearest_tree.position, nearest_tree, "wood"), false, side)
 		if config.has("skirmish"):
 			continue # The shared officer draw and soldier attempts are in opening_troops.gd.
@@ -195,7 +213,7 @@ func _update_exploration() -> void:
 	for unit in units:
 		if unit.side > 0 and (unit.alive or unit.remains != null) and unit.garrison_gate == null and not unit.in_training:
 			var position_to_check := unit.interior.position if is_instance_valid(unit.interior) else unit.position
-			unit.visible = maps[unit.map_index].can_see(position_to_check)
+			unit.visible = not unit.magic.effects.has(37) and maps[unit.map_index].can_see(position_to_check)
 	for item in structures:
 		if item.side != 0 and not item.destroyed:
 			item.visible = maps[item.map_index].is_explored(item.position)
@@ -371,13 +389,22 @@ func is_idle(unit: RtsUnit) -> bool:
 			and not unit.has_meta("riot_city") and unit.clearing_site == null and unit.orders.is_empty()
 
 
+func hostile(a: int, b: int) -> bool:
+	return diplomacy.hostile(a, b)
+
+
 func can_target_unit(unit: RtsUnit, target: RtsUnit) -> bool:
-	return target.side != unit.side and target.alive and not target.indoors and not target.in_training \
+	return hostile(unit.side, target.side) and target.alive and not target.magic.effects.has(37) and not target.indoors and not target.in_training \
 			and target.garrison_gate == null and not target.inside_mine()
 
 
 func command(unit: RtsUnit, order: RtsOrder, queue_order := false, side := 0) -> bool:
-	if finished or not unit.alive or unit.side != side or unit.in_training or unit.garrison_gate != null:
+	if unit.magic.controlled() or unit.magic.anchored():
+		return false
+	if unit.summon_id >= 0 and (order.kind not in [RtsOrder.Kind.MOVE, RtsOrder.Kind.ATTACK, RtsOrder.Kind.ATTACK_MOVE] \
+			or (unit.summon_id == 35 and order.kind != RtsOrder.Kind.MOVE)):
+		return false
+	if finished or not unit.alive or unit.side != side or unit.in_training or unit.garrison_gate != null or unit.magic.locked():
 		return false
 	if order.map_index < 0 or order.map_index >= maps.size() or not order.point.is_finite():
 		return false
@@ -388,11 +415,20 @@ func command(unit: RtsUnit, order: RtsOrder, queue_order := false, side := 0) ->
 		return false
 	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE] and float(unit.data.damage) <= 0 and not unit.is_ship():
 		return false
+	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] and is_instance_valid(order.target) \
+			and not hostile(side, order.target.side):
+		return false
 	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] and order.target is RtsStructure and order.target.kind == "village":
 		if order.target.side == side or order.target.destroyed or order.target.map_index != order.map_index:
 			return false
 		if not RtsCombat.can_take_village(unit) and not RtsCombat.village_requires_attack(order.target):
 			return false
+	if not queue_order:
+		unit.magic.pending.clear()
+	if unit.stance == RtsUnit.Stance.REST:
+		unit.stance = RtsUnit.Stance.MANUAL
+	unit.guard_map = -1
+	unit.returning_to_post = false
 	if queue_order:
 		unit.orders.append(order)
 	elif not unit.orders.is_empty() and _same_move(unit.orders[0], order):
@@ -681,8 +717,7 @@ func spawn_unit(kind: String, side: int, index: int, point: Vector3, person_id :
 	if person_id >= 0:
 		unit.set_meta("person_id", person_id)
 	unit.configure(kind, side, index, stats)
-	if side == 0 and research != null:
-		unit.research = research
+	unit.research = research_for(side)
 	if side > 0 and config.has("skirmish"):
 		unit.set_team_color(faction_color(side))
 	unit.position = point if unit.is_ship() else _arrival_position(region, index, point, unit)
@@ -706,20 +741,46 @@ func city_at_screen(screen: Vector2) -> int:
 
 
 func city_morale(index: int) -> int:
-	var court := first_building("office", index, 0) if index >= 2 else null
-	return court.local_morale if court != null else morale
+	if index >= 2:
+		for court in structures:
+			if court.map_index == index and court.kind == "office" and court.side >= 0 and court.is_complete():
+				return court.local_morale
+	return morale
 
 
 func local_city() -> int:
 	return active_map if owns_city(active_map) else 0
 
 
-func can_hold_office(unit: RtsUnit) -> bool:
-	return is_instance_valid(unit) and unit.alive and unit.side == 0 and unit.kind == "general"
+func research_for(side: int) -> AcademyResearch:
+	if side == 0:
+		return research
+	return rival_factions[side].research if rival_factions.has(side) else null
 
 
-func appointed(role: Office) -> RtsUnit:
+func can_hold_office(unit: RtsUnit, side := 0) -> bool:
+	return is_instance_valid(unit) and unit.alive and unit.side == side and unit.kind == "general"
+
+
+func office_rating(role: Office, unit: RtsUnit) -> int:
+	# 602BE0, 602AC0, 602B50, 602C70. Ordinary generals' scores include loyalty.
+	if not is_instance_valid(unit):
+		return 0
+	var weights: Vector3i = [Vector3i(10, 50, 40), Vector3i(60, 15, 25),
+			Vector3i(40, 30, 30), Vector3i(30, 20, 50)][role]
+	var stats := unit.data
+	var weighted := weights.x * int(stats.get("intelligence", 0)) + weights.y * int(stats.get("strength", 0)) \
+			+ weights.z * int(stats.get("leadership", 0))
+	return floori(weighted * int(stats.get("loyalty", 100)) / 10000.0)
+
+
+func appointed(role: Office, side := 0) -> RtsUnit:
 	var unit: RtsUnit
+	if side != 0:
+		if not rival_factions.has(side):
+			return null
+		unit = rival_factions[side].research.officer if role == Office.SCIENCE else rival_factions[side].offices.get(role)
+		return unit if can_hold_office(unit, side) else null
 	match role:
 		Office.SECURITY: unit = security_officer
 		Office.SCIENCE: unit = research.officer if research != null else null
@@ -728,16 +789,22 @@ func appointed(role: Office) -> RtsUnit:
 	return unit if can_hold_office(unit) else null
 
 
-func appoint_officer(role: Office, unit: RtsUnit) -> bool:
-	if paused or finished or research == null or role not in Office.values() \
-			or not can_hold_office(unit) or unit not in units or appointed(role) == unit:
+func appoint_officer(role: Office, unit: RtsUnit, side := 0) -> bool:
+	if paused or finished or research_for(side) == null or role not in Office.values() \
+			or not can_hold_office(unit, side) or unit not in units or appointed(role, side) == unit:
 		return false
 	# 0x460AD0 replaces the incumbent and releases the general's previous post.
 	# A legacy save can have more than one previous post for the same general.
 	for i in OFFICE_NAMES.size():
-		if i != role and appointed(i) != unit:
+		if i != role and appointed(i, side) != unit:
 			continue
 		var holder := unit if i == role else null
+		if side != 0:
+			if i == Office.SCIENCE:
+				rival_factions[side].research.officer = holder
+			else:
+				rival_factions[side].offices[i] = holder
+			continue
 		match i:
 			Office.SECURITY: security_officer = holder
 			Office.SCIENCE: research.officer = holder
@@ -755,19 +822,34 @@ func _transfer_city(_court: RtsStructure, _former: int) -> void:
 
 
 func take_city(court: RtsStructure, owner: int) -> void:
-	if court.kind != "office" or not court.is_complete() or court.side == owner or owner < 0:
+	if court.kind != "office" or not court.is_complete() or not hostile(court.side, owner) or owner < 0:
 		return
 	var former := court.side
 	court.side = owner
 	court.capture = 0.0
 	_transfer_city(court, former)
 	notice.emit("%s占领了%s。" % [player_name if owner == 0 else "敌军", config.maps[court.map_index].label])
+	if config.has("skirmish"):
+		if former > 0 and not diplomacy.active(self, former):
+			diplomacy.retire(former)
+		if former >= 0:
+			check_court_victory()
+		return
 	if court == home and owner != 0:
 		end_match(false)
 	elif owner == 0 and former > 0:
 		for other in structures:
 			if other.kind == "office" and other.side > 0 and not other.destroyed:
 				return
+		end_match(true)
+
+
+func check_court_victory() -> void:
+	if finished or home == null:
+		return
+	if home.side != 0 or home.destroyed:
+		end_match(false)
+	elif not structures.any(func(site): return site.kind == "office" and site.side > 0 and site.is_complete()):
 		end_match(true)
 
 
@@ -898,11 +980,14 @@ func _load_map(index: int, definition: Dictionary, layout: Dictionary) -> void:
 
 
 func _tick_unit(unit: RtsUnit, delta: float) -> void:
-	unit.cooldown = maxf(0.0, unit.cooldown - delta)
+	if unit.cooldown > 0.0 and combat.action_step(unit):
+		unit.cooldown = maxf(0.0, unit.cooldown - delta)
 	if not unit.orders.is_empty() and unit.orders[0].map_index != unit.map_index:
 		_travel(unit, unit.orders[0], delta)
 		return
 	if unit.orders.is_empty():
+		if (unit.kind == "general" or unit.kind in RtsUnit.SOLDIERS or unit.commander != null) and combat.idle_command(unit, delta):
+			return
 		if unit.kind == "worker" or not combat.opportunistic_attack(unit, delta):
 			unit.intent = "闲置"
 			unit.play("idle")
@@ -928,6 +1013,8 @@ func _tick_unit(unit: RtsUnit, delta: float) -> void:
 			economy.train(unit, order, delta)
 		RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE:
 			combat.execute(unit, order, delta)
+		RtsOrder.Kind.ATTACK_TRAP:
+			combat.dismantle(unit, order, delta)
 		RtsOrder.Kind.LOAD_FOOD, RtsOrder.Kind.UNLOAD_FOOD:
 			economy.transport(unit, order, delta)
 
@@ -1347,7 +1434,7 @@ func _tick_effects(delta: float) -> void:
 				tangent.y += 4.0 * effect.rise * (1.0 - 2.0 * progress)
 				if tangent.x * tangent.x + tangent.z * tangent.z > 0.001:
 					effect.node.look_at(effect.node.global_position + tangent)
-			if effect.node is CrossbowFX:
+			if effect.node is CrossbowFX or effect.node is SkillCast.Sigil:
 				effect.node.advance(progress)
 
 

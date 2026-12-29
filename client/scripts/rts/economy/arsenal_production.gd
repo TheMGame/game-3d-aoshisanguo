@@ -28,6 +28,8 @@ static func configure(game: RtsMatch, color: Color) -> void:
 				"period": spec[7], "display_scale": 1.0, "multi03_occlusion": true, "team_color": color}, true)
 		if kind == UNIT:
 			stats.label = "三弓床弩"
+		elif kind == "supply_cart":
+			stats.camp_hp = int(game.config.profiles["MODEL-039"].hp)
 		game.config.units[kind] = stats
 
 
@@ -130,6 +132,7 @@ static func advance(game: RtsMatch, site: RtsStructure, delta: float) -> void:
 	site.queue.pop_front()
 	var vehicle := game.spawn_unit(head.kind, site.side, site.map_index, region.cell_center(cell))
 	if vehicle.kind == "supply_cart":
+		# 413E04..413E34. The factory adds 150 food, not a full load.
 		vehicle.cargo_food = 150
 	game.unit_ready.emit(vehicle)
 	game._send_to_rally(site, vehicle)

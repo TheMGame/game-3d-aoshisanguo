@@ -3,6 +3,7 @@ extends RefCounted
 ## are rebuilt from this match's configuration, never read from a save file.
 
 const Haul := preload("res://scripts/rts/economy/warehouse_transport.gd")
+const Progress := preload("res://scripts/rts/units/combat_progress.gd")
 const VALUES := {
 	TYPE_STRING: ["kind", "material_kind", "intent", "field_action"],
 	TYPE_VECTOR3: ["position", "rotation", "_shaft_platform"],
@@ -24,8 +25,29 @@ const META := {"plague_city": TYPE_INT, "riot_city": TYPE_INT, "person_id": TYPE
 
 static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 	var state := {}
+	if unit.kind == "general":
+		state.military_title = unit.military_title
+		state.military_loyalty = unit.military_loyalty
+		if unit.ai_title_checked:
+			state.ai_title_checked = true
+	elif unit.summon_id >= 0 and unit.alive:
+		state.summon_id = unit.summon_id
+	elif (unit.kind in RtsUnit.UTILITY or unit.kind in RtsUnit.ARTILLERY) and not unit.magic.effects.is_empty():
+		state.magic = unit.magic.capture()
+	if unit.kind == "general" or unit.kind in RtsUnit.SOLDIERS:
+		state.combat_level = unit.combat_level
+		state.combat_xp = unit.combat_xp
+		state.magic = unit.magic.capture()
+		state.stance = int(unit.stance)
+		state.guard_map = unit.guard_map
+		state.guard_origin = unit.guard_origin
+		state.returning_to_post = unit.returning_to_post
+		state.combat_condition = unit.combat_condition
+		state.lacks_rations = unit.lacks_rations
 	if unit.kind in RtsUnit.UTILITY:
 		state.deployed = unit.deployed
+		if unit.kind == "supply_cart" and unit.deployed:
+			state.camp_health = true
 		state.flight = unit.flight
 		state.destination = unit.flight_goal
 	if unit.is_ship() or unit.kind in ["kite_cart", "supply_cart"]:
@@ -104,6 +126,50 @@ static func valid(state: Dictionary, map_count: int) -> bool:
 				return false
 			if (type == TYPE_FLOAT and not is_finite(value)) or (type == TYPE_VECTOR3 and not value.is_finite()):
 				return false
+	# Legacy saves omit both values. A full bar can await the next promotion tick.
+	if state.has("stance"):
+		if not state.stance is int or state.stance not in RtsUnit.Stance.values() \
+				or not state.get("guard_map") is int or state.guard_map < -1 or state.guard_map >= map_count \
+				or not state.get("guard_origin") is Vector3 or not state.guard_origin.is_finite() \
+				or not state.get("returning_to_post") is bool:
+			return false
+	if state.has("military_title") or state.has("military_loyalty"):
+		if state.kind != "general" or not state.get("military_title") is int or state.military_title < -1 \
+				or state.military_title >= preload("res://scripts/rts/units/general_titles.gd").NAMES.size() \
+				or not state.get("military_loyalty") is int or state.military_loyalty < -1 or state.military_loyalty > 100:
+			return false
+	if state.has("ai_title_checked") and (state.kind != "general" or not state.ai_title_checked is bool):
+		return false
+	if state.has("camp_health") and (state.kind != "supply_cart" or not state.get("deployed", false) \
+			or not state.camp_health is bool or not state.camp_health):
+		return false
+	if state.has("summon_id"):
+		if not state.summon_id is int or state.summon_id not in [4, 13, 35] or not state.alive \
+				or state.kind not in RtsUnit.SOLDIERS or state.has("person_id") or state.has("mount") or state.in_training:
+			return false
+	if state.has("magic"):
+		var machine: bool = state.kind in RtsUnit.UTILITY or state.kind in RtsUnit.ARTILLERY
+		if not machine and (not state.get("combat_level") is int or state.combat_level < 1 or state.combat_level > 9 \
+				or (state.kind != "general" and state.kind not in RtsUnit.SOLDIERS)):
+			return false
+		if not RtsUnit.SkillState.valid(state.magic, state.kind == "general", 1 if machine else state.combat_level):
+			return false
+		if machine and state.magic.active.any(func(row): return row[0] < 43 or row[0] > 50):
+			return false
+	if state.has("combat_condition") or state.has("lacks_rations"):
+		if state.kind != "general" and state.kind not in RtsUnit.SOLDIERS:
+			return false
+		if not state.get("combat_condition") is int or state.combat_condition < 0 or state.combat_condition > 100 \
+				or not state.get("lacks_rations") is bool:
+			return false
+	if state.has("combat_level") or state.has("combat_xp"):
+		var general: bool = state.kind == "general"
+		if not general and state.kind not in RtsUnit.SOLDIERS:
+			return false
+		if not state.get("combat_level") is int or not state.get("combat_xp") is int:
+			return false
+		if not Progress.valid(general, state.combat_level, state.combat_xp):
+			return false
 	for key: String in LINKS:
 		if not state.get(key) is int or state[key] < -1:
 			return false
@@ -186,6 +252,25 @@ static func spawn(game: RtsMatch, state: Dictionary) -> RtsUnit:
 	if state.kind == "general" and state.has("person_id") and not game.config.generals.has(person_id):
 		return null
 	var unit := game.spawn_unit(state.kind, state.side, state.map_index, state.position, person_id)
+	unit.summon_id = state.get("summon_id", -1)
+	if state.kind == "general":
+		unit.ai_title_checked = state.get("ai_title_checked", false)
+		unit.military_title = state.get("military_title", -1)
+		unit.military_loyalty = state.get("military_loyalty", -1)
+	elif state.kind in RtsUnit.UTILITY or state.kind in RtsUnit.ARTILLERY:
+		if state.has("magic") and not unit.magic.restore(unit, state.magic):
+			return null
+	# Rebuild derived stats and skills before applying the saved HP and alive flag.
+	if state.kind == "general" or state.kind in RtsUnit.SOLDIERS:
+		unit.restore_combat(state.get("combat_level", 1), state.get("combat_xp", 0))
+		if state.has("magic") and not unit.magic.restore(unit, state.magic):
+			return null
+		unit.stance = state.get("stance", RtsUnit.Stance.ATTACK)
+		unit.guard_map = state.get("guard_map", -1)
+		unit.guard_origin = state.get("guard_origin", Vector3.ZERO)
+		unit.returning_to_post = state.get("returning_to_post", false)
+		unit.combat_condition = state.get("combat_condition", 50)
+		unit.lacks_rations = state.get("lacks_rations", state.get("hungry", false))
 	if state.get("warhorse", false):
 		unit.set_warhorse(game.config.profiles["MODEL-185"])
 	# Spawn avoids occupied cells. A saved position can be mid-stride or
@@ -210,6 +295,12 @@ static func restore(game: RtsMatch, unit: RtsUnit, state: Dictionary, resolve: C
 		unit.flight = state.flight
 		unit.flight_goal = state.destination
 		if unit.deployed:
+			if unit.kind == "supply_cart" and unit.alive:
+				# Legacy camps stored cart HP. Rebuild the derived maximum and
+				# scale that old health once, keeping newer snapshots exact.
+				unit.refresh_research()
+				if state.has("camp_health"):
+					unit.health = state.health
 			unit._model.deploy(true)
 		if unit.flight > 0:
 			RtsMatch.Siege.advance(game, unit, 0.0)

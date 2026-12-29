@@ -161,14 +161,25 @@ func _draw() -> void:
 				var meter := base.grow(-scale_ui * 0.7)
 				meter.size.x *= ratio
 				draw_rect(meter, Color("#008511"))
-				if unit.kind == "general":
+				if unit.kind == "general" and unit.mana_limit() > 0:
+					meter.size.x = (base.size.x - scale_ui * 1.4) * unit.magic.mana / float(unit.mana_limit())
 					draw_rect(Rect2(base.position + Vector2.DOWN * base.size.y, base.size), Color.BLACK)
 					draw_rect(Rect2(meter.position + Vector2.DOWN * base.size.y, meter.size), Color("#2872bb"))
 			else:
 				_bar(feet + Vector2(0, 9), ratio, 27, Color("#74a258"))
 		elif unit.side > 0 or ratio < 1.0:
 			_bar(point, ratio, 21, Color("#d27761") if unit.side > 0 else Color("#9ebc7a"))
-		if unit.side == 0:
+		if unit.magic.locked() or unit.magic.anchored() or unit.magic.controlled() or unit.magic.effects.has(27):
+			const Art := preload("res://ui/rts/command_emblems.gd")
+			var mark := 27
+			for id in [40, 26, 37, 14, 17, 31, 39]:
+				if unit.magic.effects.has(id):
+					mark = id
+					break
+			var tone := "jade" if mark in [37, 39] else ("indigo" if mark == 40 else "red")
+			var icon := Art.texture(Art.SKILL_ICON[mark], tone)
+			draw_texture_rect(icon, Rect2(point - Vector2(10, 28), Vector2(20, 20)), false)
+		elif unit.side == 0:
 			_draw_unit_status(unit, point - Vector2(0, 7))
 	var source: WoodSource = controller.selected_resource
 	if is_instance_valid(source):

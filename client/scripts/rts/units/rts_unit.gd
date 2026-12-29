@@ -8,16 +8,19 @@ const WorkshopTools := preload("res://scripts/rts/units/workshop_tools.gd")
 const FacilityMotion := preload("res://scripts/rts/units/facility_motion.gd")
 const Ballista := preload("res://scripts/rts/units/ballista_model.gd")
 const Fallen := preload("res://scripts/rts/units/fallen_soldier.gd")
+const Progress := preload("res://scripts/rts/units/combat_progress.gd")
+const Skills := preload("res://scripts/rts/units/general_skills.gd")
+const SkillState := preload("res://scripts/rts/units/skill_state.gd")
 # Normalized contact frames of the tools in farmer_work_rig.
 const Motion := preload("res://scripts/rts/units/worker_motion.gd")
 const TOOL_IMPACT := {"chop_tree_2": Motion.CONTACT / float(Motion.AXE), "kneel_hammer": 15.0 / 27.0, "shovel_swing": 0.675}
-const REGULARS := ["swordsman", "spearman", "archer"]
-const ELITES := ["axeman", "gold_spearman", "crossbowman"]
+const REGULARS := Progress.REGULARS
+const ELITES := Progress.ELITES
 const ARTILLERY := ["ballista", "catapult", "thunder_cart"]
 const UTILITY := ["supply_cart", "ladder", "lantern_cart", "kite_cart"]
 const ENGINES := ARTILLERY + UTILITY
 const RANGED := ["archer", "crossbowman"] + ARTILLERY
-const SOLDIERS := REGULARS + ELITES
+const SOLDIERS := Progress.SOLDIERS
 const MILITARY := SOLDIERS + ["general", "commander"] + ARTILLERY
 # The last visual layer is drawn once as a translucent group on the ramp.
 const RAMP_LAYER := 1 << 19
@@ -48,10 +51,28 @@ var research: RefCounted:
 		research = value
 		refresh_research()
 var alive := true
+# Temporary soldiers keep a military body, never a second tavern identity.
+var summon_id := -1
+var ai_title_checked := false
 var remains: Fallen
 var in_training := false
 var training := 100.0
+var combat_level := 1
+var combat_xp := 0
+var unlocked_skills: Array[int] = []
+var magic := SkillState.new()
 var stamina := 100.0
+# 5E6EEF and 5F4870. Keep the last ration check until the later condition tick.
+var combat_condition := 50
+var lacks_rations := false
+# A title and a civil appointment occupy separate slots. A negative loyalty
+# override retains the person's starting value, including on older saves.
+var military_title := -1
+var military_loyalty := -1:
+	set(value):
+		military_loyalty = value
+		if kind == "general" and not data.is_empty():
+			data.loyalty = value if value >= 0 else int(_base_stats.get("loyalty", 100))
 var orders: Array[RtsOrder] = []
 var labor_level := 1
 var labor_xp := 0
@@ -111,6 +132,11 @@ var _nocked_arrow: Node3D
 var hungry := false
 var home_city := 0
 var commander: RtsUnit
+enum Stance { ATTACK, GUARD, MANUAL, REST }
+var stance := Stance.ATTACK
+var guard_map := -1
+var guard_origin := Vector3.ZERO
+var returning_to_post := false
 var assigned: RtsStructure
 var transient_target: Node3D
 var intent := ""
@@ -132,6 +158,8 @@ var crowd_last := Vector2.INF
 var crowd_clock := -1
 var _model: CharacterModel
 var _capture_meshes: Array[Node] = []
+var _shadows: Array[MeshInstance3D] = []
+static var _shadow_shader: Shader
 var _capture_layers := 0
 var display_scale := 1.0
 var _ring: MeshInstance3D
@@ -209,7 +237,31 @@ func comfort_radius() -> float:
 
 
 func supply_limit() -> int:
-	return 150 + (research.modifier(22) if research != null else 0)
+	# 46A540 / 50B594 / 4E92D7. Food and wine each get this much space,
+	# both on the road and after setting up camp.
+	return 400 + (research.modifier(22) if research != null else 0)
+
+
+func stamina_limit() -> int:
+	return 130 + 20 * combat_level if kind == "general" else 100
+
+
+func stamina_points() -> int:
+	return roundi(stamina * stamina_limit() / 100.0)
+
+
+func change_stamina(amount: int) -> void:
+	# Saves and the barracks UI store percentages. Combat works in whole points.
+	var cap := stamina_limit()
+	stamina = 100.0 * clampi(stamina_points() + amount, 0, cap) / cap
+	hungry = lacks_rations and stamina_points() < 20
+
+
+func spend_stamina(amount: int) -> bool:
+	if not alive or amount < 0 or stamina_points() < amount:
+		return false
+	change_stamina(-amount)
+	return true
 
 
 func is_ship() -> bool:
@@ -240,14 +292,28 @@ func add_general_nameplate() -> void:
 
 
 func change_role(unit_kind: String, stats: Dictionary) -> void:
+	set_mirrors(false)
 	_tools = null
 	_load_visual = null
+	if kind != unit_kind:
+		military_title = -1
+		military_loyalty = -1
+	# An elite upgrade re-equips the existing soldier. Recruitment starts a new career.
+	if kind not in SOLDIERS or unit_kind not in SOLDIERS:
+		combat_level = 1
+		combat_xp = 0
+		unlocked_skills.clear()
+		magic = SkillState.new()
+		stance = Stance.ATTACK
+		guard_map = -1
+		returning_to_post = false
 	kind = unit_kind
 	training = 0.0 if kind == "worker" else 100.0
 	data = stats
 	_base_stats = stats
 	health = float(stats.hp)
 	refresh_research()
+	magic.mana = mana_limit()
 	if _model != null:
 		remove_child(_model)
 		_model.queue_free()
@@ -379,6 +445,17 @@ func sight_radius() -> int:
 	return base
 
 
+func mana_limit() -> int:
+	return SkillState.maximum(data.get("model_id", ""), combat_level) if kind == "general" else 0
+
+
+func defense(ranged: bool) -> int:
+	var value := research_defense(ranged) + int(data.get("shield" if ranged else "armour", 0))
+	for effect: Dictionary in magic.ordered():
+		value = maxi(0, value + int(effect.get("defense", 0)))
+	return value
+
+
 func research_defense(ranged: bool) -> int:
 	# 5E8E40 / 4F0AC0 use shield for ranged attacks and armour for melee.
 	if research == null or (kind not in MILITARY and kind not in UTILITY and not is_ship()):
@@ -386,6 +463,35 @@ func research_defense(ranged: bool) -> int:
 	if kind in ENGINES or is_ship():
 		return research.modifier(18 if ranged else 19)
 	return research.modifier(13 if ranged else 14)
+
+
+func gain_combat_xp(amount: int) -> void:
+	if not alive or summon_id >= 0 or amount <= 0 or (kind != "general" and kind not in SOLDIERS):
+		return
+	combat_xp = mini(combat_xp + amount, Progress.limit(kind == "general", combat_level))
+	data.experience = combat_xp
+
+
+func restore_combat(level: int, xp: int) -> void:
+	var general := kind == "general"
+	combat_level = clampi(level, 1, Progress.max_level(general))
+	var limit := Progress.limit(general, combat_level)
+	combat_xp = limit if combat_level == Progress.max_level(general) else clampi(xp, 0, limit)
+	refresh_research()
+	magic.mana = mana_limit()
+
+
+func advance_combat_level() -> bool:
+	var general := kind == "general"
+	if not alive or summon_id >= 0 or (not general and kind not in SOLDIERS) or combat_level >= Progress.max_level(general):
+		return false
+	if combat_xp < Progress.limit(general, combat_level):
+		return false
+	restore_combat(combat_level + 1, 0)
+	health = data.hp
+	if general:
+		stamina = 100.0
+	return true
 
 
 func refresh_research() -> void:
@@ -400,9 +506,16 @@ func refresh_research() -> void:
 	if kind in MILITARY or kind in UTILITY:
 		# 5E9350 / 5E90D0 for troops, 4FD220 / 4F0A60 / 4FD260 for ballistas.
 		# Both start from the shared, unmodified definition on each refresh.
-		data = _base_stats
+		var old_hp := int(data.hp)
+		data = _base_stats.duplicate()
+		if kind == "supply_cart" and deployed:
+			# 4E9D09 -> 42CE5D -> 42DC90. A deployed camp is class 36.
+			var bonus: int = research.modifier(9) if research != null else 0
+			if old_hp != int(data.camp_hp) + bonus:
+				var scaled := SimRules.building_refresh_hp(old_hp, int(health), data.camp_hp, 36, bonus)
+				health = maxi(1, scaled.current)
+			data.hp = int(data.camp_hp) + bonus
 		if research != null:
-			data = _base_stats.duplicate()
 			var vehicle := kind in ENGINES
 			var attack: int = research.modifier(17 if vehicle else 12)
 			for key in ["damage", "min_damage", "max_damage"]:
@@ -415,6 +528,17 @@ func refresh_research() -> void:
 			if vehicle and data.has("period"):
 				# 4F1B7B decrements the delay loaded from 4FD282 on each shot.
 				data.period += research.modifier(21) * Motion.STEP
+		if kind == "general" or kind in SOLDIERS:
+			Progress.apply(data, kind == "general", combat_level)
+			data.level = combat_level
+			data.experience = combat_xp
+		if summon_id == 35:
+			for key in ["damage", "min_damage", "max_damage"]:
+				data[key] = 0
+		if kind == "general":
+			if military_loyalty >= 0:
+				data.loyalty = military_loyalty
+			unlocked_skills = Skills.unlocked(get_meta("person_id", -1), data.get("model_id", ""), combat_level)
 		return
 	# 480820/444c30 refresh existing workers proportionally. The shared
 	# role definition must keep the base HP for other factions and recruits.
@@ -431,6 +555,67 @@ func refresh_research() -> void:
 
 func carry_capacity(faction_carry_bonus := 0) -> int:
 	return (2 if mount != null else 1) * SimRules.worker_carry_capacity(labor_level, faction_carry_bonus + worker_modifier(1))
+
+
+## Share the live skin and skeleton. View-space offsets keep both silhouettes
+## visible with the rotating camera, including when the rider changes direction.
+func set_mirrors(enabled: bool) -> void:
+	if not enabled:
+		for copy in _shadows:
+			if is_instance_valid(copy):
+				_capture_meshes.erase(copy)
+				copy.free()
+		_shadows.clear()
+		return
+	if not _shadows.is_empty() or _model == null or _model.skeleton == null:
+		return
+	if _shadow_shader == null:
+		_shadow_shader = Shader.new()
+		_shadow_shader.code = """
+shader_type spatial;
+render_mode unshaded, shadows_disabled, skip_vertex_transform, depth_prepass_alpha;
+uniform float shift;
+uniform sampler2D surface_map : source_color, hint_default_white;
+varying float height_phase;
+void vertex() {
+	VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	height_phase = (VERTEX.y - MODELVIEW_MATRIX[3].y) * 3.4;
+	VERTEX.x += shift * (1.0 + 0.07 * sin(height_phase));
+	NORMAL = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
+}
+void fragment() {
+	vec4 surface = texture(surface_map, UV);
+	float light = dot(surface.rgb, vec3(0.24, 0.62, 0.14));
+	float edge = pow(1.0 - abs(dot(normalize(NORMAL), VIEW)), 3.0);
+	ALBEDO = vec3(0.012, 0.033, 0.046) + light * vec3(0.36, 0.55, 0.62) + edge * vec3(0.14, 0.22, 0.19);
+	ALPHA = surface.a * (0.42 + 0.06 * sin(height_phase) + edge * 0.08);
+}
+"""
+	var sources := _model.find_children("*", "MeshInstance3D", true, false)
+	for direction in [-1.0, 1.0]:
+		for body: MeshInstance3D in sources:
+			if body.skin == null or body.mesh == null or body.get_node_or_null(body.skeleton) != _model.skeleton:
+				continue
+			var tint := ShaderMaterial.new()
+			tint.shader = _shadow_shader
+			tint.set_shader_parameter("shift", direction * 0.54 * display_scale)
+			var material := body.get_active_material(0)
+			if material is StandardMaterial3D:
+				tint.set_shader_parameter("surface_map", material.albedo_texture)
+			elif material is ShaderMaterial and material.shader == CLOTHING:
+				tint.set_shader_parameter("surface_map", material.get_shader_parameter("base_map"))
+			var copy := MeshInstance3D.new()
+			copy.name = "Mirror"
+			copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			copy.material_override = tint
+			copy.layers = body.layers
+			copy.extra_cull_margin = 1.5 * display_scale
+			copy.mesh = body.mesh
+			copy.skin = body.skin
+			body.add_child(copy)
+			copy.skeleton = copy.get_path_to(_model.skeleton)
+			_shadows.append(copy)
+			_capture_meshes.append(copy)
 
 
 func set_occlusion_capture_layers(bits: int) -> void:
@@ -467,7 +652,24 @@ func gain_labor(amount: int) -> void:
 	labor_xp = int(updated["experience"])
 
 
+func set_stance(value: Stance) -> void:
+	if magic.controlled() or magic.anchored() or magic.locked():
+		return
+	if kind != "general" and kind not in SOLDIERS:
+		return
+	stance = value
+	guard_origin = position
+	guard_map = map_index
+	returning_to_post = false
+	transient_target = null
+	cancel_bow()
+	if value == Stance.REST or value == Stance.GUARD:
+		clear_orders()
+		play("idle")
+
+
 func clear_orders() -> void:
+	magic.pending.clear()
 	orders.clear()
 	reset_task()
 
@@ -539,7 +741,9 @@ func travel_speed(diagonal := false) -> float:
 		var bonus := 0.0
 		if mount != null and kind != "worker":
 			bonus = 2.0 if kind == "axeman" else 1.0
-		return float(data.get("speed", 3.0)) + bonus
+		for effect: Dictionary in magic.effects.values():
+			bonus += float(effect.get("speed", 0))
+		return maxf(1.0, float(data.get("speed", 3.0)) + bonus)
 	# 444420 and 6131d0. One tile is 32 pixels of 256 subunits each.
 	var stride := 90.0 * sqrt(2.0) if diagonal else 128.0
 	return float(pace()) * stride / (8192.0 * Motion.STEP)
@@ -921,6 +1125,7 @@ func fall(region: RtsRegion, now: float, damage: float) -> void:
 		survivor.return_to_map(region, map_index, position)
 	alive = false
 	health = 0.0
+	set_mirrors(false)
 	clear_orders()
 	commander = null
 	clearing_site = null
@@ -931,6 +1136,10 @@ func fall(region: RtsRegion, now: float, damage: float) -> void:
 			node.hide()
 	if _load_visual != null:
 		_load_visual.hide()
+	if summon_id >= 0:
+		# Temporary bodies cannot seed another Post Mortem cast.
+		hide()
+		return
 	if _model.anim == null or (not _model.anim.has_animation("death") and not _model.anim.has_animation("fall_back_a")):
 		hide()
 		return

@@ -122,6 +122,8 @@ func _reload() -> bool:
 
 
 func _play() -> void:
+	# Set the transport fixture's inventory after the opening military ration debit.
+	game._advance_step(game.STEP_SECONDS)
 	site = _place("warehouse", Vector2i(96, 20))
 	if not check(site != null, "Warehouse"):
 		return

@@ -119,6 +119,10 @@ func _draw() -> void:
 			var pos := (Vector2(base.position) - Vector2(bounds.position)) / Vector2(bounds.size) * size
 			draw_rect(Rect2(pos, extent), Color(ink, 0.75 if item.is_complete() else 0.4))
 			draw_rect(Rect2(pos, extent), ink, false, 1.0)
+	for cell in match_game.fields.detected_traps(match_game, map_index, 0):
+		var at := _map(map.cell_center(cell), bounds)
+		draw_line(at - Vector2(3, 3), at + Vector2(3, 3), Color("#ff8840"), 1.5)
+		draw_line(at - Vector2(3, -3), at + Vector2(3, -3), Color("#ff8840"), 1.5)
 	for unit in match_game.units:
 		if unit.visible and unit.alive and not unit.in_training and not unit.indoors and unit.map_index == map_index and map.is_explored(unit.position):
 			draw_circle(_map(unit.position, bounds), 2.2, match_game.faction_color(unit.side) if unit.side >= 0 else Color("#c1a779"))

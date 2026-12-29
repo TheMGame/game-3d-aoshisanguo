@@ -28,6 +28,7 @@ const GatePost := preload("res://scripts/rts/map/city_gate_post.gd")
 const Market := preload("res://scripts/rts/economy/market.gd")
 const MerchantVisit := preload("res://scripts/rts/map/merchant_visit.gd")
 const TempleDisasters := preload("res://scripts/rts/economy/temple_disasters.gd")
+const Calendar := preload("res://scripts/rts/economy/skirmish_calendar.gd")
 const InnRecruitment := preload("res://scripts/rts/economy/inn_recruitment.gd")
 const SimMath := preload("res://scripts/sim/sim_math.gd")
 const MineReserves := preload("res://scripts/rts/map/mine_reserves.gd")
@@ -76,6 +77,8 @@ var _opening_assets: Array[Resource] = []
 
 
 func _ready() -> void:
+	ice.fired.connect(_ice_fired)
+	ice.impacted.connect(_ice_impacted)
 	temples.inns = inns
 	structure_completed.connect(_welcome_merchants)
 	structure_completed.connect(inns.on_completed)
@@ -126,6 +129,16 @@ func set_occlusion_reveal_enabled(value: bool) -> void:
 	occlusion_reveal_enabled = value
 
 
+func _ice_fired(index: int, origin: Vector3, goal: Vector3, steps: int) -> void:
+	_animate_effect(index, SkillCast.Sigil.crystal(), origin + Vector3.UP * 1.5,
+			goal + Vector3.UP * 0.3, steps * STEP_SECONDS, 0.65)
+
+
+func _ice_impacted(index: int, goal: Vector3) -> void:
+	var point := goal + Vector3.UP * 0.12
+	_animate_effect(index, SkillCast.Sigil.new(40, true), point, point, 0.8)
+
+
 func _draw_sample() -> int:
 	var step := SimMath.rng_step(random_state)
 	random_state = int(step["seed_state"])
@@ -163,6 +176,7 @@ func _load_layouts() -> Array:
 	var start := SimGrid.skirmish_opening_params(city_level, resource_level, _draw_sample())
 	config.starting_gold = start.gold
 	config.starting_residents = start.residents
+	config.starting_tax = start.tax
 	config.starting_stock = {}
 	for store: String in STORES:
 		config.starting_stock[store] = start.store_each
@@ -171,9 +185,13 @@ func _load_layouts() -> Array:
 	config.base_population = 8
 	config.house_capacity = 8
 	if not skirmish.is_empty():
+		public_order = 80 # 6289EB -> 44EDC4 -> 450670.
+		temples.fortune = temples.START_FORTUNE
 		research = AcademyResearch.new(self, int(skirmish.get("tech", 0)))
+		opponents.setup_factions(self, skirmish)
 		_request_opening_buildings()
 		var layouts := preload("res://scripts/rts/map/skirmish_maps.gd").configure(config, skirmish)
+		skirmish = config.skirmish.duplicate(true)
 		Arsenal.configure(self, team_color)
 		navy.configure()
 		config.units.horse = {"label": "马匹", "model_id": "MODEL-027", "hp": 90, "model": "warhorse", "speed": 3.0,
@@ -417,7 +435,9 @@ func spawn_structure(kind: String, side: int, index: int, point: Vector3, comple
 		change_site(index, structure.areas, 1)
 	structure.model_bounds = structure._mesh_bounds(structure._model, Transform3D.IDENTITY)
 	definition.height = structure.model_bounds.end.y
-	if side == 0 and research != null:
+	if kind == "office" and not skirmish.is_empty():
+		structure.local_order = public_order
+	if research_for(side) != null:
 		_refresh_building_stats(structure)
 	region.add_child(structure)
 	region.cover_foundation(structure.foundation_bounds(), 1)
@@ -445,11 +465,12 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 	# Manual 7.11. The city stock stays in place. Troops retain their allegiance.
 	var index := court.map_index
 	var owner := court.side
-	if former == 0:
+	if former >= 0:
 		temples.clear_affliction(index, 3)
 		temples.clear_affliction(index, 4)
 		temples.disasters.erase(index)
 		temples.relief.erase(index)
+		temples.bonuses.erase(index)
 	court.visible = owner == 0 or maps[index].is_explored(court.position)
 	if _gate_posts.has(index):
 		var post: GatePost = _gate_posts[index]
@@ -458,19 +479,20 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 		post.gate.side = owner
 		post.battlements.refresh_banners()
 		post.gate.locked = false
-	if opponents.cities.has(index) and former == index - 1:
-		court.villagers = opponents.cities[index].residents
-		court.local_morale = opponents.cities[index].morale
-	elif former < 0:
+	if former < 0:
 		court.villagers = int(config.starting_residents)
 		court.local_morale = morale
+	elif former > 0 and rival_factions.has(former) and not structures.any(
+			func(s): return s.kind == "office" and s.side == former and s.is_complete()):
+		rival_factions[former].offices.clear()
+		research_for(former).officer = null
 	for site in structures:
 		if site.map_index != index or site.destroyed or site.side != former or site.kind in ["office", "village"]:
 			continue
 		if site.is_barracks():
 			barracks.evacuate(site)
-		if site.kind == "academy" and research != null:
-			research.cancel(site)
+		if site.kind == "academy" and research_for(former) != null:
+			research_for(former).cancel(site)
 		if site.kind == "temple":
 			temples.cancel(site)
 		if _visits.has(site):
@@ -493,11 +515,12 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 		worker.clear_orders()
 		worker.side = owner
 		worker.home_city = index
-		worker.research = research if owner == 0 else null
+		worker.research = research_for(owner)
 		worker.set_team_color(faction_color(owner))
 		worker.visible = owner == 0 or maps[index].can_see(worker.position)
 		if worker.mount != null:
 			worker.mount.side = owner
+			worker.mount.research = research_for(owner)
 			worker.mount.set_team_color(faction_color(owner))
 	court.apply_faction(faction_color(owner))
 	if research != null:
@@ -515,8 +538,9 @@ func _refresh_building_stats(item: RtsStructure) -> void:
 	# 42dc90 and 42dd30. Keep the original definition shared with
 	# previews and other players unchanged.
 	var base: Dictionary = config.buildings[item.kind]
-	var hp_bonus := research.modifier(9) if item.side == 0 else 0
-	var sight_bonus := research.modifier(8) if item.side == 0 else 0
+	var lab := research_for(item.side)
+	var hp_bonus := lab.modifier(9) if lab != null else 0
+	var sight_bonus := lab.modifier(8) if lab != null else 0
 	var previous := int(item.data.hp)
 	var sight := int(base.get("sight", 8)) + sight_bonus
 	if previous == int(base.hp) + hp_bonus and sight == int(item.data.get("sight", 8)):
@@ -540,6 +564,8 @@ func _welcome_merchants(market: RtsStructure) -> void:
 
 
 func _release_structure_space(item: RtsStructure) -> void:
+	if item.kind == "academy" and research_for(item.side) != null:
+		research_for(item.side).cancel(item)
 	if item.kind == "shipyard":
 		navy.set_dock(item, navy.NONE)
 	if item.kind in ["stable", "shipyard", "arsenal"]:
@@ -559,38 +585,55 @@ func _release_structure_space(item: RtsStructure) -> void:
 	super._release_structure_space(item)
 
 
-func _spawn_starting_units() -> void:
-	var region := maps[0]
-	var gate := first_building("arch", 0, 0)
-	var arch := region.world_to_cell(gate.position)
-	var office := region.world_to_cell(home.position)
-	var occupied: Dictionary[Vector2i, bool] = {}
+func _worker_cells(region: RtsRegion, arch: Vector2i, office: Vector2i, occupied: Dictionary) -> Array[Vector2i]:
+	# SCENARIO-R001. All active cities use the same five searches. Reserve the
+	# result before the next search and before requesting any military unit.
+	var cells: Array[Vector2i] = []
 	var eligible := func(cell: Vector2i) -> bool: return region.is_open_without_preview_walls(cell) and not occupied.has(cell)
 	var search := func(center: Vector2i) -> Vector2i:
 		return Opening.find_cell(region.playable_cells.size, center, eligible)
-	var origin := Opening.search_center(arch, office)
-	var create_worker := func(cell: Vector2i) -> void:
-		# Preserve the recovered search sequence separately from the staggered 3D formation.
-		var slot: Vector2i = origin + WORKER_SLOTS[occupied.size()]
-		var worker := spawn_unit("worker", 0, 0, region.cell_center(slot if region.is_open(slot) else cell))
-		worker.rotation_degrees.y = [118, 55, 162, -38, -155][occupied.size()]
-		worker.set_meta("spawn_search_cell", cell)
+	var reserve := func(cell: Vector2i) -> void:
 		occupied[cell] = true
-	Opening.populate(true, arch, office, search, create_worker)
-	# Keep the marker clear of the five starting workers.
-	var muster := region.cell_center(Opening.search_center(arch, office) + Vector2i(-2, 2))
-	gate.rally = region.cell_center(region.nearest_open(muster, gate.position))
-	gate.default_rally = gate.rally
+		cells.append(cell)
+	Opening.populate(true, arch, office, search, reserve)
+	return cells
+
+
+func _spawn_starting_units() -> void:
+	var region := maps[0]
+	var gate := first_building("arch", 0, 0)
+	var arch := region.world_to_cell(gate.position) if gate != null else Opening.MISSING
+	var office := region.world_to_cell(home.position) if home != null else Opening.MISSING
+	var reserved := {0: {}}
+	var cells := _worker_cells(region, arch, office, reserved[0])
+	var origin := Opening.search_center(arch, office)
+	for i in cells.size():
+		var landing := cells[i]
+		if skirmish.is_empty():
+			# Retain the staggered formation for the standalone model preview.
+			var slot: Vector2i = origin + WORKER_SLOTS[i]
+			if region.is_open(slot):
+				landing = slot
+		var worker := spawn_unit("worker", 0, 0, region.cell_center(landing))
+		worker.rotation_degrees.y = [118, 55, 162, -38, -155][i]
+		worker.set_meta("spawn_search_cell", cells[i])
+	if gate != null:
+		var muster := region.cell_center(origin + Vector2i(-2, 2))
+		gate.rally = region.cell_center(region.nearest_open(muster, gate.position))
+		gate.default_rally = gate.rally
 	# The original queries dynamic flags 2 and 4. The map preview supplies its walkable cells.
 	var pool: Array = JSON.parse_string(FileAccess.get_file_as_string(Troops.POOL_PATH))
 	config.generals = Troops.general_definitions(pool, config, team_color)
 	var factions := [{"map": 0, "side": 0, "office": office, "computer": false}]
-	var reserved := {0: occupied}
+	var enemy_workers := {}
 	for index in range(2, 2 + int(skirmish.get("ai", 0))):
 		var court := first_building("office", index, index - 1)
-		factions.append({"map": index, "side": index - 1, "computer": true,
-				"office": maps[index].world_to_cell(court.position)})
+		var post := first_building("arch", index, index - 1)
+		var court_cell := maps[index].world_to_cell(court.position) if court != null else Opening.MISSING
+		var arch_cell := maps[index].world_to_cell(post.position) if post != null else Opening.MISSING
+		factions.append({"map": index, "side": index - 1, "computer": true, "office": court_cell})
 		reserved[index] = {}
+		enemy_workers[index] = _worker_cells(maps[index], arch_cell, court_cell, reserved[index])
 	var search_troop := func(index: int, center: Vector2i, _flag: int) -> Vector2i:
 		var open := func(cell: Vector2i) -> bool:
 			return maps[index].is_open_without_preview_walls(cell) and not reserved[index].has(cell)
@@ -610,6 +653,11 @@ func _spawn_starting_units() -> void:
 			unit.set_meta("spawn_search_cell", entry.cell)
 			if skirmish.is_empty():
 				unit.add_general_nameplate()
+	# Keep existing unit indices stable. spawn_unit resolves 3D walls and collisions.
+	for index: int in enemy_workers:
+		for cell: Vector2i in enemy_workers[index]:
+			var worker := spawn_unit("worker", index - 1, index, maps[index].cell_center(cell))
+			worker.set_meta("spawn_search_cell", cell)
 	inns.populate(opening_trace)
 	combat.general_fallen.connect(temples.on_fallen)
 
@@ -635,6 +683,21 @@ func advance(delta: float) -> void:
 		return
 	for i in clock.steps(delta):
 		_advance_step(STEP_SECONDS)
+		if finished or paused:
+			break
+
+
+func _advance_research(lab: AcademyResearch, delta: float) -> void:
+	var revision := lab.revision
+	lab.advance(delta)
+	if revision == lab.revision:
+		return
+	for unit in units:
+		if unit.side == lab.side and unit.alive:
+			unit.refresh_research()
+	for item in structures:
+		if item.side == lab.side and not item.destroyed:
+			_refresh_building_stats(item)
 
 
 func _advance_step(delta: float) -> void:
@@ -647,32 +710,42 @@ func _advance_step(delta: float) -> void:
 	if step % TempleDisasters.PERIOD == 0:
 		TempleDisasters.advance(self, step, _draw_sample)
 	temples.tick(step)
-	if step % barracks.SUPPLY_STEPS == 0 and not skirmish.is_empty():
-		barracks.update_readiness()
+	if not skirmish.is_empty():
+		barracks.advance_supply(step)
 	if research != null:
-		var revision := research.revision
-		research.advance(delta)
-		if revision != research.revision:
-			for unit in units:
-				if unit.side == 0 and unit.alive:
-					unit.refresh_research()
-			for item in structures:
-				if item.side == 0 and not item.destroyed:
-					_refresh_building_stats(item)
+		_advance_research(research, delta)
+		for side in rival_factions:
+			_advance_research(research_for(side), delta)
 	economy.advance_work_clock()
 	_tick_effects(delta)
 	for post: GatePost in _gate_posts.values():
 		post.advance(delta)
 	if not skirmish.is_empty():
 		combat.tick_arrows(delta)
+		ice.advance(self)
+		fields.advance(self)
+		summons.advance(self)
 		if auto_economy:
+			diplomacy.advance(self, step)
+			preload("res://scripts/rts/match/military_ai.gd").advance(self, step)
 			opponents.advance(self, step)
+			preload("res://scripts/rts/combat/skill_tactics.gd").advance(self, step)
 	_prepare_crowds()
 	for unit in units:
 		if not unit.alive:
 			unit.advance_remains(elapsed)
 			continue
-		if unit.in_training or unit.garrison_gate != null or unit.aboard != null:
+		if not skirmish.is_empty() and (unit.kind == "general" or unit.commander != null or not unit.magic.effects.is_empty()):
+			unit.magic.advance(unit, step)
+		if unit.combat_xp > 0 and not skirmish.is_empty():
+			if unit.advance_combat_level() and unit.side == 0:
+				notice.emit("%s升至%d级。" % [unit.data.label, unit.combat_level])
+		if unit.in_training or unit.garrison_gate != null or unit.aboard != null or unit.magic.locked():
+			continue
+		if not unit.magic.effects.is_empty() and SkillCast.ControlEffects.advance(self, unit, delta):
+			continue
+		if not unit.magic.pending.is_empty():
+			SkillCast.advance(self, unit, delta)
 			continue
 		if unit.kind in RtsUnit.UTILITY and Siege.advance(self, unit, delta):
 			continue
@@ -774,6 +847,16 @@ func _advance_step(delta: float) -> void:
 			economy._deliver(unit, delta)
 		if unit.kind == "worker":
 			unit.advance_worker_motion(delta)
+	# 607026 runs after the level check, once at each weekly rollover.
+	if not skirmish.is_empty() and step % InnRecruitment.PERIOD == 0:
+		preload("res://scripts/rts/units/general_titles.gd").weekly(self)
+		var credited: Array[RtsUnit] = []
+		for side in range(rival_factions.size() + 1):
+			for role in Office.values():
+				var holder := appointed(role, side)
+				if holder != null and holder not in credited:
+					holder.gain_combat_xp(3)
+					credited.append(holder)
 	_tick_structures(delta, true)
 	if step % Market.MONTH == Market.WEEK:
 		exchange.dispatch(self, step)
@@ -788,15 +871,19 @@ func _advance_step(delta: float) -> void:
 				exchange.settle(self, market, visit)
 	_tick_exploration(delta)
 	if auto_economy:
-		if _growth_time + delta >= 7.2:
-			opponents.population()
-		if _tax_time + delta >= 50.0:
-			opponents.taxes(self)
 		_tick_city(delta, step)
 		for item in structures:
 			if item.kind == "arch" and not item.destroyed and not item.queue.is_empty():
 				if item.side == 0 or opponents.cities.has(item.map_index):
 					_step_recruit(item)
+
+
+func _tick_city(delta: float, step := -1) -> void:
+	if skirmish.is_empty() or step < 0:
+		super._tick_city(delta, step)
+	elif step % Calendar.DAY == 0:
+		Calendar.advance(self, step, _draw_sample)
+		opponents.sync_capitals(self)
 
 
 func _reachable_work_cell(region: RtsRegion, origin: Vector3, contact: Vector2i, gather: bool) -> Vector2i:
@@ -838,6 +925,8 @@ func can_target_unit(unit: RtsUnit, target: RtsUnit) -> bool:
 
 
 func can_attack_at(unit: RtsUnit, index: int, enemy: RtsUnit = null) -> bool:
+	if unit.summon_id == 35 or unit.magic.anchored() or unit.magic.controlled():
+		return false
 	if skirmish.is_empty() or unit.kind == "worker" or not unit.alive or unit.in_training \
 			or unit.indoors or unit.garrison_gate != null or unit.data.get("damage", 0) <= 0:
 		return false
@@ -881,6 +970,8 @@ func _issue(unit: RtsUnit, order: RtsOrder, queued: bool, side: int, workplace: 
 
 
 func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool:
+	if unit.magic.anchored() or unit.magic.controlled() or unit.magic.locked():
+		return false
 	if paused or finished or not unit.alive or unit.side != side or unit.garrison_gate != null:
 		return false
 	if unit.has_meta("riot_city"):
@@ -903,6 +994,18 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 		return _issue(unit, order, queued, side)
 	if order.kind == RtsOrder.Kind.STATUE:
 		return side == 0 and statues.valid(unit, order) and _issue(unit, order, queued, side)
+	if order.kind == RtsOrder.Kind.ATTACK_TRAP:
+		if order.map_index != unit.map_index or not unit.on_ground() or not can_attack_at(unit, unit.map_index) \
+				or not order.point.is_finite() or unit.summon_id >= 0:
+			return false
+		var region := maps[unit.map_index]
+		var cell := region.world_to_cell(order.point)
+		var trap := fields.trap_at(self, unit.map_index, cell, side)
+		if trap.is_empty() or not trap.visible or not hostile(side, trap.side):
+			return false
+		order.point = region.cell_center(cell)
+		order.option = str(trap.stamp)
+		return _issue(unit, order, queued, side)
 	if order.kind == RtsOrder.Kind.HAUL:
 		return Haul.accepts(unit, order) and _issue(unit, order, queued, side)
 	if order.kind == RtsOrder.Kind.BOARD:

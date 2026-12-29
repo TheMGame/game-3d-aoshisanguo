@@ -1,30 +1,55 @@
 extends RefCounted
 ## Local skirmish adapter. Decisions use the original step counters, independent of rendering.
 const Rules := preload("res://scripts/sim/skirmish_ai_rules.gd")
-const City := preload("res://scripts/sim/sim_city.gd")
 const Plans := preload("res://scripts/rts/buildings/construction_rules.gd").PLANS
 const FIELD := RtsMatch.CityConnections.FIELD
 var cities := {}
 var _distances := {}
 
 
+func setup_factions(game: RtsMatch, settings: Dictionary) -> void:
+	game.rival_factions.clear()
+	for side in range(1, int(settings.ai) + 1):
+		var lab := RtsMatch.AcademyResearch.new(game, int(settings.tech), side)
+		game.rival_factions[side] = {"research": lab, "offices": {}, "fortune": game.temples.START_FORTUNE}
+
+
 func setup(game: RtsMatch, opening := true) -> void:
 	cities.clear()
 	_distances.clear()
+	var rolls: Array[Dictionary] = []
+	if opening:
+		game.diplomacy.start(game.config.skirmish.ai)
+		rolls = preload("res://scripts/rts/map/skirmish_start.gd").rivals(
+				game._opening_random.seed, game.config.skirmish.ai, game.city_level, game.resource_level)
 	for index in range(2, 2 + int(game.config.skirmish.ai)):
 		var stock := game.stocks[index]
+		var residents := int(game.config.starting_residents)
 		if opening:
-			for key: String in game.STORES:
-				stock.amounts[key] = Rules.opening_stock(stock.count(key), game.config.skirmish.difficulty)
+			var roll := rolls[index - 2]
+			stock.amounts.gold = roll.gold
+			residents = roll.residents
+			for i in game.STORES.size():
+				stock.amounts[game.STORES[i]] = Rules.opening_stock(roll.goods[i], game.config.skirmish.difficulty)
 		if not stock.amounts.has("gold"):
 			stock.amounts.gold = int(game.config.starting_gold)
-		cities[index] = {"requests": {}, "scores": {}, "training": 0, "residents": int(game.config.starting_residents), "morale": game.morale}
+		cities[index] = {"requests": {}, "scores": {}, "training": 0, "residents": residents, "morale": game.morale}
+		var court := game.first_building("office", index, index - 1)
+		if opening and court != null:
+			court.villagers = cities[index].residents
+			court.local_morale = cities[index].morale
+			court.tax_rate = game.tax_rate
 
 
-static func valid(value: Variant, count: int) -> bool:
-	if not value is Dictionary or value.size() != count:
+static func valid(value: Variant, count: int, regions := 0) -> bool:
+	if not value is Dictionary or value.size() < count or (count == 0 and not value.is_empty()):
 		return false
 	for index in range(2, count + 2):
+		if not value.has(index):
+			return false
+	for index in value:
+		if not index is int or index < 2 or index >= maxi(count + 2, regions):
+			return false
 		var row: Variant = value.get(index)
 		if not row is Dictionary or not row.get("requests") is Dictionary or not row.get("scores") is Dictionary:
 			return false
@@ -46,11 +71,29 @@ func advance(game: RtsMatch, step: int) -> void:
 	if step % 26 != 4 and phase not in [0, 26, 52, 88, 156, 270]:
 		return
 	var day := (step / Rules.PERIOD) % 7 + 1
+	# City decisions stay local. Only the acting capital schedules the army
+	# and appointments, including when the former capital has fallen.
+	var owners := {}
+	for court in game.structures:
+		if court.kind == "office" and court.map_index >= 2 and game.rival_factions.has(court.side) and court.is_complete():
+			owners[court.map_index] = court.side
+			if not cities.has(court.map_index):
+				cities[court.map_index] = {"requests": {}, "scores": {}, "training": 0,
+						"residents": court.villagers, "morale": court.local_morale}
+	if phase == 0:
+		_relief(game)
 	for index: int in cities:
+		if not owners.has(index):
+			continue
 		var state: Dictionary = cities[index]
-		var side := index - 1
+		var side: int = owners[index]
+		if phase in [0, 26, 52] and game.diplomacy.Transfer.capital(game, side) == index:
+			if phase == 0 and day == 1:
+				_fill_offices(game, side)
+			if is_finite(game.config.opponent_scout_seconds) and phase in [26, 52]:
+				_campaign(game, index, state, phase == 26, side)
 		var arch := game.first_building("arch", index, side)
-		if arch == null or game.first_building("office", index, side) == null:
+		if arch == null:
 			continue
 		if step % 26 == 4:
 			var stores := []
@@ -65,9 +108,101 @@ func advance(game: RtsMatch, step: int) -> void:
 		elif phase == 156:
 			_labor(game, arch, state)
 		elif (day == 2 and phase == 270) or (day == 5 and phase == 88):
-			_request_missing(game, arch, state, "academy", 1)
-		if is_finite(game.config.opponent_scout_seconds) and phase in [26, 52]:
-			_campaign(game, index, state, phase == 26)
+			_research(game, arch, state, game._draw_sample)
+
+
+func _relief(game: RtsMatch) -> void:
+	# Local policy, once per day. Only commit funds from the affected city.
+	# The common temple and disaster systems own time, incense, fees and effects.
+	const Disasters := preload("res://scripts/rts/economy/temple_disasters.gd")
+	for court in game.structures:
+		var side := court.side
+		if court.kind != "office" or not court.is_complete() or not game.rival_factions.has(side):
+			continue
+		var index := court.map_index
+		var active: Dictionary = game.temples.disasters.get(index, {})
+		for event in active:
+			Disasters.contribute(game, index, event, side)
+		var ritual := -1
+		for event in [3, 4, 5, 2, 1, 0]:
+			if active.get(event, 0) * Disasters.PERIOD > game.temples.RITES[event][2]:
+				ritual = event
+				break
+		if ritual < 0 and game.appointed(RtsMatch.Office.RITUAL, side) != null:
+			if game.rival_factions[side].fortune <= 97 and game.config.skirmish.disasters:
+				ritual = 11
+			elif game.temples.multiplier(index, 8) == 1 and game.first_building("farm", index, side) != null:
+				ritual = 8
+		if ritual < 0:
+			continue
+		var shrine := game.first_building("temple", index, side)
+		if shrine != null:
+			game.temples.start(shrine, ritual, -1, side)
+		elif cities.has(index) and game.research_for(side).level >= Plans.temple[2]:
+			var arch := game.first_building("arch", index, side)
+			if arch != null:
+				_request_missing(game, arch, cities[index], "temple", 1)
+
+
+func _fill_offices(game: RtsMatch, side: int) -> void:
+	# 45E090 / 460930. Keep incumbents. First unassigned maximum wins ties.
+	var free: Array[RtsUnit] = []
+	for unit in game.units:
+		if game.can_hold_office(unit, side):
+			free.append(unit)
+	for role in RtsMatch.Office.values():
+		free.erase(game.appointed(role, side))
+	for role in RtsMatch.Office.values():
+		if game.appointed(role, side) != null:
+			continue
+		var best: RtsUnit
+		var highest := 0
+		for candidate in free:
+			var score := game.office_rating(role, candidate)
+			if score > highest:
+				best = candidate
+				highest = score
+		if best != null and game.appoint_officer(role, best, side):
+			free.erase(best)
+
+
+func _research(game: RtsMatch, arch: RtsStructure, state: Dictionary, draw: Callable) -> void:
+	var lab := game.research_for(arch.side)
+	var site: RtsStructure
+	for building in game.structures:
+		if building.map_index == arch.map_index and building.side == arch.side and building.kind == "academy" \
+				and building.is_complete() and lab.current(building).is_empty():
+			site = building
+			break
+	if site == null:
+		_request_missing(game, arch, state, "academy", 1)
+		return
+	# 45A600 / 45A760 / 463940. Twice the price is an affordability test,
+	# not the amount paid. Group zero selects the first eligible topic.
+	var options := lab.options()
+	if lab.can_upgrade():
+		if _can_reserve(game, site, lab.upgrade_option()) and lab.start(site, lab.UPGRADE):
+			return
+		var fallback := _first_topic(options, 4)
+		if not options.is_empty() and (fallback.is_empty() or lab.start(site, fallback.family)):
+			return
+	var choice := _first_topic(options, int(draw.call()) % 5)
+	if not choice.is_empty() and _can_reserve(game, site, choice):
+		lab.start(site, choice.family)
+
+
+func _first_topic(options: Array[Dictionary], group: int) -> Dictionary:
+	for item in options:
+		if group == 0 or item.group == group:
+			return item
+	return {}
+
+
+func _can_reserve(game: RtsMatch, site: RtsStructure, item: Dictionary) -> bool:
+	var reserve := {}
+	for key in item.cost:
+		reserve[key] = item.cost[key] * 2
+	return game.can_pay(site.map_index, reserve)
 
 
 func _request_missing(game: RtsMatch, arch: RtsStructure, state: Dictionary, kind: String, weight: int) -> void:
@@ -91,29 +226,16 @@ func _inn(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 		game.inns.computer_recruit(inn, state.morale, game._draw_sample)
 
 
-func population() -> void:
-	for state: Dictionary in cities.values():
-		var row := {"population": state.residents, "morale": state.morale, "floor": 1000, "ceiling": 80000}
-		City.step_state(row, {"type": "POP-R004"})
-		state.residents = row.population
-
-
-func taxes(game: RtsMatch) -> void:
-	for index: int in cities:
-		var state: Dictionary = cities[index]
-		for site in game.structures:
-			if site.side != index - 1 or not site.is_complete() or site.kind not in ["office", "village"]:
-				continue
-			var city := site.kind == "office"
-			var row := {"population": state.residents if city else site.villagers,
-					"rate": 10 if city else site.tax_rate, "taxBase": 50 if city else 0, "ownerKind": 3}
-			City.step_state(row, {"type": "ECON-R002"})
-			game.stocks[index].add("gold", row.tax)
-		state.morale = mini(100, state.morale + 4)
+func sync_capitals(game: RtsMatch) -> void:
+	# Keep the legacy decision snapshot in sync. The office owns the city values.
+	for office in game.structures:
+		if office.kind == "office" and cities.has(office.map_index) and office.side > 0 and office.is_complete():
+			cities[office.map_index].residents = office.villagers
+			cities[office.map_index].morale = office.local_morale
 
 
 func _free_worker(unit: RtsUnit) -> bool:
-	return unit.on_ground() and unit.clearing_site == null and unit.assigned == null and (
+	return unit.on_ground() and not unit.has_meta("riot_city") and unit.clearing_site == null and unit.assigned == null and (
 			unit.orders.is_empty() or unit.orders[0].kind == RtsOrder.Kind.GATHER)
 
 
@@ -142,7 +264,7 @@ func _labor(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 			if counts.get(key, 0) > Rules.LABOR.get(key, 0):
 				counts[key] -= 1
 				idle.append(unit)
-	var workers := game.worker_count(arch.side)
+	var workers := game.worker_count(arch.side, index)
 	if workers < 20:
 		Rules.add_request(state.requests, "worker", 1)
 	for job: String in Rules.LABOR:
@@ -217,14 +339,14 @@ func _build(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 			workers.append(unit)
 		elif not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.BUILD:
 			busy[unit.orders[0].target] = true
-	var count := game.worker_count(arch.side)
+	var count := game.worker_count(arch.side, index)
 	if requests.has("worker") and arch.queue.is_empty():
 		if count >= 20:
 			requests.erase("worker")
 		elif count >= game.population_limit(arch.side, index):
 			var pending := false
 			for site in game.structures:
-				if site.side == arch.side and site.kind == "house" and not site.destroyed and not site.is_complete():
+				if site.side == arch.side and site.map_index == index and site.kind == "house" and not site.destroyed and not site.is_complete():
 					pending = true
 					break
 			if not pending:
@@ -251,7 +373,7 @@ func _build(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 		requests.erase(kind)
 		_request_missing(game, arch, state, prerequisite, 10)
 		return
-	if game.config.skirmish.tech < plan[2]:
+	if game.research_for(arch.side).level < plan[2]:
 		requests.erase(kind)
 		return
 	var cost: Dictionary = game.config.buildings[kind].cost
@@ -306,7 +428,9 @@ func _site(game: RtsMatch, arch: RtsStructure, kind: String, workers: Array[RtsU
 	return Vector3.INF
 
 
-func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> void:
+func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool, side := -1) -> void:
+	if side < 0:
+		side = index - 1
 	var holds_village := false
 	var villages: Array[RtsStructure] = []
 	var distances := {}
@@ -314,9 +438,9 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> 
 		if site.kind != "village" or site.map_index != FIELD:
 			continue
 		var key := game.maps[FIELD].world_to_cell(site.position)
-		if not site.destroyed and site.side == index - 1:
+		if not site.destroyed and site.side == side:
 			holds_village = true
-		if site.destroyed or site.side == index - 1:
+		if site.destroyed or not game.hostile(side, site.side):
 			state.scores.erase(key)
 			continue
 		var length := _route_length(game, index, site, key)
@@ -340,7 +464,8 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> 
 		assigned.append(0)
 	var troops: Array[RtsUnit] = []
 	for unit in game.units:
-		if unit.side != index - 1 or not RtsCombat.can_take_village(unit) or not unit.on_ground():
+		if unit.side != side or not RtsCombat.can_take_village(unit) or not unit.on_ground() \
+				or not unit.magic.pending.is_empty() or unit.magic.controlled() or unit.magic.anchored() or unit.magic.locked():
 			continue
 		if unit.orders.is_empty():
 			troops.append(unit)
@@ -349,17 +474,36 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> 
 			if slot >= 0:
 				assigned[slot] = 1
 	# Skirmish policy. A secured foothold frees the field army for a siege.
+	# Only commit idle troops that can already see the revealed hazard.
+	var dangers := {}
+	for troop: RtsUnit in troops.duplicate():
+		var map := troop.map_index
+		if not dangers.has(map):
+			dangers[map] = game.fields.detected_traps(game, map, troop.side)
+		for cell in dangers[map]:
+			var point := game.maps[map].cell_center(cell)
+			if game._flat_distance(troop.position, point) <= troop.sight_radius() and game.command(troop,
+					RtsOrder.new(RtsOrder.Kind.ATTACK_TRAP, map, point), false, troop.side):
+				troops.erase(troop)
+				break
 	if game.elapsed >= 2.0 * game.config.opponent_scout_seconds:
 		var army: Array[RtsUnit] = []
 		for unit in troops.duplicate():
-			if unit.map_index in [FIELD, index]:
+			if unit.map_index in [FIELD, index] or game.first_building("office", unit.map_index, side) != null:
 				army.append(unit)
 			else:
 				if _siege(game, unit, unit.map_index):
 					troops.erase(unit)
 		if (holds_village or villages.is_empty()) and army.size() >= 3:
+			var target_city := 0
+			if not game.hostile(side, 0):
+				target_city = -1
+				for court in game.structures:
+					if court.kind == "office" and court.side > 0 and court.is_complete() and game.hostile(side, court.side):
+						target_city = court.map_index
+						break
 			for unit in army:
-				if _siege(game, unit, 0):
+				if target_city >= 0 and _siege(game, unit, target_city):
 					troops.erase(unit)
 	var choice := Rules.target(scores, assigned)
 	if choice < 0:
@@ -371,9 +515,13 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool) -> 
 
 
 func _siege(game: RtsMatch, unit: RtsUnit, city: int) -> bool:
-	var court := game.first_building("office", city, 0)
+	var court: RtsStructure
+	for site in game.structures:
+		if site.kind == "office" and site.map_index == city and site.side >= 0 and site.is_complete():
+			court = site
+			break
 	var post: Variant = game.get("_gate_posts").get(city)
-	if court == null or post == null:
+	if court == null or post == null or not game.hostile(unit.side, court.side):
 		return false
 	if unit.map_index != city:
 		return game.command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, city, post.land_goal), false, unit.side)

@@ -50,8 +50,14 @@ func _run() -> void:
 	current_scene = ui
 	game.set_physics_process(false)
 	await process_frame
-	var starting_wood: int = [1100, 2100, 5100][game.skirmish.difficulty]
+	# Seed 794. All treasuries precede the first city's population + goods.
+	var starting_wood: int = [1000, 2000, 5000][game.skirmish.difficulty] + (200 if multi else 300)
 	check(game.stocks[2].count("wood") == starting_wood, "Skirmish bonus only once")
+	check(game.stocks[2].count("gold") == 300 and game.first_building("office", 2, 1).villagers == 9000,
+			"Independent treasury multiplier and first computer population")
+	if multi:
+		check(game.stocks[3].count("gold") == 750 and game.stocks[4].count("gold") == 300, "Distinct computer draws")
+		check(not game.hostile(1, 2) and not game.hostile(2, 3) and game.hostile(0, 3), "Opening computer alliance")
 	var full := "--full" in OS.get_cmdline_user_args()
 	var hostile := full or "--hostile" in OS.get_cmdline_user_args()
 	if hostile:

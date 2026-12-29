@@ -2,6 +2,9 @@ extends RefCounted
 ## Ground crews share the boarding order with ships. Only the cargo travels
 ## during a sortie, so the vehicle stays on its map and can still take damage.
 
+# 4E8917 checks +B0 before appending to +B4. 4E8DF7 recognizes generals.
+const CAMP_SEATS := 23
+
 static func available(game: RtsMatch, cart: RtsUnit) -> bool:
 	return not game.paused and not game.finished and is_instance_valid(cart) and cart.side == 0 \
 			and cart.on_ground() and cart.flight == 0.0 and cart in game.units
@@ -9,7 +12,7 @@ static func available(game: RtsMatch, cart: RtsUnit) -> bool:
 
 static func wall_slot(game, cart: RtsUnit) -> Dictionary:
 	var post = game._gate_posts.get(cart.map_index)
-	if post == null or post.gate.side == cart.side or not post.wall.is_exterior(cart.position):
+	if post == null or not game.hostile(cart.side, post.gate.side) or not post.wall.is_exterior(cart.position):
 		return {}
 	var best := 4.5
 	var slot := {}
@@ -36,27 +39,55 @@ static func deploy(game: RtsMatch, cart: RtsUnit) -> void:
 	if cart.deployed:
 		unload(game, cart)
 	cart.clear_orders()
+	if cart.kind == "supply_cart":
+		# 50AE90 / 4E8B30. Each new form receives the two actual stocks
+		# independently, up to its own research-adjusted limits (5D8560).
+		var limit := cart.supply_limit()
+		cart.cargo_food = clampi(cart.cargo_food, 0, limit)
+		cart.cargo_wine = clampi(cart.cargo_wine, 0, limit)
+		# Convert current HP to the target template first (50AF0F, 4E8BA3).
+		# Camp research applies afterwards. Never heal to full on a zero quotient.
+		var hp := int(cart._base_stats.hp if cart.deployed else cart._base_stats.camp_hp)
+		cart.health = clampi(floori(cart.health * hp / cart.data.hp), 1, hp)
+		cart.data.hp = hp
 	cart.deployed = not cart.deployed
+	if cart.kind == "supply_cart":
+		cart.refresh_research()
 	cart.intent = ("架梯" if cart.kind == "ladder" else "扎营") if cart.deployed else "待命"
 	cart._model.deploy(cart.deployed)
 
 
 static func load_food(game: RtsMatch, cart: RtsUnit) -> void:
+	_load(game, cart, "food")
+
+
+static func load_wine(game: RtsMatch, cart: RtsUnit) -> void:
+	_load(game, cart, "wine")
+
+
+static func _load(game: RtsMatch, cart: RtsUnit, key: String) -> void:
+	# 50B720 / 50B800. Only the amount transferred is paid from this city.
 	if not available(game, cart) or cart.kind != "supply_cart" or not game.owns_city(cart.map_index):
 		return
-	var count := mini(cart.supply_limit() - cart.cargo_food, game.stocks[cart.map_index].count("food"))
-	if count > 0 and game.pay(cart.map_index, {"food": count}):
+	var held := cart.cargo_food if key == "food" else cart.cargo_wine
+	var count := mini(cart.supply_limit() - held, game.stocks[cart.map_index].count(key))
+	if count <= 0 or not game.pay(cart.map_index, {key: count}):
+		return
+	if key == "food":
 		cart.cargo_food += count
+	else:
+		cart.cargo_wine += count
 
 
 static func accepts(unit: RtsUnit, cart: RtsUnit) -> bool:
 	if not is_instance_valid(cart) or not cart.on_ground() or cart.flight > 0 or not unit.on_ground() \
-			or unit.side != cart.side or unit.map_index != cart.map_index or unit.mount != null \
-			or unit.kind not in RtsUnit.SOLDIERS:
+			or unit.side != cart.side or unit.map_index != cart.map_index or unit.mount != null or unit.summon_id >= 0:
+		return false
+	if unit.kind not in RtsUnit.SOLDIERS and not (cart.kind == "supply_cart" and unit.kind == "general"):
 		return false
 	match cart.kind:
 		"ladder": return cart.deployed
-		"supply_cart": return cart.deployed and cart.passengers.size() < 10
+		"supply_cart": return cart.deployed and cart.passengers.size() < CAMP_SEATS
 		"kite_cart": return cart.passengers.size() < 2
 	return false
 

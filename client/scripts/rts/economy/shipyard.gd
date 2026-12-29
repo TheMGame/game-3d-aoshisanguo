@@ -209,7 +209,7 @@ func anchor(ship: RtsUnit, point: Vector3) -> Vector2i:
 
 
 func boardable(unit: RtsUnit, ship: RtsUnit) -> bool:
-	return is_instance_valid(ship) and ship.kind in TYPES and ship.alive and unit.on_ground() \
+	return unit.summon_id < 0 and is_instance_valid(ship) and ship.kind in TYPES and ship.alive and unit.on_ground() \
 			and unit.side == ship.side and unit.map_index == FIELD and unit.kind not in TYPES and unit.passengers.is_empty() and not unit.deployed and unit.flight == 0 \
 			and ship.passengers.size() < ship.data.berths
 

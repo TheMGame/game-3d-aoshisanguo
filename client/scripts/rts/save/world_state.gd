@@ -114,6 +114,7 @@ static func capture_building(item: RtsStructure, ref_id: Callable) -> Dictionary
 	if item.kind == "office":
 		row.local_order = item.local_order
 		row.local_morale = item.local_morale
+		row.merchant_block_until = item.merchant_block_until
 	if item.kind == "village":
 		row.village_hits = item.village_hits
 	if item.kind == "inn":
@@ -174,6 +175,7 @@ static func spawn_building(game: Opening, index: int, row: Dictionary) -> RtsStr
 	if item.kind == "office":
 		item.local_order = row.get("local_order", game.public_order)
 		item.local_morale = row.get("local_morale", game.morale)
+		item.merchant_block_until = row.get("merchant_block_until", 0)
 	item.wine_stock = row.get("wine_stock", 0)
 	for key in BUILDING_FIELDS:
 		if key == "capture" and item.kind == "village":

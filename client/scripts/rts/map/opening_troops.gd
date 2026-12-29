@@ -5,6 +5,8 @@ const MISSING := Vector2i(-1, -1)
 const OFFICE_JOINT := Vector2i(-9, 6)
 const POOL_PATH := "res://data/mvp/opening_persons.json"
 const GENERAL_MODELS := [184, 24, 25, 23]
+const GENERAL_DEFENSE := [8, 10, 7, 9] # 5E68B0, same class order as GENERAL_MODELS.
+const GENERAL_ATTACK := [Vector2i(35, 44), Vector2i(29, 37), Vector2i(27, 36), Vector2i(31, 40)]
 const SOLDIERS := [
 	["spearman", "枪兵", 22, 7],
 	["swordsman", "刀兵", 20, 5],
@@ -20,11 +22,18 @@ static func general_definitions(pool: Array, config: Dictionary, color: Color) -
 	for row: Array in pool:
 		var model := "MODEL-%03d" % GENERAL_MODELS[int(row[2])]
 		var profile: Dictionary = config.profiles[model]
+		var defense: int = GENERAL_DEFENSE[int(row[2])]
 		var stats := {"model_id": model, "label": str(row[1]).strip_edges(), "multi03_occlusion": true, "team_color": color,
+				"shield": defense, "armour": defense,
 				"model": profile.character_asset, "hp": profile.hp, "display_scale": profile.display_scale,
 				"level": 1, "experience": 0, "intelligence": int(row[4]), "strength": int(row[5]),
 				"leadership": int(row[6]), "loyalty": int(row[7])}
 		stats.merge(config.get("commander_stats", {}))
+		if config.has("commander_stats"):
+			var attack: Vector2i = GENERAL_ATTACK[int(row[2])]
+			stats.min_damage = attack.x
+			stats.max_damage = attack.y
+			stats.damage = floori((attack.x + attack.y) * 0.5)
 		people[int(row[0])] = stats
 	return people
 

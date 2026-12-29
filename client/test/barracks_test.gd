@@ -168,6 +168,7 @@ func _play() -> void:
 	check(not game.barracks.release(sword, worker) and sword.queue[0].remaining == remaining, "Pause blocks mutations")
 	game.paused = false
 	var returning := game.units[6]
+	returning.restore_combat(4, 21)
 	returning.training = 82
 	returning.stamina = 90
 	check(_enter(returning, sword) and returning.kind == "spearman", "Cross-role rest uses the soldier roster")
@@ -193,9 +194,11 @@ func _play() -> void:
 	await process_frame
 	_click(panel._tabs[1])
 	await _preview(sword, "recovery")
+	check(returning.combat_level == 4 and returning.combat_xp == 21, "Rest and save keep a veteran's rank")
 	_click(panel._dismiss)
 	check(returning.kind == "worker" and returning.training == 67 and returning.visible and not returning.orders.is_empty(),
 			"Discharge retains proficiency and sends the worker to the muster")
+	check(returning.combat_level == 1 and returning.combat_xp == 0, "5E84F0 transfers training alone to a new worker")
 	check(_enter(returning, spear), "Re-enlist a veteran")
 	if not check(spear.queue.size() == 1, "Veteran enters spear camp"):
 		return
@@ -216,6 +219,8 @@ func _play() -> void:
 			and not spear.drills.running and not bow.drills.running, "Graduate automatically and end the demonstrations")
 	check(worker.kind == "swordsman" and game.units[1].kind == "archer" and returning.kind == "spearman"
 			and worker.training == 100 and returning.training == 100 and worker.research == game.research, "Three conversions retain identity and research")
+	check(returning.combat_level == 1 and returning.combat_xp == 0 and returning.data.level == 1,
+			"43C1A0 emits a fresh soldier record with a zero level argument, clamped to one")
 	check(worker.position.distance_to(rally) < 2.5 and not worker.in_training and worker.visible, "Graduate reaches the flag")
 	await _test_roster(bow)
 	_test_capacity(sword)
@@ -250,8 +255,10 @@ func _test_roster(hall: RtsStructure) -> void:
 	var second := game.units[1]
 	veteran.stamina = 20
 	game.stocks[0].amounts.food = 0
-	game.barracks.update_readiness()
-	check(veteran.hungry and veteran.stamina == 19 and veteran.training == 99, "Exhausted and unsupplied troops lose training")
+	game.barracks.advance_supply(3)
+	check(veteran.hungry and veteran.stamina == 19 and veteran.combat_condition == 50, "Exhaustion precedes condition loss")
+	game.barracks.advance_supply(211)
+	check(veteran.training == 100 and veteran.combat_condition == 49, "5F4700 affects condition, independently of training")
 	check(_enter(veteran, hall) and _enter(second, hall) and not hall.drills.running, "Rest alone keeps lanterns off")
 	ui._refresh_text()
 	await process_frame

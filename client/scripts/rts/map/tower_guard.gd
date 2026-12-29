@@ -79,6 +79,8 @@ func advance(game: RtsMatch, gate: Gate, delta: float) -> void:
 	for unit in gate.garrison:
 		if unit.kind not in MARKSMEN or not unit.alive or unit.side != gate.side or unit.garrison_gate != gate:
 			continue
+		if not game.combat.action_step(unit):
+			continue
 		unit.cooldown = maxf(0.0, unit.cooldown - delta)
 		if unit.cooldown == 0.0:
 			ready.append(unit)
@@ -88,7 +90,7 @@ func advance(game: RtsMatch, gate: Gate, delta: float) -> void:
 	var region := game.maps[gate.map_index]
 	var enemies: Array[RtsUnit] = []
 	for target in game.units:
-		if target.map_index != gate.map_index or target.side == gate.side or not target.on_ground():
+		if target.map_index != gate.map_index or target.magic.effects.has(37) or not game.hostile(gate.side, target.side) or not target.on_ground():
 			continue
 		if gate.side == 0 and (not target.visible or not region.can_see(target.position)):
 			continue

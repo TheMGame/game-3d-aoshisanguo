@@ -1,5 +1,5 @@
 extends RefCounted
-## Local faction, ordinary skirmish. All academies share completed research
+## One faction, ordinary skirmish. Its academies share completed research
 ## and the candidate list, but have independent, prepaid projects.
 signal project_completed(upgrade: bool)
 
@@ -27,6 +27,7 @@ const RANKS := [
 ]
 
 var level := 0
+var side := 0
 var revision := 0
 var messages: Dictionary
 var _descriptions: Dictionary
@@ -45,8 +46,9 @@ var _modifiers := {}
 var _counts := [0, 0, 0]
 
 
-func _init(game: RtsMatch, starting_level := 0) -> void:
+func _init(game: RtsMatch, starting_level := 0, faction := 0) -> void:
 	_game = game
+	side = faction
 	level = clampi(starting_level, 0, MAX_LEVEL)
 	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TABLE))
 	var descriptions: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(TEXT))
@@ -57,7 +59,8 @@ func _init(game: RtsMatch, starting_level := 0) -> void:
 	for item: Dictionary in catalog.items:
 		names[item.id] = item.name
 	# 45e180 compares the lord's name, independently of the team colour.
-	var selector: int = {"刘备": 0, "曹操": 1, "孙权": 2}.get(game.player_name, 255)
+	var lord := game.player_name if side == 0 else ""
+	var selector: int = {"刘备": 0, "曹操": 1, "孙权": 2}.get(lord, 255)
 	for row: Dictionary in catalog.families:
 		var family := int(row.ordinal)
 		for slot in row.choices.size():
@@ -122,16 +125,13 @@ func modifier(family: int) -> int:
 
 
 func has_officer() -> bool:
-	return is_instance_valid(officer) and officer.alive and officer.side == 0 and officer.kind == "general"
+	return _game.can_hold_office(officer, side)
 
 
 func officer_rating() -> int:
 	if not has_officer():
 		return 0
-	# 602AC0. This is the displayed score, independent of the research clock.
-	var data := officer.data
-	var weighted := 60 * int(data.get("intelligence", 0)) + 15 * int(data.get("strength", 0)) + 25 * int(data.get("leadership", 0))
-	return floori(weighted * int(data.get("loyalty", 100)) / 10000.0)
+	return _game.office_rating(RtsMatch.Office.SCIENCE, officer)
 
 
 func can_upgrade() -> bool:
@@ -174,7 +174,7 @@ func current(site: RtsStructure) -> Dictionary:
 
 func start(site: RtsStructure, family: int) -> bool:
 	if _game.paused or _game.finished or not is_instance_valid(site) or not site.is_complete() \
-			or site.side != 0 or site.kind != "academy" or _jobs.has(site):
+			or site.side != side or site.kind != "academy" or _jobs.has(site):
 		return false
 	var plan := {}
 	if family == UPGRADE and can_upgrade():
@@ -187,7 +187,8 @@ func start(site: RtsStructure, family: int) -> bool:
 	if plan.is_empty():
 		return false
 	if not _game.pay(site.map_index, plan.cost):
-		_game.notice.emit("%s所需资源不足，%s。" % [plan.label, _game._missing_materials(site.map_index, plan.cost)])
+		if side == 0:
+			_game.notice.emit("%s所需资源不足，%s。" % [plan.label, _game._missing_materials(site.map_index, plan.cost)])
 		return false
 	var task := plan.duplicate()
 	task.map_index = site.map_index
@@ -212,7 +213,12 @@ func cancel(site: RtsStructure) -> bool:
 		return false
 	# 418d20 / 463db0 return the full quote, including after partial work.
 	var task := _jobs[site]
-	_game.refund(task.map_index, task.cost)
+	# The court may have changed hands before the academies are transferred.
+	for key: String in task.cost:
+		if key == "gold" and side == 0:
+			_game.treasury += int(task.cost[key])
+		else:
+			_game.stocks[task.map_index].add(key, int(task.cost[key]))
 	_set_job(site, {})
 	revision += 1
 	return true
@@ -226,7 +232,7 @@ func advance(delta: float) -> void:
 	if _jobs.is_empty():
 		return
 	for site: RtsStructure in _jobs.keys():
-		if not site.is_complete() or site.side != 0:
+		if not site.is_complete() or site.side != side:
 			cancel(site)
 			continue
 		var task := _jobs[site]
@@ -245,4 +251,5 @@ func advance(delta: float) -> void:
 			_complete(task)
 		revision += 1
 		project_completed.emit(task.family == UPGRADE)
-		_game.notice.emit(messages.upgrade_complete if task.family == UPGRADE else messages.research_complete % task.label)
+		if side == 0:
+			_game.notice.emit(messages.upgrade_complete if task.family == UPGRADE else messages.research_complete % task.label)

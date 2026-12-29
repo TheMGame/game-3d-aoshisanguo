@@ -80,7 +80,8 @@ func _play() -> void:
 	crew.home_city = 0
 	crew.stamina = 20
 	guard.stamina = 20
-	game.barracks.update_readiness()
+	# 5F49A1. On day two both sides can lose stamina.
+	game.barracks.advance_supply(game.barracks.SUPPLY_STEPS + 3)
 	check(crew.stamina > 20 and guard.stamina == 19, "Supply follows local ownership")
 	var cart := game.spawn_unit("supply_cart", 0, 2, game._spawn_point(arch))
 	cart.home_city = 0

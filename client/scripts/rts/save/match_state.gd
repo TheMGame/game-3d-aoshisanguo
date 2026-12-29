@@ -7,6 +7,7 @@ const Maps := preload("res://scripts/rts/map/skirmish_maps.gd")
 const Temple := preload("res://scripts/rts/economy/temple.gd")
 const World := preload("res://scripts/rts/save/world_state.gd")
 const Units := preload("res://scripts/rts/save/unit_state.gd")
+const Rivals := preload("res://scripts/rts/save/rival_factions.gd")
 const INITIAL := ["skirmish", "player_name", "team_color", "city_level", "resource_level", "fixture_rng_state",
 		"fixed_mine_reserves", "occlusion_reveal_enabled", "auto_economy", "speed"]
 const RUNNING := ["elapsed", "treasury", "residents", "morale", "public_order", "tax_rate", "random_state",
@@ -69,9 +70,15 @@ func capture(ui: Control) -> Dictionary:
 			"arrows": [], "research": {}, "regions": [],
 			"statues": game.statues.save(_id), "wall_layout": 2, "gates": {}, "structures": [], "units": [], "interface": _capture_interface(ui)}
 	data.prices = game.exchange.prices.duplicate()
-	data.avoided_until = game.exchange.avoided_until
+	data.rival_factions = Rivals.capture(game, _id)
+	data.diplomacy = game.diplomacy.capture()
+	data.ice = game.ice.capture()
+	data.fields = game.fields.capture(game)
+	data.summons = game.summons.capture(game)
 	var temple := game.temples
 	data.temple = {"fortune": temple.fortune, "fallen": temple.fallen.duplicate(),
+			"revival_progress": temple.revival_progress.duplicate(),
+			"revival_ranks": temple.revival_ranks.duplicate(true),
 			"bonuses": temple.bonuses.duplicate(true), "disasters": temple.disasters.duplicate(true),
 			"relief": temple.relief.duplicate(true),
 			"officer": _id(temple.officer) if temple.has_officer() else -1}
@@ -109,6 +116,8 @@ func capture(ui: Control) -> Dictionary:
 	for arrow in game.combat._arrows:
 		var flight := arrow.duplicate()
 		flight.target = _id(arrow.target)
+		if arrow.has("shooter"):
+			flight.shooter = _id(arrow.shooter)
 		if arrow.has("guard"):
 			flight.guard = _id(arrow.guard)
 		data.arrows.append(flight)
@@ -135,6 +144,19 @@ static func valid(data: Dictionary) -> bool:
 	for key in ["regions", "structures", "units", "arrows"]:
 		if not data.get(key) is Array:
 			return false
+	if not RtsMatch.Summons.valid(data.get("summons", []), data.units):
+		return false
+	for arrow in data.arrows:
+		if not arrow is Dictionary or not arrow.get("target") is int:
+			return false
+		if not arrow.get("bewitched", false) is bool:
+			return false
+		if arrow.has("trap_stamp") and (not arrow.trap_stamp is int or arrow.target != -1 \
+				or not arrow.get("map") is int or arrow.map < 0 or arrow.map >= data.regions.size() \
+				or not arrow.get("aim") is Vector3 or not arrow.aim.is_finite()):
+			return false
+		if arrow.has("shooter") and (not arrow.shooter is int or arrow.shooter < -1):
+			return false
 	var start: Dictionary = data.initial
 	if not start.has_all(INITIAL) or not data.running.has_all(RUNNING) or not start.skirmish is Dictionary:
 		return false
@@ -144,6 +166,8 @@ static func valid(data: Dictionary) -> bool:
 			or not data.running.elapsed is float or not is_finite(data.running.elapsed):
 		return false
 	if not start.city_level in [0, 1, 2] or not start.resource_level in [0, 1, 2] or data.clock not in [0, 1, 2, 3]:
+		return false
+	if data.has("diplomacy") and not RtsMatch.Diplomacy.valid(data.diplomacy, start.skirmish, data.running.elapsed, Opening.STEP_SECONDS):
 		return false
 	var count: int = data.regions.size()
 	if count < 3 or count > 9 or data.active < 0 or data.active >= count:
@@ -155,17 +179,26 @@ static func valid(data: Dictionary) -> bool:
 		var settings: Dictionary = start.skirmish
 		if not settings.has_all(["map", "cities", "ai", "tech", "statues", "fog", "color", "portrait", "difficulty", "diplomacy", "disasters"]):
 			return false
-		if not settings.map is int or settings.map < 0 or settings.map >= Maps.missions().size():
+		var missions := Maps.missions()
+		if not settings.map is int or settings.map < 0 or settings.map >= missions.size():
 			return false
-		if settings.cities != count - 1 or settings.cities > (4 if settings.map < 12 else 8) or settings.ai < 0 or settings.ai >= settings.cities:
+		var mission: Dictionary = missions[settings.map]
+		var order := Maps.city_slots(settings, mission.cities.size())
+		if order.size() != count - 1 or not settings.ai is int or settings.ai < 0 or settings.ai >= settings.cities:
 			return false
+		for i in count:
+			var source: String = mission.field if i == 1 else mission.cities[order[0 if i == 0 else i - 1]].scene
+			if not data.regions[i] is Dictionary or data.regions[i].get("id") != source:
+				return false
 		if settings.difficulty not in [0, 1, 2]:
 			return false
 		if settings.color < 0 or settings.color >= Maps.COLORS.size() or settings.tech not in [0, 1, 2]:
 			return false
 		if not data.research.has_all(RESEARCH) or not data.research.has_all(["jobs", "officer"]):
 			return false
-	if data.has("opponents") and not Opening.Opponents.valid(data.opponents, start.skirmish.get("ai", 0)):
+	if data.has("opponents") and not Opening.Opponents.valid(data.opponents, start.skirmish.get("ai", 0), count):
+		return false
+	if data.has("rival_factions") and not Rivals.valid(data.rival_factions, start.skirmish):
 		return false
 	for region in data.regions:
 		if not region is Dictionary or not region.has_all(["id", "camera", "zoom", "stock", "fog", "resources"]):
@@ -202,6 +235,8 @@ static func valid(data: Dictionary) -> bool:
 		if row.map_index < 0 or row.map_index >= count or not row.position is Vector3 or not row.position.is_finite():
 			return false
 		if row.kind == "office":
+			if not row.get("merchant_block_until", 0) is int or row.get("merchant_block_until", 0) < 0:
+				return false
 			for key in ["local_order", "local_morale"]:
 				if row.has(key) and (not row[key] is int or row[key] < 0 or row[key] > 100):
 					return false
@@ -237,14 +272,15 @@ static func valid(data: Dictionary) -> bool:
 				return false
 		if row.has("rite"):
 			var task: Variant = row.rite
-			if row.kind != "temple" or row.destroyed or row.progress < 1 or row.side != 0 or not row.has("incense") \
+			if row.kind != "temple" or row.destroyed or row.progress < 1 or not row.has("incense") \
+					or not row.side is int or row.side < 0 or row.side > start.skirmish.get("ai", 0) \
 					or not task is Array or task.size() != 3 or not task.all(func(n): return n is int):
 				return false
 			var index: int = task[0]
 			if index < 0 or index > Temple.REVIVE or task[2] < 0:
 				return false
 			if index == Temple.REVIVE:
-				if row.incense > 50 or task[2] > 2000 or task[1] < 0 or pool.has(task[1]) or reviving.has(task[1]):
+				if row.side != 0 or row.incense > 50 or task[2] > 2000 or task[1] < 0 or pool.has(task[1]) or reviving.has(task[1]):
 					return false
 				reviving[task[1]] = true
 			elif task[1] != -1 or task[2] > Temple.RITES[index][2] or row.incense + Temple.RITES[index][6] > 100:
@@ -261,15 +297,41 @@ static func valid(data: Dictionary) -> bool:
 				if not id is int or pool.get(id, -1) != 0 or listed.has(id):
 					return false
 				listed[id] = true
+	if data.has("temple"):
+		var progress: Variant = data.temple.get("revival_progress", {})
+		if not progress is Dictionary:
+			return false
+		for id in progress:
+			if not id is int or (not data.temple.fallen.has(id) and not reviving.has(id)) or not progress[id] is Vector2i:
+				return false
+			var pair: Vector2i = progress[id]
+			if not RtsUnit.Progress.valid(true, pair.x, pair.y):
+				return false
+		var ranks: Variant = data.temple.get("revival_ranks", {})
+		if not ranks is Dictionary:
+			return false
+		for id in ranks:
+			if not progress.has(id) or not RtsUnit.SkillState.valid({"mana": 0, "ranks": ranks[id], "active": []}, true, progress[id].x):
+				return false
+	var titles := {}
 	for row in data.units:
 		if not row is Dictionary or not Units.valid(row, count) or row.get("fallen_at", 0.0) > data.running.elapsed:
 			return false
+		if row.get("magic", {}).has("pending"):
+			var cast: Dictionary = row.magic.pending
+			if cast.target >= data.units.size() or cast.map != row.map_index:
+				return false
 		for status in ["plague_city", "riot_city"]:
 			var event := 3 if status == "plague_city" else 4
 			if row.has(status) and not data.get("temple", {}).get("disasters", {}).get(row[status], {}).has(event):
 				return false
 		if row.kind == "general" and row.alive and (pool.has(row.get("person_id")) or reviving.has(row.get("person_id"))):
 			return false
+		if row.alive and row.get("military_title", -1) >= 0:
+			var slot := Vector2i(row.side, row.military_title)
+			if titles.has(slot):
+				return false
+			titles[slot] = true
 	return data.interface.has_all(["groups", "units", "building", "resource", "city", "gate", "members", "plot", "departing", "commander"])
 
 
@@ -323,7 +385,17 @@ func restore(ui: Control, data: Dictionary) -> bool:
 	var game := ui.get_node("Match") as Opening
 	if game.maps.size() != data.regions.size() or game.config.setup.size() > data.structures.size():
 		return false
+	if not game.ice.valid(game, data.get("ice", [])):
+		return false
+	if not game.fields.valid(game, data.get("fields", []), data.units.size()):
+		return false
+	if not RtsMatch.Summons.valid(data.get("summons", []), data.units):
+		return false
+	for row in data.units:
+		if row.get("magic", {}).has("pending") and not game.maps[row.map_index].playable_cells.has_point(row.magic.pending.cell):
+			return false
 	ui._choose([] as Array[RtsUnit], false)
+	game.fields.clear(game)
 	# An in-place restore replaces the whole salvo. Old projectiles and
 	# garrison references must not outlive the units they belong to.
 	game.combat._arrows.clear()
@@ -336,12 +408,18 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		post.gate.garrison.clear()
 		post.guard.reset()
 	for unit in game.units:
-		unit.free()
+		# Detach immediately but keep model materials alive while the renderer
+		# releases the previous frame's instances.
+		unit.get_parent().remove_child(unit)
+		unit.queue_free()
 	game.units.clear()
 	# On an in-place reload even a hands-off player can have active AI sites.
 	# Remove their footprints without firing destruction events or refunds.
 	if game.research != null:
 		game.research._jobs.clear()
+		game.opponents.setup_factions(game, game.skirmish)
+		if not Rivals.restore_tech(game, data.get("rival_factions", {})):
+			return false
 	while game.structures.size() > game.config.setup.size():
 		var old_site: RtsStructure = game.structures.pop_back()
 		if not old_site.destroyed:
@@ -352,6 +430,8 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		item.reserved_jobs.clear()
 	for key in RUNNING:
 		game.set(key, data.running[key])
+	game.diplomacy.restore(data.get("diplomacy", {}))
+	game.ice.restore(game, data.get("ice", []))
 	if data.has("inn_pool"):
 		if not game.config.generals.has_all(data.inn_pool.keys()):
 			return false
@@ -377,6 +457,15 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		var item := World.spawn_building(game, i, data.structures[i])
 		if item == null:
 			return false
+		if item.side > 0 and not item.destroyed and game.research_for(item.side) != null:
+			game._refresh_building_stats(item)
+			item.health = data.structures[i].health
+			# Older slots tracked computer capitals in the AI decision record.
+			if not data.has("rival_factions") and item.kind == "office" and item.map_index == item.side + 1:
+				var legacy: Dictionary = game.opponents.cities[item.map_index]
+				item.villagers = legacy.residents
+				item.local_morale = legacy.morale
+				item.tax_rate = int(game.config.get("starting_tax", 10))
 		_register(item)
 	for state: Dictionary in data.units:
 		var unit := Units.spawn(game, state)
@@ -402,13 +491,26 @@ func restore(ui: Control, data: Dictionary) -> bool:
 				return false
 			game.navy.set_dock(site, dock)
 	game.exchange = Opening.Market.new()
-	game.exchange.avoided_until = data.get("avoided_until", 0)
+	if data.get("avoided_until", 0) > 0:
+		# Legacy saves stored one embargo for all player cities.
+		for court in game.structures:
+			if court.kind == "office" and court.side == 0:
+				court.merchant_block_until = data.avoided_until
 	if data.has("prices"):
 		game.exchange.prices = data.prices.duplicate()
 	var temple := game.temples
 	var state: Dictionary = data.get("temple", {})
-	temple.fortune = state.get("fortune", Temple.START_FORTUNE)
+	temple.fortune = state.get("fortune", Temple.LEGACY_FORTUNE)
 	temple.fallen = state.get("fallen", {}).duplicate()
+	temple.revival_progress.assign(state.get("revival_progress", {}))
+	temple.revival_ranks.assign(state.get("revival_ranks", {}).duplicate(true))
+	for id in temple.revival_ranks:
+		if not game.config.generals.has(id):
+			return false
+		var skills := RtsUnit.Skills.unlocked(id, game.config.generals[id].model_id, temple.revival_progress[id].x)
+		for skill in temple.revival_ranks[id]:
+			if skill not in skills:
+				return false
 	temple.bonuses = state.get("bonuses", {}).duplicate(true)
 	temple.disasters = state.get("disasters", {}).duplicate(true)
 	temple.relief = state.get("relief", {}).duplicate(true)
@@ -437,6 +539,8 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		if not game._gate_posts.has(i) or not World.restore_gate(game._gate_posts[i], data.gates[i], _resolve):
 			return false
 		game._gate_posts[i].battlements.refresh_banners()
+	if not game.summons.restore(game, data.get("summons", [])):
+		return false
 	var mounted := {}
 	for i in data.units.size():
 		if data.units[i].has("mount"):
@@ -447,11 +551,13 @@ func restore(ui: Control, data: Dictionary) -> bool:
 			mounted[horse] = true
 			game.units[i].set_mount(horse)
 		Units.restore(game, game.units[i], data.units[i], _resolve)
+		if game.units[i].alive and game.units[i].magic.effects.has(21):
+			game.units[i].set_mirrors(true)
 	for i in data.units.size():
 		var ship := game.units[i]
 		if not ship.is_ship() and ship.kind not in ["kite_cart", "supply_cart"]:
 			continue
-		var seats: int = ship.data.berths if ship.is_ship() else (2 if ship.kind == "kite_cart" else 10)
+		var seats: int = ship.data.berths if ship.is_ship() else (2 if ship.kind == "kite_cart" else RtsMatch.Siege.CAMP_SEATS)
 		if ship.is_ship() and not game.navy.water(game.maps[1].world_to_cell(ship.position)):
 			return false
 		if ship.kind == "supply_cart" and not ship.deployed and not data.units[i].passengers.is_empty():
@@ -465,7 +571,9 @@ func restore(ui: Control, data: Dictionary) -> bool:
 			if passenger == null or passenger.is_ship() or not passenger.alive or not ship.alive or passenger.aboard != null \
 					or not passenger.indoors or passenger.side != ship.side or passenger.map_index != ship.map_index or passenger.visible:
 				return false
-			if not ship.is_ship() and (passenger.kind not in RtsUnit.SOLDIERS or passenger.mount != null):
+			var camp_general := ship.kind == "supply_cart" and passenger.kind == "general"
+			if passenger.summon_id >= 0 or (not ship.is_ship() and (passenger.mount != null \
+					or (passenger.kind not in RtsUnit.SOLDIERS and not camp_general))):
 				return false
 			passenger.aboard = ship
 			ship.passengers.append(passenger)
@@ -486,17 +594,27 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		research.revision = data.research.revision
 		for entry in data.research.jobs:
 			var site := _resolve(entry[0]) as RtsStructure
-			if site == null or site.kind != "academy":
+			if site == null or site.kind != "academy" or site.side != 0:
 				return false
 			research._set_job(site, entry[1])
+	if not Rivals.restore_links(game, data.get("rival_factions", {}), _resolve):
+		return false
+	if not game.fields.restore(game, data.get("fields", [])):
+		return false
 	for arrow: Dictionary in data.arrows:
 		var flight := arrow.duplicate()
 		flight.target = _resolve(arrow.target)
+		if arrow.has("shooter"):
+			if not arrow.shooter is int:
+				return false
+			flight.shooter = _resolve(arrow.shooter) as RtsUnit
+			if arrow.shooter != -1 and flight.shooter == null:
+				return false
 		if arrow.has("guard"):
 			if not arrow.guard is int:
 				return false
 			flight.guard = _resolve(arrow.guard) as RtsUnit
-		if flight.target != null:
+		if flight.target != null or flight.has("trap_stamp"):
 			game.combat._arrows.append(flight)
 	if not data.get("statues", {}) is Dictionary or not game.statues.restore(data.get("statues", {}), _resolve):
 		return false

@@ -232,11 +232,23 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-func configured_match() -> Control:
+func _city_seed() -> int:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--city-seed="):
+			var value := arg.trim_prefix("--city-seed=")
+			if value.is_valid_int() and int(value) >= 0 and int(value) <= 0xFFFFFFFF:
+				return int(value)
+			push_warning("Ignoring invalid --city-seed, expected an unsigned 32-bit integer.")
+	return randi()
+
+
+func configured_match(city_seed := -1) -> Control:
 	var game := (load(MATCH) as PackedScene).instantiate() as Control
 	game.saves.directory = saves.directory
 	var simulation := game.get_node("Match") as Opening
-	simulation.skirmish = lobby.options.duplicate()
+	simulation.skirmish = lobby.options.duplicate(true)
+	if city_seed >= 0 and not simulation.skirmish.has("city_seed") and not simulation.skirmish.has("city_slots"):
+		simulation.skirmish.city_seed = city_seed
 	simulation.skirmish.terrain_3d = lobby.uses_terrain_3d()
 	# Reproduce the recorded Langzhong draw (5,000 residents and Huangfu Song)
 	# through the same ordinary skirmish RNG as the other city levels.
@@ -278,7 +290,7 @@ func _start() -> void:
 	_save()
 	_show_page(Page.LOADING)
 	await create_tween().tween_method(_progress, 0.0, 0.2, 0.42).finished
-	var game := configured_match()
+	var game := configured_match(_city_seed())
 	game.process_mode = Node.PROCESS_MODE_DISABLED
 	game.hide()
 	var simulation := game.get_node("Match") as Opening

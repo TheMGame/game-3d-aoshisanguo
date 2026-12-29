@@ -717,6 +717,9 @@ func _prune_selection() -> void:
 
 func _stop() -> void:
 	for unit in selected_units:
+		if unit.magic.controlled() or unit.side != 0:
+			continue
+		unit.magic.release_post()
 		unit.clear_orders()
 	_set_mode("")
 
