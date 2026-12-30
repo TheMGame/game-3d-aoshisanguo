@@ -114,7 +114,7 @@ python3 tools/build/macos.py
 
 **发布 Beta**　推送形如 `v0.1.0-beta.1` 的新标签会触发 [Release Beta](.github/workflows/release-beta.yml)。两个平台都通过后，工作流检查 ZIP 完整性，在同一个 GitHub 预发布页面提供两个安装包和 `SHA256SUMS.txt`。发布的文件不受上述 3 天保留期限制。
 
-如果已有标签未能触发构建，可在 **Release Beta → Run workflow** 填写标签名，或在 `main` 分支更新 [待发布标签](.github/beta-version)。该文件用空格分隔标签名和完整提交 SHA，工作流会核对两者是否匹配。两种方式都从指定标签取代码，不会移动原标签或覆盖已有发布。
+如果已有标签未能触发构建，可在 **Release Beta → Run workflow** 填写标签名，或在 `main` 分支更新 [待发布标签](.github/beta-version)。第一行是标签名，第二行是完整提交 SHA。Windows 和 Mac 各自核对并构建，发布前还会比对两端的提交 SHA。重试不会移动原标签或覆盖已有发布。
 
 在下载目录中，macOS 可运行 `shasum -a 256 SanFenTianXia-macos-universal.zip`，Windows PowerShell 可运行 `Get-FileHash .\SanFenTianXia-win64.zip -Algorithm SHA256`，将结果与同一版本的校验文件对照。Mac 版采用临时签名，未通过 Apple 公证。
 

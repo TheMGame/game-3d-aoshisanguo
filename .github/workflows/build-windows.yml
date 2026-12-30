@@ -4,9 +4,16 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      source_sha:
-        type: string
+      beta:
+        type: boolean
         required: true
+      tag:
+        type: string
+    outputs:
+      tag:
+        value: ${{ jobs.build.outputs.tag }}
+      sha:
+        value: ${{ jobs.build.outputs.sha }}
 
 permissions:
   contents: read
@@ -15,11 +22,23 @@ jobs:
   build:
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
+
+      - name: Pin the Beta source on this runner
+        if: inputs.beta
+        id: source
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          bash .github/scripts/resolve-beta.sh
+          git switch --detach FETCH_HEAD
 
       - name: Install Godot 4.7.2 and the Windows x64 export templates
         shell: pwsh
