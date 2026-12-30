@@ -381,7 +381,7 @@ func _draw_cities(cam: Camera3D, field: Node3D) -> void:
 		if not worker_style:
 			continue
 		var at := cam.unproject_position(marker.position + Vector3.UP * 6.8)
-		if not controller.play_rect().has_point(at) or not field.is_world_city_explored(city):
+		if not controller.play_rect().has_point(at) or not match_game.city_discovered(city.map):
 			continue
 		var start := at - Vector2(48 * factor, 0)
 		draw_string_outline(font, start, city.label, HORIZONTAL_ALIGNMENT_CENTER, 96 * factor, pixels, 4, Color.BLACK)

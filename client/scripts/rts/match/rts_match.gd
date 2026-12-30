@@ -28,6 +28,8 @@ const MAP_SCENE := preload("res://scenes/maps/skirmish_region.tscn")
 
 var config: Dictionary
 var passages: CityConnections
+var _city_revision := -1
+var _explored_cities: Dictionary[int, bool] = {}
 var _opening_random := RandomNumberGenerator.new()
 var maps: Array[SkirmishRegion] = []
 var views: Array[SubViewportContainer] = []
@@ -274,12 +276,31 @@ func tax_ledger() -> Array[Dictionary]:
 func can_view(index: int) -> bool:
 	if index < 0 or index >= maps.size():
 		return false
-	if index == 0 or index == 1:
+	return index == CityConnections.FIELD or city_discovered(index)
+
+
+func can_select_map(index: int) -> bool:
+	# Keep unrestricted map inspection in the standalone Multi03 scene.
+	return can_view(index) and (index == CityConnections.FIELD or not config.has("skirmish") or city_discovered(index))
+
+
+func city_discovered(index: int) -> bool:
+	if index == 0:
 		return true
-	for city: Dictionary in passages.cities:
-		if city.map == index:
-			return maps[1].is_explored(city.center)
-	return false
+	if index <= CityConnections.FIELD or index >= maps.size():
+		return false
+	# 4AC187..4AC1B6 also marks the landmark on first sight inside a city.
+	if maps[index].has_exploration:
+		return true
+	# A wall can be discovered on the field before the center or interior.
+	var field := maps[CityConnections.FIELD]
+	if _city_revision != field.minimap_revision:
+		_city_revision = field.minimap_revision
+		_explored_cities.clear()
+		for city in passages.cities:
+			if field.is_world_city_explored(city):
+				_explored_cities[city.map] = true
+	return _explored_cities.has(index) or owns_city(index)
 
 
 func end_match(victory: bool) -> void:
@@ -737,7 +758,7 @@ func city_at_screen(screen: Vector2) -> int:
 	if active_map != CityConnections.FIELD:
 		return -1
 	var cam := camera()
-	return maps[active_map].world_city_at(cam.project_ray_origin(screen), cam.project_ray_normal(screen))
+	return maps[active_map].world_city_at(cam.project_ray_origin(screen), cam.project_ray_normal(screen), city_discovered)
 
 
 func city_morale(index: int) -> int:
@@ -853,11 +874,16 @@ func check_court_victory() -> void:
 		end_match(true)
 
 
-func city_color(index: int) -> Color:
+func city_owner(index: int) -> int:
 	for item in structures:
-		if item.kind == "office" and item.map_index == index and not item.destroyed and item.side >= 0:
-			return faction_color(item.side)
-	return Color("#b7afa1")
+		if item.kind == "office" and item.map_index == index and not item.destroyed:
+			return item.side
+	return -1
+
+
+func city_color(index: int) -> Color:
+	var owner := city_owner(index)
+	return faction_color(owner) if owner >= 0 else Color("#b7afa1")
 
 
 func faction_color(side: int) -> Color:
@@ -890,7 +916,7 @@ func minimap_entry_at(index: int, point: Vector3) -> Dictionary:
 	if not link.is_empty() or index != CityConnections.FIELD:
 		return link
 	for city: Dictionary in passages.cities:
-		if _flat_distance(city.center, point) < CityConnections.CITY_RADIUS and maps[index].is_world_city_explored(city):
+		if _flat_distance(city.center, point) < CityConnections.CITY_RADIUS and city_discovered(city.map):
 			return _city_gate(index, city.map, point)
 	return {}
 

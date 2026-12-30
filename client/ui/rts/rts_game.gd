@@ -185,7 +185,7 @@ func _key(event: InputEventKey) -> void:
 			else:
 				_toggle_pause()
 		KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9:
-			_switch(int(event.physical_keycode) - KEY_F1)
+			_switch_from_hud(int(event.physical_keycode) - KEY_F1)
 		_:
 			if event.physical_keycode >= KEY_0 and event.physical_keycode <= KEY_9:
 				_group(int(event.physical_keycode) - KEY_0, event.ctrl_pressed, event.alt_pressed)
@@ -599,6 +599,11 @@ func _edge_axis(offset: float, extent: float, margin: float, previous: float) ->
 	return 0.0
 
 
+func _switch_from_hud(index: int) -> void:
+	if not match_game.paused and not match_game.finished and match_game.can_select_map(index):
+		_switch(index)
+
+
 func _switch(index: int) -> void:
 	if not match_game.can_view(index):
 		return
@@ -619,7 +624,7 @@ func _switch(index: int) -> void:
 
 
 func _select_city(index: int, double_click: bool) -> void:
-	if match_game.paused or match_game.finished or not match_game.can_view(index):
+	if match_game.paused or match_game.finished or not match_game.can_select_map(index):
 		return
 	_choose([], false)
 	if double_click:
@@ -640,7 +645,7 @@ func _preview_city(index: int) -> void:
 
 
 func _city_tab_pressed(index: int) -> void:
-	if not match_game.can_view(index):
+	if not match_game.can_select_map(index):
 		return
 	if selected_city >= 0:
 		selected_city = index
@@ -1038,7 +1043,7 @@ func _build_footer() -> void:
 	tabs.offset_right = -8
 	tabs.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	for index in match_game.config.maps.size():
-		var tab := _hud_button(tabs, match_game.config.maps[index].label, "切换视图 · F%d" % (index + 1), _switch.bind(index), "", Vector2(72, 28))
+		var tab := _hud_button(tabs, match_game.config.maps[index].label, "切换视图 · F%d" % (index + 1), _switch_from_hud.bind(index), "", Vector2(72, 28))
 		tab.toggle_mode = true
 		_group_tabs.append(tab)
 
@@ -1128,7 +1133,7 @@ func _build_city_tabs(heading: HBoxContainer) -> void:
 		button.add_theme_constant_override("icon_max_width", 15)
 		button.gui_input.connect(func(event: InputEvent):
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and event.double_click:
-				_switch(index))
+				_switch_from_hud(index))
 		_city_tabs[index] = button
 	_city_heading = _linen_label(heading, "", 13)
 	_city_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1139,13 +1144,15 @@ func _build_city_tabs(heading: HBoxContainer) -> void:
 func _refresh_city_tabs() -> void:
 	for index in _city_tabs:
 		var button := _city_tabs[index]
-		button.visible = match_game.can_view(index)
+		button.visible = match_game.can_select_map(index)
+		_group_tabs[index].visible = button.visible
 		if not button.visible:
 			continue
 		var color := match_game.city_color(index)
 		if button.get_meta("city_color", Color.TRANSPARENT) == color:
 			continue
 		button.set_meta("city_color", color)
+		_group_tabs[index].add_theme_color_override("font_color", color.lightened(0.35))
 		button.add_theme_stylebox_override("normal", _style(color.darkened(0.62), color, 2))
 		button.add_theme_stylebox_override("hover", _style(color.darkened(0.40), color, 2))
 		var active := _style(color.darkened(0.24), Color("#fff1c6"), 2)
@@ -1157,8 +1164,6 @@ func _refresh_city_tabs() -> void:
 func _refresh_text() -> void:
 	var stock := match_game.stocks[0]
 	var time := int(match_game.elapsed)
-	for i in _group_tabs.size():
-		_group_tabs[i].visible = match_game.can_view(i)
 	_refresh_city_tabs()
 	_map_name.text = match_game.config.maps[match_game.active_map].label
 	_resource_values.residents.text = str(match_game.residents)

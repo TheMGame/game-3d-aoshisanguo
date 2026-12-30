@@ -10,13 +10,11 @@ var map_index := 0
 var match_game: RtsMatch
 var show_inactive_view := false
 const CITY := preload("res://ui/assets/hud/city.png")
-const ENEMY := preload("res://ui/assets/hud/enemy.png")
 const CITY_MARKER_SIZE := 14.0
 
 var _marks: Dictionary = {}
 var _terrain := Node2D.new()
 var _terrain_state := []
-var _cities: Array[Dictionary] = []
 var _view_state := []
 var _outlines: Array[PackedVector2Array] = []
 
@@ -39,11 +37,6 @@ func _process(_delta: float) -> void:
 	if state != _terrain_state:
 		_terrain_state = state
 		_terrain.queue_redraw()
-		_cities.clear()
-		if map_index == 1:
-			for city: Dictionary in match_game.passages.cities:
-				if map.is_world_city_explored(city):
-					_cities.append(city)
 	queue_redraw()
 
 
@@ -97,9 +90,10 @@ func _draw() -> void:
 	for edge: Dictionary in match_game.passages.edges[map_index]:
 		if edge.terrain == "road" and map.is_explored(edge.point):
 			_mark("gate", _map(edge.point, bounds), Color("#cab179"), 9)
-	for city in _cities:
-		var icon := CITY if match_game.owns_city(city.map) else ENEMY
-		_city_marker(icon, city.map, _map(city.center, bounds))
+	if map_index == RtsMatch.CityConnections.FIELD:
+		for city in match_game.passages.cities:
+			if match_game.city_discovered(city.map):
+				_city_marker(city.map, _map(city.center, bounds))
 	for item in match_game.structures:
 		if item.destroyed or item.map_index != map_index or not map.is_explored(item.position):
 			continue
@@ -110,7 +104,7 @@ func _draw() -> void:
 			draw_rect(Rect2(p - Vector2(3, 2), Vector2(6, 4)), village_color)
 			draw_colored_polygon(PackedVector2Array([p + Vector2(-4,-2), p + Vector2(0,-5), p + Vector2(4,-2)]), village_color.darkened(0.28))
 		elif item.kind == "office":
-			_city_marker(ENEMY if item.side > 0 else CITY, item.map_index, p)
+			_city_marker(item.map_index, p)
 		elif item.kind == "camp":
 			_mark("supply_camp", p, ink, 13)
 		else:
@@ -155,7 +149,7 @@ func _city_at_marker(point: Vector2, bounds: Rect2i) -> int:
 	var nearest := -1
 	var limit := CITY_MARKER_SIZE * 0.65
 	for city: Dictionary in match_game.passages.cities:
-		if not match_game.can_view(city.map) or not match_game.maps[map_index].is_world_city_explored(city):
+		if not match_game.can_view(city.map) or not match_game.city_discovered(city.map):
 			continue
 		var distance := _map(city.center, bounds).distance_to(point)
 		if distance < limit:
@@ -164,12 +158,12 @@ func _city_at_marker(point: Vector2, bounds: Rect2i) -> int:
 	return nearest
 
 
-func _city_marker(texture: Texture2D, index: int, point: Vector2) -> void:
+func _city_marker(index: int, point: Vector2) -> void:
 	var color := match_game.city_color(index)
 	var frame := Rect2(point - Vector2.ONE * 8.0, Vector2.ONE * 16.0)
-	draw_rect(frame, Color(color.darkened(0.73), 0.93))
+	draw_rect(frame, Color(color.darkened(0.51), 0.95))
 	draw_rect(frame, color, false, 1.0)
-	_marker(texture, point, Color.WHITE, CITY_MARKER_SIZE)
+	_marker(CITY, point, Color.WHITE, CITY_MARKER_SIZE)
 
 
 func _map(position_3d: Vector3, bounds: Rect2i) -> Vector2:

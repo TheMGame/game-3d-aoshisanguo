@@ -31,6 +31,7 @@ var randomized_opening := false
 var clearings: Array[Vector3] = []
 var map_edges: Array = []
 var world_cities: Array[Dictionary] = []
+var _city_footprint: Array[Vector2i] = []
 var city_markers: Dictionary[int, Node3D] = {}
 var fog_mask := Image.create_empty(Landscape.SIZE, Landscape.SIZE, false, Image.FORMAT_RG8)
 var fog_texture: ImageTexture
@@ -46,6 +47,7 @@ var _sight_counts := PackedInt32Array()
 var hidden_props: Dictionary[Vector2i, Array] = {}
 var overview_changed := false
 var minimap_revision := 0
+var has_exploration := false
 var source_map := false
 var scouting := false
 
@@ -65,6 +67,8 @@ func _ready() -> void:
 	source_map = layout.has("source_objects")
 	if source_map:
 		path_grid = BuildingPreviewGrid.new()
+		if not world_cities.is_empty() and layout.source_objects.models.has("MODEL-048"):
+			_build_city_footprint(layout.source_objects.models["MODEL-048"])
 		var edge := playable_cells.size.x
 		fog_mask = Image.create_empty(edge, edge, false, Image.FORMAT_RG8)
 		surveyed = Image.create_empty(edge, edge, false, Image.FORMAT_RGB8)
@@ -456,10 +460,28 @@ func _world_city_model(city: Dictionary) -> Node3D:
 	return marker
 
 
+func _build_city_footprint(model: Dictionary) -> void:
+	# 4AC38C..4AC4C8 marks the object occupying a newly explored cell.
+	var offset := Vector2i(int(model.mask_origin[0]) - int(model.anchor[0]),
+			int(model.mask_origin[1]) - int(model.anchor[1]))
+	for y in model.mask_rows.size():
+		var row: String = model.mask_rows[y]
+		for x in row.length():
+			if row[x] != ".":
+				_city_footprint.append(offset + Vector2i(x, y))
+
+
 func is_world_city_explored(city: Dictionary) -> bool:
 	if is_explored(city.center):
 		return true
-	# The entrance can be visible nine cells before the centre is uncovered.
+	if not _city_footprint.is_empty():
+		var anchor := world_to_cell(city.center)
+		for offset in _city_footprint:
+			var cell := anchor + offset
+			if playable_cells.has_point(cell) and fog_mask.get_pixelv(cell).r > 0.0:
+				return true
+		return false
+	# Procedural maps have square walls and no source model mask.
 	var extent := Vector2i.ONE * Connections.CITY_RADIUS
 	var cells := Rect2i(world_to_cell(city.center) - extent, extent * 2 + Vector2i.ONE)
 	cells = cells.intersection(playable_cells)
@@ -470,12 +492,12 @@ func is_world_city_explored(city: Dictionary) -> bool:
 	return false
 
 
-func world_city_at(origin: Vector3, direction: Vector3) -> int:
+func world_city_at(origin: Vector3, direction: Vector3, discovered: Callable) -> int:
 	var best := INF
 	var index := -1
 	for city: Dictionary in world_cities:
 		var hit: Variant = world_city_bounds(city).intersects_ray(origin, direction)
-		if hit is Vector3 and origin.distance_squared_to(hit) < best and is_world_city_explored(city):
+		if hit is Vector3 and origin.distance_squared_to(hit) < best and discovered.call(city.map):
 			best = origin.distance_squared_to(hit)
 			index = int(city.map)
 	return index
@@ -595,6 +617,7 @@ func _resource_depleted(_source: WoodSource) -> void:
 
 
 func reset_exploration() -> void:
+	has_exploration = false
 	_sight.clear()
 	_next_sight.clear()
 	_sight_counts.resize(fog_mask.get_width() * fog_mask.get_height())
@@ -645,6 +668,7 @@ func _mark_sight(center: Vector2i, radius: int, change: int, strict := false) ->
 
 
 func _set_explored_cell(cell: Vector2i, visible_now: bool) -> void:
+	has_exploration = true
 	# Current visibility changes the texture in place. Only discoveries add markers.
 	if fog_mask.get_pixelv(cell).r == 0.0:
 		minimap_revision += 1

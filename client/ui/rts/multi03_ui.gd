@@ -200,8 +200,7 @@ func _key(event: InputEventKey) -> void:
 			return
 	if code in [KEY_F2, KEY_F3, KEY_F5] and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty():
 		if event.shift_pressed:
-			if not source.paused and source.can_view(code - KEY_F1):
-				_switch(code - KEY_F1)
+			_switch_from_hud(code - KEY_F1)
 		elif code == KEY_F5:
 			if not source.paused:
 				_toggle_pause()
@@ -606,7 +605,8 @@ func _switch(index: int) -> void:
 		if order_mode == "haul":
 			super._switch(index)
 			return
-		if source.skirmish.is_empty() or selected_units.is_empty() or _has_workers():
+		# Manual 7.1. Switching views leaves units selected for cross-map orders.
+		if source.skirmish.is_empty() or selected_units.is_empty():
 			_choose([], false)
 		_set_mode("")
 	elif _build_menu:
@@ -1181,14 +1181,15 @@ func _refresh_text() -> void:
 	var panel_selected := selected_building != null and (selected_building.kind in ["inn", "arsenal", "village", "temple", "market"] or selected_building.is_barracks())
 	var classic := not show_debug_controls and (prop_id == GATE_ID or panel_selected or (not source.skirmish.is_empty() and not is_instance_valid(study)))
 	_show_worker_hud(classic or use_icons or (_build_menu and _has_workers()))
+	_refresh_city_tabs()
 	group_bar.refresh()
 	worker_hud.commander.visible = not source.skirmish.is_empty() and use_icons and selected_units.is_empty() and selected_city < 0
 	if worker_hud.visible:
 		var farmers: Array[RtsUnit] = []
 		if workers_only:
 			farmers = selected_units
-		worker_hud.refresh(source, farmers, _build_menu, order_mode)
 		worker_hud.town_map.map_index = _city_minimap.map_index
+		worker_hud.refresh(source, farmers, _build_menu, order_mode)
 	if not editing_tax:
 		_tax_target = null
 	if not _office_selected():
@@ -1340,7 +1341,6 @@ func _refresh_text() -> void:
 	for member: RtsUnit in _portrait_meters:
 		_portrait_meters[member].value = member.health / float(member.data.hp)
 	_portrait_scroll.visible = selected_units.size() > 1
-	_refresh_city_tabs()
 	if _has_workers():
 		commands_key += "/abandon/" + str(selected_units.any(source.can_abandon_work))
 	var key := "%s-%s-%s-%d-%d" % [id, commands_key, is_instance_valid(study), selected_building.get_instance_id() if selected_building != null else 0, source.active_map]

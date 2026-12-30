@@ -48,6 +48,7 @@ var page := Button.new()
 var build_status := Label.new()
 var town_map: RtsMinimap
 var field_map: RtsMinimap
+var city_selector := preload("res://ui/rts/city_selector.gd").new()
 var stats := {}
 var _members: Array[RtsUnit] = []
 var _icons: Array[TextureRect] = []
@@ -73,12 +74,9 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 		map.size = Vector2(130, 128)
 		map.position.y = 28
 	town_map.position.x = 10
-	var city_button := Art.button(bar, "city", Vector2(12, 16), Vector2(24, 24), ui._switch.bind(0),
-			ui.match_game.config.maps[0].label, true)
-	var city_caption := IconBadge.caption(city_button, str(ui.match_game.config.maps[0].label),
-			Rect2(28, 5, 76, 14), 10, IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
-	city_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var field_button := Art.button(bar, "battlefield", Vector2.ZERO, Vector2(24, 24), ui._switch.bind(1),
+	bar.add_child(city_selector)
+	city_selector.configure(ui)
+	var field_button := Art.button(bar, "battlefield", Vector2.ZERO, Vector2(24, 24), ui._switch_from_hud.bind(1),
 			"城外战场", true)
 	var field_caption := IconBadge.caption(field_button, "战场", Rect2(28, 5, 44, 14), 10,
 			IconBadge.CAPTION_LIGHT, IconBadge.OUTLINE_DARK)
@@ -557,6 +555,7 @@ func _portrait(unit: RtsUnit) -> String:
 
 
 func refresh(game: RtsMatch, units: Array[RtsUnit], building: bool, choice: String) -> void:
+	city_selector.refresh(game, town_map.map_index)
 	if commander.visible and not _commander_counts.is_empty():
 		_refresh_counts(game)
 	var field := game.active_map == 1 and game.config.has("skirmish")

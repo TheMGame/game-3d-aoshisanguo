@@ -132,6 +132,7 @@ func _capture_interface(ui: Control) -> Dictionary:
 	if ui.selected_building != null and not ui.selected_plot.is_empty():
 		plot = ui.selected_building.plots.find(ui.selected_plot)
 	return {"groups": groups, "units": ui.selected_units.map(_id), "building": _id(ui.selected_building),
+			"city_slots": ui.worker_hud.city_selector.slots.duplicate(), "city_preview": ui._city_minimap.map_index,
 			"resource": _id(ui.selected_resource), "city": ui.selected_city, "gate": ui.prop_id == ui.GATE_ID,
 			"members": ui.gate_members.map(_id), "plot": plot, "departing": _id(ui.departing),
 			"commander": ui.worker_hud.commander.visible}
@@ -677,9 +678,11 @@ func _restore_interface(ui: Control, state: Dictionary) -> void:
 	ui._choose(selection, false)
 	ui.selected_building = _resolve(state.building) as RtsStructure
 	ui.selected_resource = _resolve(state.resource) as WoodSource
+	ui.worker_hud.city_selector.restore_slots(ui.source, state.get("city_slots", []))
 	ui.selected_city = state.city
-	if state.city >= 0 and state.city < ui.source.maps.size():
-		ui._preview_city(state.city)
+	var preview: Variant = state.get("city_preview", state.city)
+	if preview is int and preview != RtsMatch.CityConnections.FIELD and ui.source.can_select_map(preview):
+		ui._preview_city(preview)
 	if state.gate:
 		ui.prop_id = ui.GATE_ID
 		for id in state.members:

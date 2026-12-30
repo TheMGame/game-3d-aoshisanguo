@@ -118,7 +118,12 @@ func _save_and_overwrite(game: Opening) -> void:
 	await _key(KEY_F2, true)
 	check(game.active_map == 1 and not _dialog_visible(), "Shift+F2 still switches to the field")
 	await _key(KEY_F3, true)
-	check(game.active_map == 2 and not _dialog_visible(), "Shift+F3 still switches to the second city")
+	check(game.active_map == 1 and not _dialog_visible(), "Shift+F3 cannot enter an undiscovered city")
+	for city in game.passages.cities:
+		if city.map == 2:
+			game.maps[1].reveal(city.center, 1)
+	await _key(KEY_F3, true)
+	check(game.active_map == 2 and not _dialog_visible(), "Shift+F3 switches to the discovered second city")
 	await _key(KEY_F1)
 	await _key(KEY_F3)
 	if not check(_dialog_visible() and not current_scene.save_dialog.saving and game.paused, "F3 opens the load list"):
