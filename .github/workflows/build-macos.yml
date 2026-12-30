@@ -1,6 +1,8 @@
 name: Build macOS
 
 on:
+  push:
+    tags: ['build-macos-*']
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -20,6 +22,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event.deleted != true
     runs-on: macos-15
     timeout-minutes: 60
     outputs:
