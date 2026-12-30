@@ -30,7 +30,7 @@ func click(target: Control, button := MOUSE_BUTTON_LEFT) -> void:
 
 
 func _run() -> void:
-	root.size = Vector2i(1600, 900)
+	root.size = Vector2i(800, 600)
 	var setup := preload("res://scenes/mvp/game_setup.tscn").instantiate() as Setup
 	var path := "user://skirmish-test-%s.cfg" % Time.get_ticks_usec()
 	setup.preferences = path
@@ -38,6 +38,13 @@ func _run() -> void:
 	current_scene = setup
 	await process_frame
 	check(setup.page == Setup.Page.MAIN and setup.menu_links.size() == 3, "Main menu")
+	check(setup.hand.icon() == setup.hand.POINT and setup.hand.icon_rect(setup.hand.icon()).size == Vector2(30, 21),
+			"Main menu uses the logical hand size at 800x600")
+	root.size = Vector2i(1600, 900)
+	await process_frame
+	var menu_hand := setup.hand.icon_rect(setup.hand.icon()).size
+	check(menu_hand == Vector2(45, 31.5) and setup.hand.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"Resizing the menu scales the hand without intercepting clicks")
 	click(setup.menu_links[1])
 	check(setup.page == Setup.Page.OPTIONS, "Game options")
 	click(setup.content.get_node("Speed"))
@@ -89,6 +96,9 @@ func _run() -> void:
 	if is_instance_valid(setup):
 		quit(1)
 		return
+	var hand: Control = current_scene.hand
+	check(hand.icon() == hand.POINT and hand.icon_rect(hand.icon()).size == menu_hand,
+			"Entering the match keeps the menu pointer size")
 	var game := current_scene.get_node("Match") as Opening
 	game.set_physics_process(false)
 	var cities: Array = Maps.missions()[0].cities

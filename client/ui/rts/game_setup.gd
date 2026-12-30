@@ -15,6 +15,7 @@ var save_dialog: SaveDialog
 var saved := ConfigFile.new()
 var sounds := preload("res://ui/rts/match_audio.gd").new()
 var canvas := Control.new()
+var hand := preload("res://ui/rts/worker_cursor.gd").new()
 var lobby := Lobby.new()
 var page := Page.MAIN
 var content: Control
@@ -56,14 +57,10 @@ func _ready() -> void:
 	resized.connect(_fit)
 	_fit()
 	_show_page(Page.MAIN)
+	hand.menu_canvas = canvas
+	hand.z_index = 1 # Stay above the load dialog added after the menu.
+	add_child(hand)
 	Look.crisp_text(self)
-	if DisplayServer.get_name() != "headless":
-		Input.set_custom_mouse_cursor(preload("res://ui/assets/worker/hand.png"))
-
-
-func _exit_tree() -> void:
-	if DisplayServer.get_name() != "headless":
-		Input.set_custom_mouse_cursor(null)
 
 
 func _fit() -> void:

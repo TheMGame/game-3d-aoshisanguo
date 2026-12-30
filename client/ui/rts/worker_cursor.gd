@@ -1,5 +1,5 @@
 extends Control
-## Draw at the logical pointer hotspot. The platform cursor stays active in menus.
+## Draw at the same logical hotspot and UI scale in menus and on the map.
 const POINT := preload("res://ui/assets/worker/hand.png")
 const REACH := preload("res://ui/assets/worker/take_open.png")
 const GRIP := preload("res://ui/assets/worker/take_closed.png")
@@ -13,6 +13,7 @@ const Clock := preload("res://scripts/rts/map/worker_clock.gd")
 const CYCLE := 0.192
 
 var controller: Control
+var menu_canvas: Control
 var target: Node3D
 var phase := 0.0
 var _click_left := 0.0
@@ -58,12 +59,20 @@ func _release() -> void:
 	hide()
 
 
-func _process(delta: float) -> void:
+func _can_draw(point: Vector2) -> bool:
+	if not get_window().has_focus():
+		return false
+	if menu_canvas != null:
+		# Let text fields keep the platform I-beam.
+		return get_viewport_rect().has_point(point) and Input.get_current_cursor_shape() == Input.CURSOR_ARROW
 	var game := controller.match_game as RtsMatch
+	return (not game.paused and not game.finished and controller.worker_hud.visible
+			and controller.play_rect().has_point(point) and get_viewport().gui_get_hovered_control() == null)
+
+
+func _process(delta: float) -> void:
 	var point := get_viewport().get_mouse_position()
-	if (game.paused or game.finished or not controller.worker_hud.visible
-			or not controller.play_rect().has_point(point) or get_viewport().gui_get_hovered_control() != null
-			or not get_window().has_focus()):
+	if not _can_draw(point):
 		if _active:
 			_release()
 		return
@@ -72,7 +81,11 @@ func _process(delta: float) -> void:
 			Input.set_custom_mouse_cursor(_blank)
 		_active = true
 		show()
-	scan(point, delta)
+	if menu_canvas == null:
+		scan(point, delta)
+	elif point != _point:
+		_point = point
+		queue_redraw()
 
 
 func invalidate_target() -> void:
@@ -229,8 +242,16 @@ func gate_caption() -> String:
 	return "修理城门" if _gate_action == RtsOrder.Kind.REPAIR else ""
 
 
+func icon_rect(hand: Texture2D) -> Rect2:
+	# The HD textures share the original pointer hotspot and logical extents.
+	var extent := Vector2(30, 21) if hand == POINT else Vector2(25, 23)
+	if hand == SWORD:
+		extent = Vector2(24, 24)
+	var canvas: Control = menu_canvas if menu_canvas != null else controller.worker_hud
+	return Rect2(_point, extent * canvas.scale.x)
+
+
 func _draw() -> void:
-	var factor: float = controller.worker_hud.scale.x
 	var hand := icon()
 	var caption := gate_caption()
 	var anchor := _point
@@ -247,6 +268,7 @@ func _draw() -> void:
 		# Keep the name just above the enemy's health bar, clear of the sword tip.
 		anchor = controller.source.camera().unproject_position(target.mine_position() + Vector3.UP * 2.45 * target.display_scale)
 	if not caption.is_empty():
+		var factor: float = controller.worker_hud.scale.x
 		var width := maxf(50, caption.length() * 12 + 14)
 		var box := Rect2(anchor - Vector2(width * 0.5, 27) * factor, Vector2(width, 24) * factor)
 		box.position.x = clampf(box.position.x, 0, size.x - box.size.x)
@@ -257,8 +279,4 @@ func _draw() -> void:
 		draw_rect(box.grow(-3 * factor), Color(0.12, 0.06, 0.02, 0.88))
 		draw_string(get_theme_default_font(), box.position + Vector2.DOWN * 17 * factor, caption,
 				HORIZONTAL_ALIGNMENT_CENTER, box.size.x, roundi(12 * factor), Color.YELLOW)
-	# The HD textures share the original pointer hotspot and logical extents.
-	var extent := Vector2(30, 21) if hand == POINT else Vector2(25, 23)
-	if hand == SWORD:
-		extent = Vector2(24, 24)
-	draw_texture_rect(hand, Rect2(_point, extent * factor), false)
+	draw_texture_rect(hand, icon_rect(hand), false)
