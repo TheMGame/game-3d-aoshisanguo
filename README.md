@@ -8,6 +8,10 @@
 
 ## 快速启动
 
+直接试玩可到 [GitHub Releases](https://github.com/TheMGame/game-3d-aoshisanguo/releases) 下载标有 **Pre-release** 的测试版。Windows x64 下载 `SanFenTianXia-win64.zip`，Mac 下载 `SanFenTianXia-macos-universal.zip`。完整解压后打开对应的 EXE 或应用。测试版未使用开发者证书签名，系统可能提示或阻止启动。
+
+从源码运行游戏时，按以下步骤操作。
+
 1. 安装 **Godot 4.7** 标准版。仓库已包含 Terrain3D 插件。
 2. 在 Godot 项目管理器中导入 [client/project.godot](client/project.godot)，等待模型和贴图首次导入完成。
 3. 按 **F5** 运行，选择 **单人游戏 → 模拟联机游戏**。填写玩家姓名，选择地图和电脑对手，点击 **开始**。
@@ -87,10 +91,30 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build\windows.ps1
 ```
 
-脚本优先使用环境变量 `GODOT_BIN`，也可在命令末尾加 `-Godot "D:\路径\Godot.exe"` 指定编辑器。导出 Windows x64 Release 后，脚本会检查启动、压缩并输出两种大小。
+脚本优先使用环境变量 `GODOT_BIN`，也可在命令末尾加 `-Godot "D:\路径\Godot.exe"` 指定编辑器。首次从 Git 克隆后可加 `-CleanImport`，在临时目录导入已跟踪的项目文件。在 Windows 上，脚本会解压成品并验证游戏启动。
 
 - 直接运行 `build/windows/SanFenTianXia.exe`，同目录的 PCK 和 DLL 需要保留。
 - 压缩包为 `build/SanFenTianXia-win64.zip`，使用时完整解压。
+
+## 打包 macOS 版
+
+在 Mac 上安装 Xcode 命令行工具、Python 3.9 或更高版本、Godot 4.7 标准版和匹配的导出模板。用 Git 克隆仓库后，在仓库根目录运行
+
+```sh
+python3 tools/build/macos.py
+```
+
+默认使用 `/Applications/Godot.app`。如果安装在其他位置，将 `GODOT_BIN` 设为应用内 `Contents/MacOS/Godot` 可执行文件的绝对路径。
+
+脚本将 `client/` 中 Git 已跟踪文件的当前内容复制到临时目录，在那里导入 Intel 和 Apple Silicon 所需的两套纹理。新增资源请先纳入 Git。脚本解压成品，检查主程序、Terrain3D 插件的双架构和应用签名，并无界面启动游戏。检查通过后生成 `build/SanFenTianXia-macos-universal.zip`，解压后打开 `SanFenTianXia.app`。
+
+## 在 GitHub Actions 上打包和发布
+
+**单独打包**　有写入权限的成员可在 Actions 选择 [Build Windows](.github/workflows/build-windows.yml) 或 [Build macOS](.github/workflows/build-macos.yml)，点击 **Run workflow** 并选择分支。两个工作流都校验 Godot 4.7.2 官方下载包，在对应系统上构建并启动测试。运行详情页的 **Artifacts** 保留 ZIP 3 天，单独打包不会创建 Release。
+
+**发布 Beta**　推送形如 `v0.1.0-beta.1` 的新标签会触发 [Release Beta](.github/workflows/release-beta.yml)。两个平台都通过后，工作流检查 ZIP 完整性，在同一个 GitHub 预发布页面提供两个安装包和 `SHA256SUMS.txt`。发布的文件不受上述 3 天保留期限制。
+
+在下载目录中，macOS 可运行 `shasum -a 256 SanFenTianXia-macos-universal.zip`，Windows PowerShell 可运行 `Get-FileHash .\SanFenTianXia-win64.zip -Algorithm SHA256`，将结果与同一版本的校验文件对照。Mac 版采用临时签名，未通过 Apple 公证。
 
 ## 项目结构
 

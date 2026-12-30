@@ -1,0 +1,47 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Godot 4.7.2 and the macOS export template
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          curl -fsSL --proto '=https' --retry 3 -o editor.zip "$base/Godot_v4.7.2-stable_macos.universal.zip"
+          curl -fsSL --proto '=https' --retry 3 -o templates.tpz "$base/Godot_v4.7.2-stable_export_templates.tpz"
+          shasum -a 256 -c - <<'SUMS'
+          c58a24e31d720be9d62f60cb5627c4e695fb72f21b0cfe1bc9ccaa9a3b3ba63e  editor.zip
+          f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  templates.tpz
+          SUMS
+          ditto -x -k editor.zip .
+          templates="$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"
+          mkdir -p "$templates"
+          unzip -p templates.tpz templates/macos.zip > "$templates/macos.zip"
+
+      - name: Export, package and smoke-test the universal app
+        env:
+          GODOT_BIN: ${{ runner.temp }}/Godot.app/Contents/MacOS/Godot
+        run: python3 tools/build/macos.py
+
+      - name: Upload the tested ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/SanFenTianXia-macos-universal.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
