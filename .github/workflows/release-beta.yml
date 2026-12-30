@@ -2,19 +2,61 @@ name: Release Beta
 
 on:
   push:
+    branches: [main]
+    paths: [.github/beta-version]
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
+      - 'v*-beta.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Beta tag to build
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Pin both platforms to the same existing tag
+        id: resolve
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="$REQUESTED_TAG"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/.github/beta-version?ref=$GITHUB_SHA")
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'tag=%s\nsha=%s\n' "$tag" "$sha" >> "$GITHUB_OUTPUT"
   windows:
+    needs: version
     uses: ./.github/workflows/build-windows.yml
+    with:
+      source_sha: ${{ needs.version.outputs.sha }}
   macos:
+    needs: version
     uses: ./.github/workflows/build-macos.yml
+    with:
+      source_sha: ${{ needs.version.outputs.sha }}
   publish:
-    needs: [windows, macos]
+    needs: [version, windows, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -45,9 +87,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          SOURCE_SHA: ${{ needs.version.outputs.sha }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$SOURCE_SHA" ]]
           cat > notes.md <<'NOTES'
           **三分天下 3D 公开测试版**
 
@@ -60,6 +104,6 @@ jobs:
 
           仅供学习和个人测试，禁止商业发行。
           NOTES
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --prerelease --latest=false --title "三分天下 3D $GITHUB_REF_NAME" \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false --title "三分天下 3D $TAG" \
             --notes-file notes.md SanFenTianXia-win64.zip SanFenTianXia-macos-universal.zip SHA256SUMS.txt

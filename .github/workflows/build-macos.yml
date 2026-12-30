@@ -3,6 +3,10 @@ name: Build macOS
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -14,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
 
       - name: Install Godot 4.7.2 and the macOS export template
