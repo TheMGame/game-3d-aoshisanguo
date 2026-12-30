@@ -75,6 +75,8 @@ var _effects: Array[Dictionary] = []
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if DisplayServer.get_name() != "headless":
+		RtsEconomy.FelledTree.prepare_meshes()
 	economy = RtsEconomy.new(self)
 	structure_completed.connect(barracks.on_completed)
 	combat = RtsCombat.new(self)
@@ -219,6 +221,8 @@ func _update_exploration() -> void:
 	for item in structures:
 		if item.side != 0 and not item.destroyed:
 			item.visible = maps[item.map_index].is_explored(item.position)
+			if item.kind == "shipyard" and is_instance_valid(item.pier):
+				item.pier.visible = maps[1].is_explored(item.pier.position)
 
 
 func _tick_city(delta: float, step := -1) -> void:
@@ -429,6 +433,31 @@ func command(unit: RtsUnit, order: RtsOrder, queue_order := false, side := 0) ->
 		return false
 	if order.map_index < 0 or order.map_index >= maps.size() or not order.point.is_finite():
 		return false
+	if order.kind == RtsOrder.Kind.PATROL:
+		if not config.has("skirmish") or not unit.can_patrol() or unit.map_index != order.map_index or order.target != null:
+			return false
+		var region := maps[order.map_index]
+		var cell := region.world_to_cell(order.point)
+		if not region.is_open(cell) or region.route(unit.position, cell).is_empty():
+			return false
+		order.point = region.cell_center(cell)
+		if queue_order and not unit.orders.is_empty():
+			var last := unit.orders.back() as RtsOrder
+			if last.map_index != order.map_index:
+				return false
+			if last.kind == RtsOrder.Kind.PATROL:
+				# Insert before the return leg, preserving the current walk.
+				if last.patrol_home > 0:
+					last.patrol_path.insert(last.patrol_home - 1, order.point)
+					last.patrol_home += 1
+				else:
+					last.patrol_path.append(order.point)
+				return true
+		elif region.world_to_cell(unit.position) == cell:
+			return false
+		else:
+			order.patrol_path.append(unit.position)
+			order.patrol_home = 1
 	if order.kind == RtsOrder.Kind.TRAIN and not barracks.accepts(unit, order):
 		return false
 	if order.kind in [RtsOrder.Kind.GATHER, RtsOrder.Kind.FARM, RtsOrder.Kind.WORKSHOP, RtsOrder.Kind.BUILD, RtsOrder.Kind.REPAIR,
@@ -744,6 +773,7 @@ func spawn_unit(kind: String, side: int, index: int, point: Vector3, person_id :
 	unit.position = point if unit.is_ship() else _arrival_position(region, index, point, unit)
 	region.add_child(unit)
 	units.append(unit)
+	combat.targets.track(unit, units.size() - 1)
 	return unit
 
 
@@ -1012,7 +1042,7 @@ func _tick_unit(unit: RtsUnit, delta: float) -> void:
 		_travel(unit, unit.orders[0], delta)
 		return
 	if unit.orders.is_empty():
-		if (unit.kind == "general" or unit.kind in RtsUnit.SOLDIERS or unit.commander != null) and combat.idle_command(unit, delta):
+		if (unit.has_stances() or unit.commander != null) and combat.idle_command(unit, delta):
 			return
 		if unit.kind == "worker" or not combat.opportunistic_attack(unit, delta):
 			unit.intent = "闲置"
@@ -1020,6 +1050,8 @@ func _tick_unit(unit: RtsUnit, delta: float) -> void:
 		return
 	var order := unit.orders[0]
 	match order.kind:
+		RtsOrder.Kind.PATROL:
+			combat.patrol(unit, order, delta)
 		RtsOrder.Kind.MOVE, RtsOrder.Kind.ATTACK_MOVE:
 			if order.kind == RtsOrder.Kind.ATTACK_MOVE and combat.opportunistic_attack(unit, delta):
 				return

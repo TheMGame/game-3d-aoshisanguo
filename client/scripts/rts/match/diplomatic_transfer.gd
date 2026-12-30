@@ -19,15 +19,16 @@ static func gold(game, side: int) -> int:
 	return game.stocks[city].count("gold") if city >= 0 else 0
 
 
-static func pay(game, from: int, to: int, amount: int) -> void:
-	if from == 0:
-		game.treasury -= amount
-	else:
-		game.stocks[capital(game, from)].add("gold", -amount)
-	if to == 0:
+static func adjust(game, side: int, amount: int) -> void:
+	if side == 0:
 		game.treasury += amount
 	else:
-		game.stocks[capital(game, to)].add("gold", amount)
+		game.stocks[capital(game, side)].add("gold", amount)
+
+
+static func pay(game, from: int, to: int, amount: int) -> void:
+	adjust(game, from, -amount)
+	adjust(game, to, amount)
 
 
 static func withdraw(game, a: int, b: int) -> void:
@@ -51,9 +52,25 @@ static func withdraw(game, a: int, b: int) -> void:
 static func soldiers(game, side: int) -> Array[RtsUnit]:
 	var result: Array[RtsUnit] = []
 	for unit: RtsUnit in game.units:
-		if unit.side == side and unit.kind in RtsUnit.SOLDIERS and unit.on_ground() and unit.summon_id < 0 \
-				and unit.aboard == null and unit.mount == null and unit.flight <= 0 and unit.magic.pending.is_empty() \
-				and not unit.magic.locked() and not unit.magic.anchored() and not unit.magic.controlled():
+		if unit.side == side and unit.kind in RtsUnit.SOLDIERS and _free(unit):
+			result.append(unit)
+	return result
+
+
+static func _free(unit: RtsUnit) -> bool:
+	return unit.on_ground() and unit.summon_id < 0 and not unit.deployed and unit.passengers.is_empty() \
+			and unit.aboard == null and unit.mount == null and unit.flight <= 0 and unit.magic.pending.is_empty() \
+			and not unit.magic.locked() and not unit.magic.anchored() and not unit.magic.controlled()
+
+
+# 5952BF / 461140 sends the selected squad, excluding workers, heroes
+# and kite carts. Only independent land units can march to a court here.
+static func available_group(game, group: Array) -> Array[RtsUnit]:
+	var result: Array[RtsUnit] = []
+	for unit in group:
+		if not is_instance_valid(unit) or not unit is RtsUnit or unit.side != 0 or unit not in game.units or unit in result:
+			continue
+		if (unit.kind in RtsUnit.SOLDIERS or unit.kind in RtsUnit.ENGINES) and unit.kind != "kite_cart" and _free(unit):
 			result.append(unit)
 	return result
 
@@ -72,17 +89,24 @@ static func _switch(game, unit: RtsUnit, owner: int, city: int) -> void:
 
 
 static func aid(game, donor: int, owner: int) -> int:
-	var city := capital(game, owner)
-	var site: RtsStructure = game.first_building("office", city, owner)
 	var group := soldiers(game, donor)
 	if group.is_empty():
 		return 0
 	var count := mini(3, maxi(1, floori(group.size() / 2.0)))
-	for unit in group.slice(0, count):
+	return send_group(game, donor, owner, group.slice(0, count))
+
+
+static func send_group(game, donor: int, owner: int, group: Array[RtsUnit]) -> int:
+	var city := capital(game, owner)
+	var site: RtsStructure = game.first_building("office", city, owner)
+	for unit in group:
 		_switch(game, unit, owner, city)
 		game.command(unit, RtsOrder.new(RtsOrder.Kind.MOVE, city, site.position), false, owner)
+	for unit: RtsUnit in game.units:
+		if unit.side == donor and unit.commander in group:
+			unit.commander = null
 	withdraw(game, owner, donor)
-	return count
+	return group.size()
 
 
 static func annex(game, former: int, owner: int) -> void:

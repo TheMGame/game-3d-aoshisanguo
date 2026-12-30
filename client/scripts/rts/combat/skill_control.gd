@@ -63,19 +63,7 @@ static func _valid(game: RtsMatch, unit: RtsUnit, other: RtsUnit, mode: int, hol
 		return false
 	if (other.on_wall() or other.is_ship()) and unit.kind not in RtsUnit.RANGED:
 		return false
-	if not hold:
-		return true
-	var distance := sqrt(_distance_squared(unit, other))
-	var reach := float(unit.data.range)
-	if unit.kind not in RtsUnit.RANGED:
-		reach = maxf(reach, unit.collision_radius() + other.collision_radius() + 0.04)
-	if distance > reach or distance < float(unit.data.get("min_range", 0)):
-		return false
-	if other.on_wall():
-		return game.combat._clear_to_wall(unit.position, other)
-	var map := game.maps[unit.map_index]
-	return map.clear_shot(unit.position, other.position + Vector3.UP,
-			Rect2i(map.world_to_cell(other.position), Vector2i.ONE), [], other.is_ship())
+	return not hold or game.combat.can_strike_in_place(unit, other)
 
 
 static func movable(caster: RtsUnit, unit: RtsUnit) -> bool:

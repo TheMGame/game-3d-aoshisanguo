@@ -33,13 +33,16 @@ static func valid(general: bool, level: int, xp: int) -> bool:
 	return xp == ceiling if level == max_level(general) else xp <= ceiling
 
 
-## Only call for a confirmed hostile kill. 5ED120 and 602997.
-static func award(killer_kind: String, victim_kind: String) -> int:
+## 5ED16A / 60298A. A soldier can turn against its own side while
+## bewitched. A non-hostile kill has a separate, much smaller award.
+static func award(killer_kind: String, victim_kind: String, hostile := true) -> int:
 	if killer_kind != "general" and killer_kind not in SOLDIERS:
 		return 0
 	if victim_kind == "general":
-		return 20
+		return 20 if hostile else 1
 	if victim_kind in SOLDIERS:
+		if not hostile:
+			return 1 if killer_kind == "general" else 3
 		return 10 if killer_kind == "general" else 20
 	return 0
 

@@ -3,8 +3,14 @@ extends SceneTree
 const DT := 0.024
 const NONE := Vector2i(-1, -1)
 class Map extends RtsRegion:
+	var route_calls := 0
+
 	func ground_position(point: Vector3) -> Vector3:
 		return point
+
+	func route(origin: Vector3, destination: Vector2i) -> Array[Vector2i]:
+		route_calls += 1
+		return super.route(origin, destination)
 
 class Walker extends RtsUnit:
 	func play(_action: String, _period := 0.0, _offset := 0.0) -> void:
@@ -95,7 +101,33 @@ func check(ok: bool, label: String) -> void:
 		failed += 1
 
 
+func _rally_slots() -> void:
+	var flag := Vector2i(20, 20)
+	_unit(20, 20)
+	var first := _unit(20, 30)
+	var second := _unit(20, 32)
+	_index()
+	region.route_calls = 0
+	# The closest free cell is near the end of the scan.
+	var slot := region.crowd.destination(first, region, flag)
+	check(slot == Vector2i(20, 21) and region.route_calls == 1, "One path query for the nearest rally slot")
+	check(region.crowd.destination(first, region, flag) == slot and region.route_calls == 1, "Reuse a reserved slot")
+	check(region.crowd.destination(second, region, flag) == Vector2i(19, 21), "Skip reserved slot and break ties by x")
+	_clear()
+	_unit(20, 20)
+	var walker := _unit(30, 30)
+	# Leave the nearest cell open but seal all four approaches.
+	for direction: Vector2i in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+		region.path_grid.set_point_solid(Vector2i(21, 21) + direction)
+	_index()
+	region.route_calls = 0
+	slot = region.crowd.destination(walker, region, flag)
+	check(slot == Vector2i(21, 19) and region.route_calls == 2, "Skip a sealed slot and break ties by y")
+	_clear()
+
+
 func _cases() -> void:
+	_rally_slots()
 	var one := _unit(10, 10, "worker")
 	var two := _unit(10, 10, "worker")
 	for i in 15:

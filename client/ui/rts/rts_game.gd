@@ -106,6 +106,23 @@ func _process(delta: float) -> void:
 	_refresh_text()
 	if not match_game.paused and not match_game.finished:
 		_pan(delta)
+	if DisplayServer.get_name() != "headless":
+		_update_troop_animations()
+
+
+func _update_troop_animations() -> void:
+	var cam := match_game.camera()
+	var frame := cam.get_viewport().get_visible_rect()
+	var pixels := frame.size.y if cam.keep_aspect == Camera3D.KEEP_HEIGHT else frame.size.x
+	# Include the rider, weapons and cast shadow before the feet enter the view.
+	var margin := 5.0 * pixels / cam.size
+	for unit in match_game.units:
+		if unit.kind not in RtsUnit.SOLDIERS and unit.kind not in ["general", "commander"]:
+			continue
+		var shown := unit.map_index == match_game.active_map and unit.is_visible_in_tree()
+		if shown and cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
+			shown = frame.grow(margin * unit.display_scale).has_point(cam.unproject_position(unit.global_position))
+		unit.set_loop_visible(shown)
 
 
 func _exit_tree() -> void:
@@ -880,6 +897,8 @@ func _announce(message: String) -> void:
 
 
 func _build_ui() -> void:
+	# Most icon textures are several times larger than their original HUD slots.
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_overlay = RtsMapView.new()
 	_overlay.match_game = match_game
 	_overlay.controller = self
@@ -1311,8 +1330,8 @@ func _refresh_portraits() -> void:
 		var path := "portraits/" + ("commander" if unit.kind == "general" else unit.kind)
 		if unit.kind in RtsUnit.ELITES:
 			path = "opening/%s_card" % unit.kind
-		elif unit.kind == "ballista":
-			path = "worker/ballista"
+		elif unit.kind in RtsUnit.ARTILLERY:
+			path = "arsenal/" + unit.kind
 		portrait.texture = _asset(path)
 		portrait.position = Vector2(4, 2)
 		var meter := _meter(card)

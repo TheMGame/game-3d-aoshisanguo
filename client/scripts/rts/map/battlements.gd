@@ -92,9 +92,11 @@ func _init(game: RtsMatch, gate: CityGate, wall: CityWall, inside: Vector3) -> v
 		var mesh := root.get_node_or_null("Wall") as MeshInstance3D
 		if mesh != null and mesh.has_meta("deck_length"):
 			var length: float = mesh.get_meta("deck_length")
-			spans.append({"mesh": mesh, "a": mesh.to_global(Vector3(length, DECK, 0)),
+			# The angled cut at the map edge can reach past the centre of the end face.
+			var start := mesh.get_aabb().position.x if mesh.has_meta("beyond_tower") else 0.0
+			spans.append({"mesh": mesh, "start": start, "a": mesh.to_global(Vector3(length, DECK, 0)),
 					"b": mesh.to_global(Vector3(0, DECK, 0))})
-			_block_ground(mesh, Rect2(-0.1, -WallJoint.HALF_BASE, length + 0.2, 2 * WallJoint.HALF_BASE), true)
+			_block_ground(mesh, Rect2(start - 0.1, -WallJoint.HALF_BASE, length - start + 0.2, 2 * WallJoint.HALF_BASE), true)
 		var tower := root.get_node_or_null("Tower") as Node3D
 		if tower != null:
 			towers.append(tower)
@@ -152,7 +154,12 @@ func _build_side(spans: Array[Dictionary], east: bool, color: Color) -> void:
 	if east:
 		# The last two metres of the right shoulder belong to gate.glb.
 		walk.add_point(_gate.to_global(Vector3(CityGate.RIGHT_WALK_X, DECK, 0)))
+	var extension := {}
 	for span in spans:
+		# Site the ramps between the original towers, before extending the walk to the edge.
+		if span.mesh.has_meta("beyond_tower"):
+			extension = span
+			continue
 		# A gap between consecutive sockets is the floor of a watchtower.
 		if walk.point_count == 0 or walk.get_point_position(walk.point_count - 1).distance_to(span.a) > 0.1:
 			walk.add_point(span.a)
@@ -176,8 +183,8 @@ func _build_side(spans: Array[Dictionary], east: bool, color: Color) -> void:
 		if entries.is_empty():
 			for span in spans:
 				var mesh: Node3D = span.mesh
-				var size := Vector3(mesh.get_meta("deck_length"), DECK + 0.65, HALF_WIDTH * 2)
-				_add_hit(mesh, mesh.global_transform, AABB(Vector3(0, 0, -HALF_WIDTH), size), wings.size())
+				var size := Vector3(mesh.get_meta("deck_length") - span.start, DECK + 0.65, HALF_WIDTH * 2)
+				_add_hit(mesh, mesh.global_transform, AABB(Vector3(span.start, 0, -HALF_WIDTH), size), wings.size())
 			if east:
 				_add_hit(spans[0].mesh, _gate.global_transform, AABB(Vector3(CityGate.RIGHT_WALK_X, 0, -HALF_WIDTH),
 						Vector3(CityGate.RIGHT_JOIN.x - CityGate.RIGHT_WALK_X, DECK + 0.65, HALF_WIDTH * 2)), wings.size())
@@ -187,6 +194,10 @@ func _build_side(spans: Array[Dictionary], east: bool, color: Color) -> void:
 		limit = (length - wing.landing if east else wing.landing) - Causeway.LANDING - 1.0
 	if entries.is_empty():
 		return
+	if not extension.is_empty():
+		walk.add_point(extension.a)
+		walk.add_point(extension.b)
+		length = walk.get_baked_length()
 	var previous := -INF
 	for i in floori(length / POST_SPACING):
 		var from_gate := (i + 0.5) * POST_SPACING

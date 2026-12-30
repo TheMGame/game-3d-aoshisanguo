@@ -23,7 +23,9 @@ var hint: Label
 var cards := {}
 var _last_level := 0
 var _last_month := -1
+var _last_week := -1
 var _last_envoy := -1
+var _sync_gift: Callable
 var _partner := 1
 var _confirm_annex := false
 
@@ -79,6 +81,7 @@ func _button(parent: Control, text: String, action: Callable, width: int, textur
 
 func _open(title: String, mode: String) -> void:
 	ui._set_mode("")
+	_sync_gift = Callable()
 	page = mode
 	add_theme_stylebox_override("panel", Book.paper() if mode == "skills" else _surface("#221a15f8", "#c19556", 12))
 	queue_redraw()
@@ -129,8 +132,10 @@ func _process(_delta: float) -> void:
 		if hero.combat_level != _last_level:
 			open_skills(hero)
 		_sync_skills()
-	elif page == "treaties" and (game.diplomacy.month(game) != _last_month or game.diplomacy.revision != _last_envoy):
+	elif page == "treaties" and (game.diplomacy.week(game) != _last_week or game.diplomacy.revision != _last_envoy):
 		open_treaties()
+	elif page == "treaties" and _sync_gift.is_valid():
+		_sync_gift.call()
 	var area: Rect2 = ui.play_rect()
 	var zoom := minf(1.0, minf((area.size.x - 24) / size.x, (area.size.y - 24) / size.y))
 	scale = Vector2.ONE * maxf(0.5, zoom)
@@ -148,13 +153,15 @@ func open_stances() -> void:
 
 
 func choose_stance(value: int) -> void:
-	if game.paused or game.finished:
+	if game.paused or game.finished or value not in RtsUnit.Stance.values():
 		return
+	var accepted := false
 	for unit: RtsUnit in ui.selected_units:
-		if unit.side == 0 and unit.alive and not unit.in_training:
+		if unit.side == 0 and unit.alive and not unit.in_training and unit.has_stances():
 			unit.set_stance(value)
+			accepted = accepted or unit.stance == value
 	ui._state_key = ""
-	game.notice.emit("作战姿态已切换为" + STANCES[value])
+	game.notice.emit("作战姿态已切换为" + STANCES[value] if accepted else "所选部队当前无法切换作战姿态。")
 	hide()
 
 
@@ -323,12 +330,13 @@ func _relations(side: int, confirming := false) -> void:
 	_open("外交　势力往来", "treaties")
 	var dip := game.diplomacy
 	_last_month = dip.month(game)
+	_last_week = dip.week(game)
 	_last_envoy = dip.revision
 	_partner = side
 	_confirm_annex = confirming
 	var change: bool = game.config.skirmish.diplomacy
-	summary.text = "第 %d 月　国库 %d 金　军力 %d　%s" % [_last_month + 1, game.treasury, dip.strength(game, 0),
-			("本月已出使" if dip.last_month == _last_month else "本月可出使一次") if change else "外交固定"]
+	summary.text = "%d月第%d周　国库 %d 金　军力 %d　%s" % [_last_month + 1, _last_week % 4 + 1, game.treasury, dip.strength(game, 0),
+			("本周已出使" if dip.sent(game, 0) else "本周可出使一次") if change else "外交固定"]
 	var row: HBoxContainer
 	for i in range(1, game.config.skirmish.ai + 1):
 		if (i - 1) % 4 == 0:
@@ -343,7 +351,7 @@ func _relations(side: int, confirming := false) -> void:
 		if i == side:
 			tab.add_theme_stylebox_override("normal", _surface("#694528", "#d4a34d", 4))
 	var partner := dip.name_for(game, side)
-	var info := "%s　军力 %d" % [partner, dip.strength(game, side)]
+	var info := "%s　军力 %d　友好度 %d" % [partner, dip.strength(game, side), dip.friendship(0, side)]
 	for i in range(1, game.config.skirmish.ai + 1):
 		if i != side and dip.active(game, i) and not game.hostile(side, i):
 			info += "　%s%s" % [dip.name_for(game, i), dip.NAMES[dip.relation(side, i)]]
@@ -375,23 +383,110 @@ func _relations(side: int, confirming := false) -> void:
 		_offer(row, side, "annex")
 	if dip.can_share_victory(game):
 		_button(row, "会盟共胜", dip.share_victory.bind(game), 94)
+	if status == "ally":
+		_aid_controls(side)
+	if dip.active(game, side) and game.config.skirmish.ai > 1:
+		_intrigue_controls(side)
 	var money := HBoxContainer.new()
 	rows.add_child(money)
-	money.add_child(_label("贡金　"))
+	# 596A7F..596ACB creates a 0..1900 slider at 400. Both its
+	# displayed value and the amount in the outgoing offer add 100.
 	var amount := SpinBox.new()
-	amount.min_value = 1
-	amount.max_value = maxi(1, maxi(game.treasury, dip.Transfer.gold(game, side)))
-	amount.value = mini(100, maxi(1, game.treasury))
-	amount.custom_minimum_size.x = 110
+	amount.min_value = 100
+	amount.max_value = dip.GIFT_LIMIT
+	amount.value = 500
+	amount.custom_minimum_size.x = 92
 	money.add_child(amount)
-	for action in ["gift", "tribute"]:
-		var button := _button(money, dip.ACTIONS[action], _negotiate.bind(side, action, amount), 88, _pact_icon(action))
-		button.disabled = not dip.blocked(game, side).is_empty()
-		button.tooltip_text = "向对方支付贡金" if action == "gift" else "要求对方支付贡金，须有两倍军力"
-	rows.add_child(_label("议和与结盟按标价支付。出使被拒也计次数，答复来使不计。", IVORY, 13))
+	var give := _button(money, "进贡", _negotiate.bind(side, "gift", amount), 78, _pact_icon("gift"))
+	give.tooltip_text = "进贡100至2000金。余额不足时按现有国库支付。"
+	var preview := _label("", GOLD, 13)
+	money.add_child(preview)
+	var demand := SpinBox.new()
+	demand.min_value = 1
+	demand.max_value = maxi(1, dip.Transfer.gold(game, side))
+	demand.value = 100
+	demand.custom_minimum_size.x = 92
+	money.add_child(demand)
+	var ask := _button(money, "索贡", _negotiate.bind(side, "tribute", demand), 78, _pact_icon("tribute"))
+	ask.tooltip_text = "要求对方支付贡金，须有两倍军力。"
+	var travelling := _label("", GOLD, 13)
+	rows.add_child(travelling)
+	_sync_gift = func() -> void:
+		var paid := mini(game.treasury, int(amount.value))
+		preview.text = "实付%d金 · 友好度%d" % [paid, dip.gift_preview(game, 0, side, paid)]
+		var blocked := not dip.blocked(game, side).is_empty()
+		give.disabled = blocked or paid <= 0
+		var purse := dip.Transfer.gold(game, side)
+		demand.max_value = maxi(1, purse)
+		ask.disabled = blocked or purse <= 0
+		var messages := PackedStringArray()
+		var step := roundi(game.elapsed / game.STEP_SECONDS)
+		for mission: Dictionary in dip.envoys:
+			if mission.sender != 0:
+				continue
+			var act: String = dip.ACTIONS.get(mission.action, "离间")
+			if mission.action == "gift":
+				act += "%d金" % mission.amount
+			elif mission.action == "intrigue":
+				act += "与" + dip.name_for(game, mission.other) + "的关系"
+			var remaining := ceili((dip.arrival(mission) - step) * game.STEP_SECONDS)
+			messages.append("使者在途　%s · %s　约%d秒后抵达" % [dip.name_for(game, mission.target), act, remaining])
+		travelling.visible = not messages.is_empty()
+		travelling.text = "\n".join(messages)
+	amount.value_changed.connect(_sync_gift.unbind(1))
+	_sync_gift.call()
+	rows.add_child(_label("电脑结盟需友好度%d，结盟免费。出使被拒也计次数，答复来使不计。" % dip.ALLIANCE_MIN, IVORY, 13))
 	hint = _label(dip.message if not dip.message.is_empty() else "中立停止交战。同盟可求援，存续各方相互结盟可共同获胜。", GOLD, 13)
 	rows.add_child(hint)
 	reset_size()
+
+
+func _intrigue_controls(side: int) -> void:
+	var dip := game.diplomacy
+	var choices := OptionButton.new()
+	for other in range(1, game.config.skirmish.ai + 1):
+		if other != side and dip.active(game, other):
+			choices.add_item("%s · 友好度%d" % [dip.name_for(game, other), dip.friendship(side, other)], other)
+	if choices.item_count == 0:
+		choices.free()
+		return
+	var row := HBoxContainer.new()
+	rows.add_child(row)
+	row.add_child(_label("%s与" % dip.name_for(game, side)))
+	row.add_child(choices)
+	var button := _button(row, "离间", _intrigue.bind(side, choices), 68)
+	button.disabled = not dip.blocked(game, side).is_empty()
+	button.tooltip_text = "消耗本周出使机会，成功时双方友好度降低%d。降至%d或以下，电脑会在次日解盟。" % [dip.INTRIGUE_LOSS, dip.WAR_MAX]
+
+
+func _intrigue(side: int, choices: OptionButton) -> void:
+	game.diplomacy.dispatch(game, 0, side, "intrigue", 0, choices.get_selected_id())
+	_relations(side)
+
+
+func _aid_controls(side: int) -> void:
+	var row := HBoxContainer.new()
+	rows.add_child(row)
+	var groups := OptionButton.new()
+	row.add_child(groups)
+	for index in 10:
+		var members := game.diplomacy.Transfer.available_group(game, ui.groups.get(index, []))
+		if not members.is_empty():
+			groups.add_item("%d号编队 · %d个单位" % [index, members.size()], index)
+	if groups.item_count == 0:
+		groups.hide()
+		row.add_child(_label("用 Ctrl + 数字键保存军士或器械编队后可派出援军。", IVORY, 13))
+		return
+	var button := _button(row, "派出援军", _send_aid.bind(side, groups), 108, _pact_icon("aid"))
+	button.disabled = not game.diplomacy.blocked(game, side).is_empty()
+	button.tooltip_text = "将编队中可独立行军的步兵和器械永久移交给盟友。武将、民夫、天神车不随行。"
+	row.add_child(_label("兵权归盟友，不占出使次数。", GOLD, 13))
+
+
+func _send_aid(side: int, choices: OptionButton) -> void:
+	if game.diplomacy.send_aid(game, side, ui.groups.get(choices.get_selected_id(), [])):
+		ui._prune_selection()
+	_relations(side)
 
 
 func _pact_icon(action: String) -> Texture2D:
@@ -412,11 +507,15 @@ func _offer(row: HBoxContainer, side: int, action: String, label := "") -> void:
 	button.tooltip_text = why if not why.is_empty() else {
 			"aid": "请求盟友移交最多三名步兵，盟军须有至少三名可调步兵",
 			"annex": "要求盟友归附，须有两倍军力", "war": "立即恢复交战",
-			"truce": "双方停止交战，城市仍各自独立", "alliance": "双方停止交战并可互相支援"}[action]
+			"truce": "双方停止交战，城市仍各自独立", "alliance": "友好度达到%d时电脑同意。所有存续势力互盟即共同获胜。" % dip.ALLIANCE_MIN}[action]
 
 
 func _negotiate(side: int, action: String, input: SpinBox, amount := 0) -> void:
-	game.diplomacy.propose(game, 0, side, action, int(input.value) if input != null else amount)
+	if input != null:
+		amount = int(input.value)
+		if action == "gift":
+			amount = mini(amount, game.treasury)
+	game.diplomacy.dispatch(game, 0, side, action, amount)
 	if not game.finished:
 		_relations(side)
 

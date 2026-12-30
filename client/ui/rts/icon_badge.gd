@@ -11,9 +11,9 @@ const CAPTION_DARK := Color("#2a1409")
 const CAPTION_LIGHT := Color("#fff0c8")
 const CAPTION_GLOW := Color("#f4e0a8")
 const OUTLINE_DARK := Color("#1a100b")
-const BAND_BG := Color("#120b07dc")
-const BAND_EDGE := Color("#c9973fb0")
-const OVERLAY := Rect2(1, 22, 33, 12)
+const BAND_BG := Color("#120b078f")
+const BAND_EDGE := Color("#c9973f60")
+const OVERLAY := Rect2(1, 21, 33, 13)
 
 
 static func badge(button: Button, key: String, at := Vector2(1, 1), height := 12.0, font_size := 9) -> Control:
@@ -62,14 +62,11 @@ static func caption(button: Button, text: String, rect := Rect2(0, 35, 35, 11), 
 		item.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		item.clip_text = true
-		button.add_child(item)
-	item.text = text
-	item.position = rect.position
-	var font := item.get_theme_default_font()
+	var font := button.get_theme_default_font()
 	while font_size > 7 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > rect.size.x:
 		font_size -= 1
 	item.add_theme_font_size_override("font_size", font_size)
-	item.size = rect.size
+	item.text = text
 	item.add_theme_color_override("font_color", color)
 	item.add_theme_color_override("font_outline_color", outline)
 	item.add_theme_constant_override("outline_size", 1 if band else 2)
@@ -86,6 +83,13 @@ static func caption(button: Button, text: String, rect := Rect2(0, 35, 35, 11), 
 		item.add_theme_stylebox_override("normal", box)
 	else:
 		item.remove_theme_stylebox_override("normal")
+	# Let the label measure the final font before it gets its first minimum size.
+	if item.get_parent() == null:
+		button.add_child(item)
+	item.size = rect.size
+	item.position = rect.position
+	if band:
+		item.position.y = rect.end.y - item.size.y
 	return item
 
 
@@ -93,7 +97,7 @@ static func decorate(button: Button, key: String, text: String, label_rect := OV
 		font_size := 9, band := true) -> void:
 	button.set_meta("hotkey", key)
 	button.set_meta("short_label", text)
-	badge(button, key)
+	badge(button, key, Vector2(1, 1), 10.0, 8)
 	if text.is_empty():
 		return
 	var item := caption(button, text, label_rect, font_size, CAPTION_LIGHT, OUTLINE_DARK, band)

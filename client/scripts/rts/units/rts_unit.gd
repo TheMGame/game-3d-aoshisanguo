@@ -1,6 +1,8 @@
 class_name RtsUnit
 extends Node3D
 
+signal target_location_changed
+
 const Occlusion := preload("res://scripts/rts/map/structure_occlusion.gd")
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
 const WorkerLoad := preload("res://scripts/rts/units/worker_load.gd")
@@ -27,6 +29,12 @@ const RAMP_LAYER := 1 << 19
 # Contact poses in the 30 fps melee clips. The axe's second swing ends the attack.
 const CONTACT_FRAME := {"swordsman": 17, "spearman": 25, "axeman": 13, "gold_spearman": 12,
 		"warrior": 8, "mystic": 8, "defender": 15, "strategist": 17}
+# 607D9F / 5F1530 start group 49 on foot or 57 mounted. Only the
+# mystic chooses among three gestures, spaced sixteen groups apart.
+const CAST_CLIPS := {"warrior": ["spear_lift"], "defender": ["blade_raise"],
+		"mystic": ["staff_invoke", "staff_sweep", "staff_salute"], "strategist": ["sword_raise"]}
+# 4CCE50 releases on entering the last pose, not on finishing it.
+const CAST_FRAME := {"warrior": 18, "defender": 12, "mystic": 30, "strategist": 12}
 
 enum Walk { BLOCKED, MOVING, ARRIVED }
 
@@ -39,10 +47,19 @@ var passengers: Array[RtsUnit] = []
 var aboard: RtsUnit
 var warhorse := false
 var mount: RtsUnit
+var pack_horses: Array[RtsUnit] = []
+var pack_leader: RtsUnit
+var pack_goods := ""
 var _pack: CharacterModel
 var kind: String
-var side: int
-var map_index: int
+var side: int:
+	set(value):
+		side = value
+		target_location_changed.emit()
+var map_index: int:
+	set(value):
+		map_index = value
+		target_location_changed.emit()
 var data: Dictionary
 var health: float
 var _base_stats: Dictionary
@@ -156,6 +173,8 @@ var crowd_phase := -1
 var crowd_stuck := 0
 var crowd_last := Vector2.INF
 var crowd_clock := -1
+const StonePorter := preload("res://scripts/rts/units/stone_porter.gd")
+var stone_pose: StonePorter
 var _model: CharacterModel
 var _capture_meshes: Array[Node] = []
 var _shadows: Array[MeshInstance3D] = []
@@ -266,6 +285,11 @@ func spend_stamina(amount: int) -> bool:
 
 func is_ship() -> bool:
 	return kind in ["reed_ship", "tower_ship"]
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
+		target_location_changed.emit()
 
 
 func on_ground() -> bool:
@@ -652,10 +676,20 @@ func gain_labor(amount: int) -> void:
 	labor_xp = int(updated["experience"])
 
 
+func can_patrol() -> bool:
+	return (kind == "general" or kind in SOLDIERS) and summon_id < 0 and on_ground() and aboard == null \
+			and not magic.controlled() and not magic.anchored() and not magic.locked()
+
+
+func has_stances() -> bool:
+	# 49CE84 and 49CF80 include classes 108, 109 and 111.
+	return kind == "general" or kind in SOLDIERS or kind in ARTILLERY
+
+
 func set_stance(value: Stance) -> void:
 	if magic.controlled() or magic.anchored() or magic.locked():
 		return
-	if kind != "general" and kind not in SOLDIERS:
+	if not has_stances():
 		return
 	stance = value
 	guard_origin = position
@@ -732,7 +766,8 @@ func enter_facility(building: RtsStructure, slot: int, delta: float, seen: bool)
 func pace() -> int:
 	# 444420 adds the faction's movement research before the load penalty.
 	var amount := int(data.get("speed", 3)) + worker_modifier(0)
-	return maxi(1, amount - int(cargo_material > 0 or cargo_food > 0))
+	var stone := stone_pose != null and stone_pose.amount > 0 and not orders.is_empty() and orders[0].kind == RtsOrder.Kind.STATUE
+	return maxi(1, amount - int(cargo_material > 0 or cargo_food > 0 or stone))
 
 
 func travel_speed(diagonal := false) -> float:
@@ -862,6 +897,11 @@ func finish_order() -> void:
 
 
 func reset_path() -> void:
+	if stone_pose != null:
+		stone_pose.cancel_action()
+		if stone_pose.amount == 0 and stone_pose.recover <= 0.0:
+			stone_pose.release(self)
+			stone_pose = null
 	work_retry_at = 0.0
 	contact_target = null
 	move_slot = Vector2i(-1, -1)
@@ -890,16 +930,38 @@ func advance_worker_motion(delta: float) -> void:
 	var player := _model.anim
 	if player == null or player.callback_mode_process != AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
 		return
+	if stone_pose != null:
+		stone_pose.before_advance(_model.skeleton)
 	player.advance(delta)
+	if stone_pose != null:
+		stone_pose.animate(_model, delta)
+		if stone_pose.amount == 0 and stone_pose.recover <= 0.0 and stone_pose.finished():
+			stone_pose.release(self)
+			stone_pose = null
 	if _lowering >= 0.0 and _load_visual != null and _model.current_action.contains("dropoff"):
 		_load_visual.lower(_model, _lowering)
 	if _model.current_action in ["chop_tree_2", "shovel_swing"]:
 		gather_impact(_model.current_action == "chop_tree_2")
 
 
+func set_loop_visible(shown: bool) -> void:
+	# Only suspend visual loops. Attacks, spell windups and manually sampled
+	# poses must still work while a unit is outside the camera or on another map.
+	var player := _model.anim
+	if player == null:
+		return
+	var skip := not shown and alive and _model.current_action in ["idle", "walk", "mounted_idle", "mounted_walk"] \
+			and player.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+	var mode := Node.PROCESS_MODE_DISABLED if skip else Node.PROCESS_MODE_INHERIT
+	if player.process_mode != mode:
+		player.process_mode = mode
+
+
 func play(action: String, period := 0.0, offset := 0.0) -> void:
 	if action != "shoot":
 		cancel_bow()
+	if action == "walk" and stone_pose != null and stone_pose.amount > 0:
+		action = "carry_walk"
 	var name_to_play := action
 	if _model.anim == null:
 		return
@@ -912,11 +974,13 @@ func play(action: String, period := 0.0, offset := 0.0) -> void:
 			name_to_play = "mounted_" + action
 	if not _model.anim.has_animation(name_to_play):
 		name_to_play = "idle"
-	if name_to_play in ["idle", "mounted_idle"] and _model.current_action in ["attack", "mounted_attack"] and kind not in RANGED \
-			and _model.anim.is_playing() and cooldown > 0.0 \
-			and _model.anim.current_animation_position >= CONTACT_FRAME.get(data.model, 0) / 30.0:
-		# A defeated target leaves no next order. Let the weapon finish its follow-through.
-		return
+	if name_to_play in ["idle", "mounted_idle"] and kind not in RANGED and _model.anim.is_playing() and cooldown > 0.0:
+		# A defeated target leaves no next order. Let the acting unit finish its follow-through.
+		if _model.current_action in ["attack", "mounted_attack"] \
+				and _model.anim.current_animation_position >= CONTACT_FRAME.get(data.model, 0) / 30.0:
+			return
+		if kind == "general" and _model.current_action.trim_prefix("mounted_") in CAST_CLIPS.get(data.model, []):
+			return
 	if name_to_play == "walk" and period <= 0.0 and _model.anim.has_animation("run"):
 		var velocity := travel_speed() / _model.scale.z
 		var gait := "run" if velocity >= 2.1 else "walk"
@@ -1169,6 +1233,27 @@ func advance_remains(now: float) -> void:
 		remains = null
 
 
+func cast_pose(remaining: int, choice: int) -> void:
+	var player := _model.anim
+	var clips: Array = CAST_CLIPS.get(data.get("model", ""), [])
+	if player == null or clips.is_empty():
+		return
+	var clip: String = clips[clampi(choice, 0, clips.size() - 1)]
+	if mount != null:
+		clip = "mounted_" + clip
+	if not player.has_animation(clip):
+		return
+	if _model.current_action != clip:
+		_model.play(clip)
+	# Bind windup to the simulation. A slow or frozen caster must not
+	# finish the gesture while the game still awaits the contact step.
+	player.seek(maxi(0, CAST_FRAME[data.model] - remaining) / 30.0, true)
+	if remaining > 0:
+		player.pause()
+	elif not player.is_playing():
+		player.play()
+
+
 func strike(lead := 0.0) -> void:
 	var player := _model.anim
 	if player == null or not player.has_animation("attack"):
@@ -1308,7 +1393,8 @@ func _follow_route(region: RtsRegion, delta: float, preview_speed := -1.0) -> Wa
 			region.crowd.detour(self, region)
 		if clearing_site == null and crowd_side != 0.0 and _index + 1 < _route.size():
 			region.crowd.pass_waypoint(self, region)
-		var point := region.cell_center(_route[_index])
+		# Steering uses XZ only. Sample terrain and building floors where we land.
+		var point := RtsRegion.flat_center(_route[_index])
 		var distance := Vector2(point.x - position.x, point.z - position.z).length()
 		var discrete := bool(data.get("worker_hud", false))
 		var speed := preview_speed if preview_speed >= 0.0 else travel_speed()
@@ -1335,14 +1421,15 @@ func _follow_route(region: RtsRegion, delta: float, preview_speed := -1.0) -> Wa
 		face(point)
 		if distance > left + 0.0001:
 			position = region.surface_position(position.lerp(point, left / distance))
-			var remaining := position.distance_to(region.cell_center(_goal))
 			if delivery_target != null and _goal == approach_goal and cargo_material > 0 \
-					and _index >= _route.size() - 2 and remaining <= 0.58 * speed:
-				_lower_load(remaining)
-			else:
-				play("carry_walk" if cargo_material > 0 or cargo_food > 0 else "walk")
+					and _index >= _route.size() - 2:
+				var remaining := position.distance_to(region.cell_center(_goal))
+				if remaining <= 0.58 * speed:
+					_lower_load(remaining)
+					return Walk.MOVING
+			play("carry_walk" if cargo_material > 0 or cargo_food > 0 else "walk")
 			return Walk.MOVING
-		position = point
+		position = region.surface_position(point)
 		crowd_side = 0.0
 		crowd_turn = 0.0
 		crowd_ticks = 0

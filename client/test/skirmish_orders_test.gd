@@ -83,6 +83,22 @@ func _test_card(healer: RtsUnit, friend: RtsUnit) -> void:
 			["等级","2"], ["法力","90/100"], ["经验","36/40"], ["攻击","33–42"], ["盾","11"], ["甲","11"], ["体力","120/170"]],
 			"Zhang Zhao's level-two portrait has three rows and separate defenses")
 	check(entries[7] == ["士气","50/100"] and entries[8][0] == "速度", "Last two combat values")
+	check(healer.magic.grant(Rules.describe(2, 8)), "Apply Brave to the selected general")
+	ui._refresh_text()
+	await process_frame
+	check(card.readings(healer)[3] == ["攻击", "47–60"] and card._tips.values().any(
+			func(note): return "攻击　47–60" in note and "基础攻击　33–42" in note),
+			"Current attack on card, unchanged base attack in its tooltip")
+	healer.magic.grant(Rules.describe(29, 8))
+	check(card.readings(healer)[3][1] == "41–53", "Round each modifier in slot order")
+	healer.magic.effects.erase(2)
+	check(card.readings(healer)[3][1] == "29–37", "A penalty also changes the visible range")
+	healer.magic.effects.erase(29)
+	healer.magic.grant(Rules.describe(51, 8))
+	var combat_seed: int = game.random_state
+	check(card.readings(healer)[3][1] == "33–42" and game.random_state == combat_seed,
+			"Reading the attack range never rolls a critical hit")
+	healer.magic.effects.erase(51)
 	for entry: Array in entries:
 		check(card.Glyphs.texture(entry[0]) != null, "Unit glyph " + str(entry[0]))
 	_click_at(card.get_global_transform() * Vector2(card.size.x - 53, 111))
@@ -104,6 +120,10 @@ func _test_card(healer: RtsUnit, friend: RtsUnit) -> void:
 		check(healer.stance == 3 - i and button.button_pressed, "Direct stance " + str(i))
 	_click_at(card.get_global_transform() * Vector2(43, 60))
 	check(card.details, "Clicking the portrait opens attributes")
+	await process_frame
+	check(card._points.has_area() and card._tips.values().any(func(note): return "攻击" in note)
+			and card._tips.values().any(func(note): return RtsUnit.Skills.label(healer.unlocked_skills[0]) in note),
+			"Details retain combat values, skill controls and the full skill list")
 	for button: Button in ui._command_row.get_children():
 		if button.get_meta("caption", "") == "查看":
 			button.pressed.emit()
@@ -154,7 +174,7 @@ func _test_panel(healer: RtsUnit, friend: RtsUnit) -> void:
 	var screen := game.camera().unproject_position(friend.position + Vector3.UP * 0.8)
 	ui._use_mode(screen, false)
 	check(not healer.magic.pending.is_empty() and healer.magic.mana == 130 and friend.health == 1, "Windup is free")
-	for step in RtsUnit.CONTACT_FRAME[healer.data.model]:
+	for step in RtsUnit.CAST_FRAME[healer.data.model]:
 		game._advance_step(game.STEP_SECONDS)
 	check(ui.order_mode == "" and friend.health == mini(111, friend.data.hp), "Healing clicks use real map picking")
 	check(healer.magic.mana == 75 and healer.combat_xp == 1 and healer.cooldown > 0, "Charge exactly once and gain XP")

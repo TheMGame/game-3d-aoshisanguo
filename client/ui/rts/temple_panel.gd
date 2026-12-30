@@ -1,4 +1,5 @@
 extends Control
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 
 const Temple := preload("res://scripts/rts/economy/temple.gd")
 const Art := preload("res://ui/rts/worker_art.gd")
@@ -58,6 +59,7 @@ func configure(match_game: RtsMatch) -> void:
 		cards.append(btn)
 	add_child(roster)
 	roster.size = Vector2(107, 124)
+	roster.fixed_icon_size = Vector2i(14, 22)
 	roster.add_theme_font_size_override("font_size", 13)
 	roster.item_selected.connect(_select_person)
 	var paper := StyleBoxTexture.new()
@@ -159,7 +161,8 @@ func sync(building: RtsStructure) -> void:
 		roster.clear()
 		person = -1
 		for id in names:
-			roster.add_item(game.config.generals[id].label)
+			var guest: Dictionary = game.config.generals[id]
+			roster.add_item(guest.label, Portraits.texture(id, guest.model))
 	for icon in attributes:
 		icon.visible = roster.visible and person >= 0
 	for i in cards.size():
@@ -205,7 +208,7 @@ func _draw() -> void:
 				_line("%s  剩余 %d 期" % [Temple.RITES[index][0], left], x, 82)
 				x += 120
 		if temple.has_officer():
-			draw_texture(preload("res://ui/assets/academy/officer.png"), Vector2(3, 33))
+			draw_texture_rect(preload("res://ui/assets/academy/officer.png"), Rect2(3, 33, 20, 20), false)
 			_line("祭祀官员  " + str(temple.officer.data.label), 26, 48)
 		else:
 			_line("进行国家祭祀必须任命祭祀官员！", 3, 48)

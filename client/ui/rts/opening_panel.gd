@@ -5,6 +5,8 @@ const Look := preload("res://ui/rts/ui_skin.gd")
 const IconBadge := preload("res://ui/rts/icon_badge.gd")
 const AcademyPanel := preload("res://ui/rts/academy_panel.gd")
 const InnPanel := preload("res://ui/rts/inn_panel.gd")
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
+const PackHorses := preload("res://scripts/rts/economy/pack_horses.gd")
 const BarracksPanel := preload("res://ui/rts/barracks_panel.gd")
 const Arsenal := preload("res://scripts/rts/economy/arsenal_production.gd")
 const DIR := "res://ui/assets/opening/"
@@ -28,6 +30,7 @@ const BUILDING_NAMES := {"office": "州府", "arch": "牌楼", "village": "村�
 const RECRUIT_SHADER := preload("res://ui/rts/recruit_card.gdshader")
 const ORDER_POOL := "UIOJKLBNMQWERTYDFHZXCV"
 const ORDER_KEYS := {
+	"巡逻": "P",
 	"出城": "L", "返回本城": "B", "停止": "S", "攻击移动": "A", "建造": "Z", "采集": "C",
 	"交回": "D", "放弃工作": "X", "撤销末项": "U", "取消施工": "X", "撤出": "X", "移除预览": "X",
 	"调整赋税": "T", "种田": "F", "养猪": "P", "休工": "E", "复工": "E", "全部休工": "R", "全部复工": "R",
@@ -108,7 +111,7 @@ func configure(ui: Control, bar_hud: Control, skin: String) -> void:
 		for key: String in game.STORES:
 			art(MATERIAL.get(key, key))
 			art(STOCK_ICONS.get(key, MATERIAL.get(key, key)))
-		for id in ["farm", "stat_level", "stat_sack", "stat_speed", JOBS[""], JOBS.grain, JOBS.meat]:
+		for id in ["farm", "labor", "stat_level", "stat_sack", "stat_speed", JOBS[""], JOBS.grain, JOBS.meat]:
 			art(id)
 	# Only the individual cards intercept clicks. Blank parchment stays with the bar.
 	add_child(_grid)
@@ -213,6 +216,8 @@ func style_orders() -> void:
 
 
 func _order_hotkey(caption: String) -> String:
+	if caption == "巡逻" and controller._keys.find_key(KEY_P) != null:
+		return ""
 	if ORDER_KEYS.has(caption):
 		return str(ORDER_KEYS[caption])
 	if caption.begins_with("生产"):
@@ -518,7 +523,7 @@ const STAT_ALIAS := {"field": "grain", "pig": "meat"}
 
 
 func _stat(icon: String, value: String, x: int, y: int, edge := 16) -> void:
-	# 16px stat slots use bold emblems (opening/stat_*.png); cards keep full framed art.
+	# Small stat glyphs and the larger illustrated resource cards use different sprites.
 	icon = "stat_" + str(STAT_ALIAS.get(icon, icon))
 	draw_texture_rect(art(icon), Rect2(x, y, edge, edge), false)
 	_text(value, x + edge + 3, y + edge * 0.5 + 5)
@@ -532,13 +537,13 @@ func _heading(value: String) -> void:
 	draw_string(get_theme_default_font(), Vector2(150, 19), value, HORIZONTAL_ALIGNMENT_CENTER, span, 12, GOLD)
 
 
-func _portrait(id: String, hp: float, maximum: float, background := "") -> void:
+func _portrait(id: String, hp: float, maximum: float, background := "", face: Texture2D = null) -> void:
 	var box := Rect2(178, 27, 70, 110)
 	if not background.is_empty():
 		draw_texture_rect(art(background), box, false)
 	if id == "ballista" or id.begins_with("stable/") or id.begins_with("shipyard/") or id.begins_with("arsenal/"):
 		box = Rect2(178, 47, 70, 70)
-	draw_texture_rect(art(id), box, false)
+	draw_texture_rect(face if face != null else art(id), box, false)
 	if id == "elite_barracks":
 		# The legacy portrait has a baked-in P. Show the Chinese hotkey used here.
 		draw_rect(Rect2(233, 119, 15, 18), Color("#49220e"))
@@ -619,10 +624,10 @@ func _draw() -> void:
 			_heading(title)
 			draw_texture_rect(art(card), Rect2(178, 27, 70, 110), false)
 			if repaired:
-				_text("佛像已经修复。", 260, 55, 264)
+				_text("佛像已修复，剩余 %d 天。" % controller.source.statues.days_left[controller._statue_key], 260, 55, 264)
 				return
-			_text("选中空手民夫，右键佛头或残缺的佛像", 260, 55, 264)
-			_text("民夫会拾取佛头，修复佛像后获得奖励", 260, 82, 264)
+			_text("选中民夫，右键拾取佛头，最多携带三个", 260, 55, 280)
+			_text("携带佛头时右键残像，修复后获得奖励", 260, 82, 280)
 		else:
 			_heading(game.config.profiles.get(id, {}).get("label", ""))
 
@@ -640,8 +645,7 @@ func _summoned(u: RtsUnit) -> void:
 	var status := game.summons.status(u)
 	if status.is_empty():
 		return
-	var card := "inn/" + str(u.data.model) if status.hero else u.kind
-	_portrait(card, u.health, u.data.hp, "dusk")
+	_portrait(u.kind, u.health, u.data.hp, "dusk", Portraits.for_unit(u))
 	draw_arc(Vector2(213, 36), 15, 0, TAU, 24, status.color, 2.0, true)
 	var role := "幽魂" if u.summon_id == 4 else "%d 级%s" % [status.level, "武将" if status.hero else "军士"]
 	_text(role, 262, 42, 98)
@@ -687,6 +691,10 @@ func _units() -> void:
 		if u.kind == "horse":
 			_portrait("stable/warhorse" if u.warhorse else "stable/horse", u.health, u.data.hp, "dusk")
 			_text("生命 %d/%d" % [u.health, u.data.hp], 262, 43, 200)
+			if not u.pack_goods.is_empty():
+				_stat(MATERIAL.get(u.pack_goods, u.pack_goods), "%s %d" % [STOCK_NAMES[u.pack_goods], PackHorses.LOAD], 262, 59)
+				_text("跟随民夫回牌楼" if u.pack_leader != null else "派民夫右键牵马交回物资", 262, 106, 249)
+				return
 			_text("选中军士或武将，右键马匹上马", 262, 77, 249)
 			_text("民夫可牵马增加运量", 262, 106, 249)
 			return
@@ -703,12 +711,10 @@ func _units() -> void:
 			_text("生命 %d/%d" % [u.health, u.data.hp], 262, 73, 240)
 			_text(u.intent if not u.intent.is_empty() else "待命", 262, 103, 106 if u.kind == "supply_cart" else 240)
 			return
-		var card := "huangfu" if u.data.label == "皇甫嵩" else u.kind
+		var card := u.kind
 		if u.kind in RtsUnit.ARTILLERY:
 			card = "arsenal/" + u.kind
-		elif card == "general":
-			card = "inn/" + str(u.data.model)
-		_portrait(card, u.health, u.data.hp, "sky" if u.kind == "worker" else "dusk")
+		_portrait(card, u.health, u.data.hp, "sky" if u.kind == "worker" else "dusk", Portraits.for_unit(u))
 		if u.mount != null and u.kind != "general":
 			_text("%s  %d/%d" % ["战马" if u.mount.warhorse else "普通马", u.mount.health, u.mount.data.hp], 262, 135, 235)
 		if u.kind in RtsUnit.ARTILLERY:
@@ -731,7 +737,22 @@ func _units() -> void:
 				_text(status, 260, 61, 220)
 			var hauling := not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.HAUL
 			_stat("sack", str(100 if hauling and u.mount != null else u.carry_capacity()), 367, 29)
-			if not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.STATUE:
+			if controller.source.statues.count(u) > 0:
+				_text("佛头 %d/3" % controller.source.statues.count(u), 260, 80, 108)
+			elif not u.pack_horses.is_empty():
+				var loads := {}
+				for horse in u.pack_horses:
+					if not horse.pack_goods.is_empty():
+						loads[horse.pack_goods] = loads.get(horse.pack_goods, 0) + PackHorses.LOAD
+				var column := 0
+				for material: String in loads:
+					_stat(MATERIAL.get(material, material), str(loads[material]), 260 + 48 * column, 77)
+					column += 1
+				var action := u.intent if not u.intent.is_empty() else "随行"
+				_text("牵马 %d 匹　%s" % [u.pack_horses.size(), action], 260, 118, 235)
+			if u.stone_pose != null and u.stone_pose.rising > 0.0:
+				_text("抱起佛头", 260, 118, 235)
+			elif not u.orders.is_empty() and u.orders[0].kind == RtsOrder.Kind.STATUE:
 				_text(u.intent, 260, 118, 235)
 			if hauling:
 				var service := "持续运输" if u.orders[0].option == "repeat" else "运输"
@@ -838,7 +859,7 @@ func _building(b: RtsStructure) -> void:
 			_stat("residents", "%d/%d" % [maxi(capacity - used, 0), capacity], 260, 28)
 			_stat("house", "%d/%d" % [used, capacity], 260, 60)
 		"office":
-			_stat("morale", str(game.city_morale(b.map_index)), 260, 28)
+			_stat("city_morale", str(game.city_morale(b.map_index)), 260, 28)
 			_stat("guard", str(game.public_order if b == game.home else b.local_order), 350, 28)
 			_stat("village_rate", "%d%%" % [int(_tax.value) if _tax.visible else (game.tax_rate if b == game.home else b.tax_rate)], 442, 28)
 		"village":

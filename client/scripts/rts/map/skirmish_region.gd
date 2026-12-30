@@ -221,7 +221,7 @@ func _populate() -> void:
 
 
 func _populate_source_objects(data: Dictionary) -> void:
-	var walls := preload("res://scripts/rts/map/source_wall_line.gd").build(data)
+	var walls := preload("res://scripts/rts/map/source_wall_line.gd").build(data, layout.ground)
 	# Seed 38 preserves the standalone Langzhong inspection samples 0,1,2.
 	# Actual matches supply one stream shared across all their regions.
 	var reserves: MineReserves = layout.get("mine_reserves", MineReserves.new(38))

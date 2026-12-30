@@ -28,8 +28,8 @@ func dispatch(game, step: int) -> void:
 		if game._visits[site].attackable():
 			busy[site.map_index] = true
 	for site: RtsStructure in game._visits:
-		if site.side == 0 and site.is_complete() and not busy.has(site.map_index):
-			var office: RtsStructure = game.first_building("office", site.map_index, 0)
+		if site.side >= 0 and site.is_complete() and not busy.has(site.map_index):
+			var office: RtsStructure = game.first_building("office", site.map_index, site.side)
 			if office == null or step < office.merchant_block_until:
 				continue
 			office.merchant_block_until = 0

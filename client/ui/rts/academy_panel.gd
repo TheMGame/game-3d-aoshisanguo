@@ -298,9 +298,9 @@ func _draw() -> void:
 
 func _draw_officer() -> void:
 	if research.has_officer():
-		draw_texture(_image("officer"), Vector2(3, 95))
+		draw_texture_rect(_image("officer"), Rect2(3, 95, 20, 20), false)
 		_line(research.officer.data.label, 28, 110, 160)
-		draw_texture(_image("intellect"), Vector2(3, 115))
+		draw_texture_rect(_image("intellect"), Rect2(3, 115, 23, 16), false)
 		_line(str(research.officer_rating()), 28, 128, 128)
 	elif research.level > 0:
 		_line(research.messages.officer_required, 3, 109, 285)

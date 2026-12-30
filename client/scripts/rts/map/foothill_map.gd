@@ -68,8 +68,12 @@ func world_to_cell(point: Vector3) -> Vector2i:
 	return Vector2i(floori(point.x), floori(point.z))
 
 
+static func flat_center(cell: Vector2i) -> Vector3:
+	return Vector3(cell.x + 0.5, 0, cell.y + 0.5)
+
+
 func cell_center(cell: Vector2i) -> Vector3:
-	return surface_position(Vector3(cell.x + 0.5, 0, cell.y + 0.5))
+	return surface_position(flat_center(cell))
 
 
 func footprint(point: Vector3, size: Vector2i) -> Rect2i:

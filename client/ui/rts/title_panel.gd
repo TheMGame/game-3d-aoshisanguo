@@ -2,6 +2,7 @@ extends ColorRect
 ## The selected general can receive a higher title, a gold reward, or both.
 
 const Titles := preload("res://scripts/rts/units/general_titles.gd")
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 const Look := preload("res://ui/rts/ui_skin.gd")
 const SHEET := Vector2(604, 428)
 var game: RtsMatch
@@ -11,6 +12,7 @@ var choices: Array[Button] = []
 var gold := SpinBox.new()
 var confirm := Button.new()
 var _sheet := Panel.new()
+var _portrait := TextureRect.new()
 var _current := Label.new()
 var _preview := Label.new()
 var _balance := Label.new()
@@ -39,8 +41,12 @@ func _ready() -> void:
 	_sheet.add_theme_stylebox_override("panel", Look.flat(Look.LACQUER, Look.BRASS, 7, 0, 2, 8))
 	resized.connect(_fit)
 	_fit()
+	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_portrait.texture = Portraits.for_unit(hero)
+	_place(_portrait, Rect2(24, 8, 31, 49))
 	var heading := Label.new()
-	_place(heading, Rect2(24, 12, 240, 40))
+	_place(heading, Rect2(66, 12, 194, 40))
 	heading.text = "封赏  ·  " + str(hero.data.label)
 	Look.style_heading(heading)
 	heading.add_theme_font_size_override("font_size", 27)

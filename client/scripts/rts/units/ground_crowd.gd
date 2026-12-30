@@ -117,26 +117,37 @@ func is_free(unit: RtsUnit, point: Vector3, ignore: RtsUnit = null) -> bool:
 func destination(unit: RtsUnit, region: RtsRegion, preferred: Vector2i) -> Vector2i:
 	if unit.move_slot != NONE and region.is_open(unit.move_slot) and _slots.get(unit.move_slot) == unit:
 		return unit.move_slot
-	var chosen := preferred
-	if not _available(unit, preferred):
-		var best := INF
-		var found := false
-		for ring in range(1, 12):
-			for y in range(-ring, ring + 1):
-				for x in range(-ring, ring + 1):
-					if maxi(absi(x), absi(y)) != ring:
-						continue
-					var cell := preferred + Vector2i(x, y)
-					var distance := Vector2(cell).distance_squared_to(Vector2(unit.position.x - 0.5, unit.position.z - 0.5))
-					if distance < best and region.is_open(cell) and _available(unit, cell) and not region.route(unit.position, cell).is_empty():
-						chosen = cell
-						best = distance
-						found = true
-			if found:
-				break
+	var chosen := preferred if _available(unit, preferred) else _rally_slot(unit, region, preferred)
 	unit.move_slot = chosen
 	_slots[chosen] = unit
 	return chosen
+
+
+func _rally_slot(unit: RtsUnit, region: RtsRegion, preferred: Vector2i) -> Vector2i:
+	var origin := Vector2(unit.position.x - 0.5, unit.position.z - 0.5)
+	var candidates: Array[Vector2i] = []
+	for ring in range(1, 12):
+		for y in range(-ring, ring + 1):
+			for x in range(-ring, ring + 1):
+				if maxi(absi(x), absi(y)) != ring:
+					continue
+				var cell := preferred + Vector2i(x, y)
+				if region.is_open(cell) and _available(unit, cell):
+					candidates.append(cell)
+		# Try A* only for the nearest free cell. Keep y/x order on ties,
+		# including when a sealed pocket forces us to try the next cell.
+		while not candidates.is_empty():
+			var best := INF
+			var nearest := 0
+			for i in candidates.size():
+				var distance := Vector2(candidates[i]).distance_squared_to(origin)
+				if distance < best:
+					best = distance
+					nearest = i
+			var goal: Vector2i = candidates.pop_at(nearest)
+			if not region.route(unit.position, goal).is_empty():
+				return goal
+	return preferred
 
 
 func _available(unit: RtsUnit, cell: Vector2i) -> bool:

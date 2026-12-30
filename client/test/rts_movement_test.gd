@@ -54,6 +54,7 @@ func _run() -> void:
 		game.units[0].position = origins[0]
 		_test_blocked(map, game.units[6], start)
 		_test_melee_stop(game.units[6], game.units[8], start)
+		await _test_offscreen_animation(ui, game.units[6], start)
 	ui.queue_free()
 	await process_frame
 	print("rts_movement_test failures=", failures)
@@ -234,3 +235,28 @@ func _test_melee_stop(unit: RtsUnit, target: RtsUnit, start: Vector3) -> void:
 	game.combat._fight(unit, target, DT, true)
 	check(unit._model.anim.current_animation == "idle", "Melee unit waits in range without walking during cooldown")
 	unit.clear_orders()
+
+
+func _test_offscreen_animation(ui: Control, unit: RtsUnit, start: Vector3) -> void:
+	var player := unit._model.anim
+	unit.play("walk")
+	player.advance(0.2)
+	game.switch_view(1)
+	ui._update_troop_animations()
+	var phase := player.current_animation_position
+	await process_frame
+	check(not player.can_process() and player.is_playing() and player.current_animation_position == phase,
+			"Hidden troop keeps its stride without evaluating the loop")
+	check(game.units[0]._model.anim.can_process(), "Worker animation remains under the simulation clock")
+	game.switch_view(0)
+	game.center_camera(start)
+	ui._update_troop_animations()
+	check(player.can_process() and player.current_animation_position == phase, "Map switch keeps the same stride")
+	await process_frame
+	await process_frame
+	check(player.current_animation_position != phase, "March resumes on returning to the city")
+	game.switch_view(1)
+	ui._update_troop_animations()
+	unit.strike()
+	ui._update_troop_animations()
+	check(player.can_process() and player.current_animation == "attack", "Off-screen strikes retain their contact pose")

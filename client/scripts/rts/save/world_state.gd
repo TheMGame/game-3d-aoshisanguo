@@ -224,12 +224,12 @@ static func valid_barracks(row: Dictionary, occupants: Dictionary) -> bool:
 	return true
 
 
-static func valid_arsenal(row: Dictionary) -> bool:
+static func valid_arsenal(row: Dictionary, opponents := 0) -> bool:
 	if not row.queue is Array or row.queue.size() > Arsenal.CAPACITY:
 		return false
 	if row.queue.is_empty():
 		return true # Saves made before vehicle production had no orders.
-	if row.destroyed or row.side != 0 or row.progress != 1.0:
+	if row.destroyed or not row.side is int or row.side < 0 or row.side > opponents or row.progress != 1.0:
 		return false
 	for i in row.queue.size():
 		var job: Variant = row.queue[i]

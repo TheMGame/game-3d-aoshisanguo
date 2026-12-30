@@ -2,7 +2,7 @@ extends Control
 ## The rate is a draft until the player accepts it in the command palette.
 
 const PORTRAIT := preload("res://ui/assets/portraits/office.png")
-const MORALE := preload("res://ui/assets/opening/stat_morale.png")
+const MORALE := preload("res://ui/assets/opening/stat_city_morale.png")
 const GUARD := preload("res://ui/assets/opening/stat_guard.png")
 const TAX := preload("res://ui/assets/opening/stat_village_rate.png")
 const KNOB := preload("res://ui/assets/hud/tax_knob.svg")

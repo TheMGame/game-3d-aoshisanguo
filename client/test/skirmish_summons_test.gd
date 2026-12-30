@@ -79,19 +79,26 @@ func _test_ai() -> void:
 	AI.advance(game, 1)
 	check(first.military_title == 54 and first.ai_title_checked, "CRT sample 41 assigns the first fifth-grade title")
 	check(first.data.loyalty == loyalty and game.treasury == gold, "Automatic commission has no cash or instant loyalty")
-	check(game.units.filter(func(u): return u.commander == first).size() == 6, "Computer links six opening soldiers")
+	check(game.units.all(func(u): return u.commander == null), "Title check does not start an army")
 	check(game.units.all(func(u): return u.side != 0 or (not u.ai_title_checked and u.commander == null)), "No player changes")
 	var seed_before := game.random_state
+	var engine := game.spawn_unit("ballista", 1, first.map_index, first.position)
 	var troops: Array[RtsUnit] = []
 	for i in 17:
-		troops.append(game.spawn_unit("swordsman" if i > 0 else "ballista", 1, 2, first.position))
-	AI.advance(game, 27)
-	check(troops.front().commander == first and troops.back().commander == null
-			and game.units.filter(func(u): return u.commander == first).size() == 22, "Engine included, 23rd follower rejected")
+		troops.append(game.spawn_unit("swordsman", 2, second.map_index, second.position))
+	# 4F4E70 rebuilds the reserve list on the day boundary, 4F3623 then
+	# dispatches 4F3FC0 once per week, on day 5, hour 10, tick 10.
+	AI.advance(game, 1248)
+	AI.advance(game, 1492)
+	check(game.units.filter(func(u): return u.commander == first and u.kind in RtsUnit.SOLDIERS).size() == 6
+			and engine.commander == first, "Computer links six opening soldiers and a spare ballista")
+	check(troops.front().commander == second and troops.back().commander == null
+			and game.units.filter(func(u): return u.commander == second).size() == 22, "23rd follower rejected")
 	check(second.military_title == -1 and game.random_state == seed_before, "A losing draw is final")
-	troops.front().fall(game.maps[2], game.elapsed, 1)
-	AI.advance(game, 53)
-	check(troops.back().commander == first, "Vacated slot goes to reserve")
+	troops.front().fall(game.maps[second.map_index], game.elapsed, 1)
+	AI.advance(game, 1509)
+	check(troops.back().commander == null and game.units.filter(func(u): return u.commander == second).size() == 21,
+			"A single reserve does not silently join an existing squad on the next title check")
 
 
 func _spawn_hero(model: String, level: int) -> RtsUnit:

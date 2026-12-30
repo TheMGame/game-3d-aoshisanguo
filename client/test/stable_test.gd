@@ -205,8 +205,11 @@ func _play() -> void:
 	check(rider._model.current_action == "mounted_attack", "Melee clip")
 	game.combat._hit(rider, 17)
 	check(horse.health == 122 and rider.health == rider.data.hp - 9, "Split hit")
-	game.combat._hit(rider, 20, false, 1, Vector3.INF, "spearman")
-	check(horse.health == 102 and rider.health == rider.data.hp - 10, "Spear vs saddle")
+	game.combat._hit(rider, 20, false, 1, Vector3.INF, "swordsman")
+	check(horse.health == 102 and rider.health == rider.data.hp - 10, "Sword vs saddle")
+	check(RtsCombat._horse_damage(20, "spearman") == 10 and RtsCombat._horse_damage(80, "spearman") == 2
+			and RtsCombat._horse_damage(80, "gold_spearman") == 2 and RtsCombat._horse_damage(80, "axeman") == 2,
+			"Both spear grades and elite axe share by forty, with the small hit fallback")
 	game.combat._hit(rider, 20, false, 1, Vector3.INF, "archer")
 	check(horse.health == 100 and rider.health == rider.data.hp - 28, "Bow vs saddle")
 	game.center_camera(rider.position)
@@ -277,5 +280,5 @@ func _play() -> void:
 	guard.position = horse.position
 	game.command(guard, RtsOrder.new(RtsOrder.Kind.MOUNT, 0, horse.position, horse))
 	game._advance_step(game.STEP_SECONDS)
-	game.combat._hit(guard, 130, false, 1, Vector3.INF, "spearman")
+	game.combat._hit(guard, 130, false, 1, Vector3.INF, "swordsman")
 	check(guard.alive and guard.mount == null and not horse.alive and not guard._model.horse.visible, "Horse dies first")

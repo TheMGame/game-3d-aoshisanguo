@@ -54,6 +54,11 @@ func _check_rules() -> void:
 	for kind in RtsUnit.SOLDIERS:
 		check(RtsUnit.Progress.award(kind, "general") == 20 and RtsUnit.Progress.award(kind, "archer") == 20
 				and RtsUnit.Progress.award("general", kind) == 10, "Kill awards for " + kind)
+		check(RtsUnit.Progress.award(kind, "general", false) == 1 and RtsUnit.Progress.award(kind, "archer", false) == 3
+				and RtsUnit.Progress.award("general", kind, false) == 1, "Non-hostile awards for " + kind)
+	check(RtsUnit.Progress.award("general", "general", false) == 1, "Non-hostile officer casualty")
+	check(RtsUnit.Progress.award("worker", "general", false) == 0 and RtsUnit.Progress.award("archer", "worker", false) == 0,
+			"No non-hostile awards for or from workers")
 	check(RtsUnit.Progress.award("general", "general") == 20, "General defeats general")
 	check(RtsUnit.Progress.award("worker", "general") == 0 and RtsUnit.Progress.award("archer", "worker") == 0
 			and RtsUnit.Progress.award("ballista", "archer") == 0, "No combat XP outside troops and generals")

@@ -286,8 +286,69 @@ func _labor(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 			if game.command(idle.back(), training, false, arch.side):
 				state.training = 0
 				idle.pop_back()
+	_industry(game, arch, state, idle)
 	if not idle.is_empty():
 		_fallback_job(game, arch, state, idle.back(), counts)
+
+
+func _industry(game: RtsMatch, arch: RtsStructure, state: Dictionary, idle: Array[RtsUnit]) -> void:
+	var index := arch.map_index
+	var side := arch.side
+	var factory := game.first_building("arsenal", index, side)
+	# 456100 / 456550 add two points for a missing factory or shipyard.
+	# Local policy: expand after the academy, use spare labor and maintain
+	# one machine and one hull per city. Existing paid jobs can resume first.
+	if factory == null:
+		if game.first_building("academy", index, side) != null and _can_reserve(game, arch, game.config.buildings.arsenal):
+			_request_missing(game, arch, state, "arsenal", 2)
+		return
+	var has_engine := false
+	var has_ship := false
+	for unit in game.units:
+		if unit.side != side or not unit.alive or unit.home_city != index or unit.summon_id >= 0:
+			continue
+		has_engine = has_engine or unit.kind in RtsUnit.ARTILLERY
+		has_ship = has_ship or unit.is_ship()
+	if not factory.queue.is_empty():
+		_staff(game, factory, idle)
+	elif not has_engine:
+		for kind in ["thunder_cart", "ballista", "catapult"]:
+			if RtsMatch.Arsenal.unlocked(game, side, kind) and _can_reserve(game, arch, game.config.units[kind]):
+				if _staff(game, factory, idle):
+					RtsMatch.Arsenal.enqueue(game, factory, kind, side)
+				break
+	if not game.maps[index].layout.get("allows_shipyard", false) or game.research_for(side).level < Plans.shipyard[2]:
+		return
+	var yard := game.first_building("shipyard", index, side)
+	if yard == null:
+		if _can_reserve(game, arch, game.config.buildings.shipyard):
+			_request_missing(game, arch, state, "shipyard", 2)
+		return
+	if not yard.queue.is_empty():
+		_staff(game, yard, idle)
+		return
+	if has_ship or not _staff(game, yard, idle):
+		return
+	if yard.dock_cell == game.navy.NONE:
+		if not game.can_pay(index, game.navy.DOCK_COST):
+			return
+		var shore := game.navy.shore(yard, game.navy.home(index), 32)
+		if shore == game.navy.NONE or not game.navy.place(yard, shore, side):
+			return
+	if game.navy.berth_blocked(yard) or not _can_reserve(game, arch, game.config.units.reed_ship):
+		return
+	# 456609 chooses between categories 122 and 123 by parity. Respect the
+	# owning faction's tower research and fall back to the cheaper reed ship.
+	var tower := game.research_for(side).has_tower_ship() and _can_reserve(game, arch, game.config.units.tower_ship)
+	game.navy.enqueue(yard, "tower_ship" if tower and game._draw_sample() % 2 == 0 else "reed_ship", side)
+
+
+func _staff(game: RtsMatch, site: RtsStructure, idle: Array[RtsUnit]) -> bool:
+	if site.reserved_jobs.is_empty() and not idle.is_empty():
+		var order := RtsOrder.new(RtsOrder.Kind.WORKSHOP, site.map_index, site.position, site)
+		if game.command(idle.back(), order, false, site.side):
+			idle.pop_back()
+	return RtsMatch.Arsenal.staffed(site)
 
 
 func _fallback_job(game: RtsMatch, arch: RtsStructure, state: Dictionary, unit: RtsUnit, counts: Dictionary) -> void:
@@ -366,6 +427,10 @@ func _build(game: RtsMatch, arch: RtsStructure, state: Dictionary) -> void:
 			return
 	var kind := Rules.choose(requests, active)
 	if kind.is_empty():
+		return
+	if kind in ["arsenal", "shipyard"] and (game.first_building(kind, index, arch.side) != null \
+			or (kind == "shipyard" and not game.maps[index].layout.get("allows_shipyard", false))):
+		requests.erase(kind)
 		return
 	var plan: Array = Plans[kind]
 	var prerequisite: String = plan[1]
@@ -468,7 +533,8 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool, sid
 				or not unit.magic.pending.is_empty() or unit.magic.controlled() or unit.magic.anchored() or unit.magic.locked():
 			continue
 		if unit.orders.is_empty():
-			troops.append(unit)
+			if unit.transient_target == null:
+				troops.append(unit)
 		elif unit.orders[0].kind == RtsOrder.Kind.CAPTURE:
 			var slot := villages.find(unit.orders[0].target)
 			if slot >= 0:
@@ -488,6 +554,14 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool, sid
 				break
 	if game.elapsed >= 2.0 * game.config.opponent_scout_seconds:
 		var army: Array[RtsUnit] = []
+		var engines: Array[RtsUnit] = []
+		for unit in game.units:
+			if unit.side != side or unit.kind not in RtsUnit.ARTILLERY or not unit.orders.is_empty() or not unit.on_ground():
+				continue
+			if unit.map_index == FIELD or game.first_building("office", unit.map_index, side) != null:
+				engines.append(unit)
+			else:
+				_siege(game, unit, unit.map_index)
 		for unit in troops.duplicate():
 			if unit.map_index in [FIELD, index] or game.first_building("office", unit.map_index, side) != null:
 				army.append(unit)
@@ -495,6 +569,9 @@ func _campaign(game: RtsMatch, index: int, state: Dictionary, scoring: bool, sid
 				if _siege(game, unit, unit.map_index):
 					troops.erase(unit)
 		if (holds_village or villages.is_empty()) and army.size() >= 3:
+			# Siege engines support a field army, but cannot claim a village
+			# or count toward the required occupation force.
+			army.append_array(engines)
 			var target_city := 0
 			if not game.hostile(side, 0):
 				target_city = -1

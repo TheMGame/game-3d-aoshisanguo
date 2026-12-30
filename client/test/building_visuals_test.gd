@@ -114,12 +114,27 @@ func _run() -> void:
 	var models: Dictionary = Skirmish._read("models")
 	for stem in ["small07_guiyang_128", "small33_yiling_128", "small18_lingling_128", "small05_fuchen_128"]:
 		var layout := Skirmish._region(stem, models, {}, false)
-		var wall := WallLine.build(layout.source_objects)
+		var wall := WallLine.build(layout.source_objects, layout.ground)
 		var towers := 0
 		for row: Dictionary in layout.source_objects.objects:
 			if row.model_id == "MODEL-131" and wall[int(row.source_index)].has_node("Tower"):
 				towers += 1
 		check(towers == 1, "Left tower on " + stem)
+		for item: Node3D in wall.values():
+			item.free()
+	for stem in ["small08_hefei_128", "small00_changsha_128"]:
+		var layout := Skirmish._region(stem, models, {}, false)
+		var wall := WallLine.build(layout.source_objects, layout.ground)
+		var end: Dictionary = layout.source_objects.objects.filter(
+				func(row): return int(row.class_index) == 37).reduce(
+				func(a, b): return a if a.at[0] > b.at[0] else b)
+		var last: Node3D = wall[int(end.source_index)]
+		var span := last.get_node_or_null("Wall") as MeshInstance3D
+		if stem == "small08_hefei_128":
+			check(span != null and is_equal_approx(end.at[0] + span.position.x, layout.ground.size()),
+					"Hefei's final tower connects to the eastern map edge")
+		else:
+			check(span == null, "Changsha's wall stops at the riverside tower")
 		for item: Node3D in wall.values():
 			item.free()
 	print("Building visuals: %d/%d checks passed" % [checks - failures, checks])

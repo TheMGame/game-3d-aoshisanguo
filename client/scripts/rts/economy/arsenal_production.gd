@@ -40,10 +40,15 @@ static func staffed(site: RtsStructure) -> bool:
 	return false
 
 
-static func requirement(game: RtsMatch, site: RtsStructure, kind: String) -> String:
+static func unlocked(game: RtsMatch, side: int, kind: String) -> bool:
 	var spec: Array = TYPES[kind]
-	if spec[1] >= 0 and (game.research == null or not game.research.has_project(spec[1], spec[2])):
-		return "需在翰林院研究" + spec[3]
+	var lab := game.research_for(side)
+	return spec[1] < 0 or (lab != null and lab.has_project(spec[1], spec[2]))
+
+
+static func requirement(game: RtsMatch, site: RtsStructure, kind: String) -> String:
+	if not unlocked(game, site.side, kind):
+		return "需在翰林院研究" + TYPES[kind][3]
 	if not staffed(site):
 		return "请先派民夫进厂"
 	if site.queue.size() >= CAPACITY:
@@ -51,18 +56,20 @@ static func requirement(game: RtsMatch, site: RtsStructure, kind: String) -> Str
 	return ""
 
 
-static func _operational(game: RtsMatch, site: RtsStructure) -> bool:
-	return not game.paused and not game.finished and is_instance_valid(site) and site.side == 0 \
+static func _operational(game: RtsMatch, site: RtsStructure, side := 0) -> bool:
+	return not game.paused and not game.finished and is_instance_valid(site) and site.side == side \
 			and site.kind == "arsenal" and site.is_complete() and site in game.structures \
-			and game.config.units.has(UNIT)
+			and game.config.units.has(UNIT) and (side == 0 or (site.map_index >= 2 and game.rival_factions.has(side) \
+			and game.first_building("office", site.map_index, side) != null))
 
 
-static func enqueue(game: RtsMatch, site: RtsStructure, kind := UNIT) -> bool:
-	if not _operational(game, site) or not TYPES.has(kind) or not game.config.units.has(kind):
+static func enqueue(game: RtsMatch, site: RtsStructure, kind := UNIT, side := 0) -> bool:
+	if not _operational(game, site, side) or not TYPES.has(kind) or not game.config.units.has(kind):
 		return false
 	var reason := requirement(game, site, kind)
 	if not reason.is_empty():
-		game.notice.emit(reason)
+		if side == 0:
+			game.notice.emit(reason)
 		return false
 	var stats: Dictionary = game.config.units[kind]
 	var cost: Dictionary = stats.cost.duplicate()
@@ -94,7 +101,7 @@ static func progress(site: RtsStructure) -> float:
 
 
 static func advance(game: RtsMatch, site: RtsStructure, delta: float) -> void:
-	if site.queue.is_empty() or not _operational(game, site) or delta <= 0.0:
+	if site.queue.is_empty() or not _operational(game, site, site.side) or delta <= 0.0:
 		return
 	var head := site.queue[0]
 	if not staffed(site):
@@ -110,9 +117,10 @@ static func advance(game: RtsMatch, site: RtsStructure, delta: float) -> void:
 	for worker: RtsUnit in site.reserved_jobs:
 		if worker.alive and worker.indoors and worker.assigned == site:
 			rate += maxi(worker.labor_level - 1, 0)
-	if game.research != null:
+	var lab := game.research_for(site.side)
+	if lab != null:
 		@warning_ignore("integer_division")
-		rate += 10 * game.research.modifier(6) / 100
+		rate += 10 * lab.modifier(6) / 100
 	head.remaining = maxf(0.0, head.remaining - delta * rate / 10.0)
 	if head.remaining > 0.000001:
 		return
@@ -126,14 +134,18 @@ static func advance(game: RtsMatch, site: RtsStructure, delta: float) -> void:
 			taken.append(region.world_to_cell(unit.position))
 	var cell := region.reachable_contact(site.occupied, game._spawn_point(site), taken, site.areas)
 	if cell == Vector2i(-1, -1):
-		if was_building:
+		if was_building and site.side == 0:
 			game.notice.emit(label + "已造好，请腾出兵器厂周围的空地。")
 		return
 	site.queue.pop_front()
 	var vehicle := game.spawn_unit(head.kind, site.side, site.map_index, region.cell_center(cell))
+	vehicle.home_city = site.map_index
+	if site.side > 0:
+		vehicle.visible = region.can_see(vehicle.position)
 	if vehicle.kind == "supply_cart":
 		# 413E04..413E34. The factory adds 150 food, not a full load.
 		vehicle.cargo_food = 150
 	game.unit_ready.emit(vehicle)
 	game._send_to_rally(site, vehicle)
-	game.notice.emit(label + "已出厂。")
+	if site.side == 0:
+		game.notice.emit(label + "已出厂。")

@@ -11,12 +11,27 @@ var match_game: RtsMatch
 var show_inactive_view := false
 const CITY := preload("res://ui/assets/hud/city.png")
 const CITY_MARKER_SIZE := 14.0
+static var _dot := _make_dot()
 
 var _marks: Dictionary = {}
 var _terrain := Node2D.new()
 var _terrain_state := []
 var _view_state := []
 var _outlines: Array[PackedVector2Array] = []
+
+
+static func _make_dot() -> GradientTexture2D:
+	# Reuse one white disc so all marker colors can share a canvas batch.
+	var texture := GradientTexture2D.new()
+	texture.width = 64
+	texture.height = 64
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	texture.gradient = Gradient.new()
+	texture.gradient.offsets = PackedFloat32Array([0.98, 1.0])
+	texture.gradient.colors = PackedColorArray([Color.WHITE, Color(Color.WHITE, 0)])
+	return texture
 
 
 func _ready() -> void:
@@ -78,7 +93,8 @@ func _draw_terrain() -> void:
 	_terrain.draw_texture_rect(map.overview, grid, false)
 	for tree: WoodSource in map.wood_sources.get_children():
 		if tree.remaining > 0 and tree.visible and map.is_explored(tree.position):
-			_terrain.draw_circle(_map(tree.position, bounds), 1.9, Color("#aec4cf") if tree.resource_kind == "iron" else Color("#6e8957"))
+			var color := Color("#aec4cf") if tree.resource_kind == "iron" else Color("#6e8957")
+			_terrain.draw_texture_rect(_dot, Rect2(_map(tree.position, bounds) - Vector2.ONE * 1.9, Vector2.ONE * 3.8), false, color)
 
 
 func _draw() -> void:
@@ -118,8 +134,9 @@ func _draw() -> void:
 		draw_line(at - Vector2(3, 3), at + Vector2(3, 3), Color("#ff8840"), 1.5)
 		draw_line(at - Vector2(3, -3), at + Vector2(3, -3), Color("#ff8840"), 1.5)
 	for unit in match_game.units:
-		if unit.visible and unit.alive and not unit.in_training and not unit.indoors and unit.map_index == map_index and map.is_explored(unit.position):
-			draw_circle(_map(unit.position, bounds), 2.2, match_game.faction_color(unit.side) if unit.side >= 0 else Color("#c1a779"))
+		if unit.map_index == map_index and unit.visible and unit.alive and not unit.in_training and not unit.indoors and map.is_explored(unit.position):
+			var color := match_game.faction_color(unit.side) if unit.side >= 0 else Color("#c1a779")
+			draw_texture_rect(_dot, Rect2(_map(unit.position, bounds) - Vector2.ONE * 2.2, Vector2.ONE * 4.4), false, color)
 	draw_rect(grid, Color("#776952"), false, 1.0)
 	var active := match_game.active_map == map_index
 	if not active and not show_inactive_view:

@@ -175,4 +175,15 @@ func _research(axe: RtsUnit, spear: RtsUnit, bow: RtsUnit) -> void:
 	check(game.combat._damage(probe, axe) == 87, "Bolts use base shield plus shield research")
 	probe.kind = "gold_spearman"
 	check(game.combat._damage(probe, axe) == 74, "Melee uses base armour plus armour research")
+	probe.kind = "axeman"
+	check(game.combat._damage(probe, axe) == 74 and game.combat._damage(probe, bow) == 100,
+			"Axes pierce crossbow armour and its research but not other axes")
+	var regular := RtsUnit.new()
+	regular.kind = "archer"
+	regular.data = {"armour": 4}
+	probe.data.damage = 30
+	check(game.combat._damage(probe, regular) == 30, "Axe bypasses ordinary bow armour")
+	probe.kind = "swordsman"
+	check(game.combat._damage(probe, regular) == 28, "Unpromoted swords do not bypass bow armour")
+	regular.free()
 	probe.free()

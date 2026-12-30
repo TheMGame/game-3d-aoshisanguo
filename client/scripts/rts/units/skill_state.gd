@@ -197,7 +197,8 @@ static func valid(data: Variant, general: bool, level: int) -> bool:
 		var cast: Variant = data.pending
 		if not general or not cast is Dictionary or not cast.get("id") is int or cast.id not in Rules.SUPPORTED \
 				or cast.id in range(43, 51) or not cast.get("cell") is Vector2i or not cast.get("target") is int \
-				or not cast.get("map") is int or not cast.get("left") is int or cast.left < -1 or cast.left > 25 \
+				or not cast.get("map") is int or not cast.get("left") is int or cast.left < -1 or cast.left > 30 \
+				or not cast.get("gesture", 0) is int or cast.get("gesture", 0) not in [0, 1, 2] \
 				or not cast.get("blocked") is int or cast.blocked < 0 or cast.blocked > 90 \
 				or (cast.target == -1) != (Rules.describe(cast.id).target == "ground") or cast.target < -1:
 			return false

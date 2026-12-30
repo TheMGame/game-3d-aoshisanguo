@@ -1,4 +1,5 @@
 extends Control
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 ## Dialogue group 3, slots 152–157, in the same order as the six joining voices.
 const LINES := [
 	"愿为明公效力。",
@@ -37,7 +38,7 @@ func _ready() -> void:
 func show_general(unit: RtsUnit, index: int, duration: float) -> void:
 	speaker = unit.data.label
 	line = REVIVAL_LINES[index] if unit.has_meta("revived") else LINES[index]
-	_portrait = load("res://ui/assets/inn/%s.png" % unit.data.model)
+	_portrait = Portraits.for_unit(unit)
 	_remaining = maxf(4.0, duration + 0.5)
 	show()
 	set_process(true)

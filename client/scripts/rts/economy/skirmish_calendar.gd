@@ -40,11 +40,14 @@ static func advance(game: RtsMatch, step: int, draw: Callable) -> void:
 	for site in game.structures:
 		if site.kind not in ["office", "village"] or not site.is_complete() or not game.rival_factions.has(site.side):
 			continue
-		var capital := site.side + 1
-		if game.first_building("office", capital, site.side) == null:
+		# 4607A0 pools each faction's receipts, even after its first city falls.
+		var capital := game.diplomacy.Transfer.capital(game, site.side)
+		if capital < 0:
 			continue
+		# Only 45C390 (city) doubles computer income. 429FB0 (village) does not.
+		var city := site.kind == "office"
 		var row := {"population": site.villagers, "rate": site.tax_rate,
-				"taxBase": 50 if site.kind == "office" else 0, "ownerKind": 3}
+				"taxBase": 50 if city else 0, "ownerKind": 3 if city else 0}
 		City.step_state(row, {"type": "ECON-R002"})
 		game.stocks[capital].add("gold", row.tax)
 

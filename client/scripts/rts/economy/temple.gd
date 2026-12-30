@@ -256,6 +256,9 @@ func _apply(city: int, index: int, side := 0) -> void:
 						unit.mount.health = unit.mount.data.hp
 					if unit.kind == "horse":
 						unit.health = unit.data.hp
+				elif index == 10 and unit.kind == "worker" and unit.map_index == city:
+					# 424685 treats local personnel before the army-wide pass.
+					unit.health = unit.data.hp
 				elif unit.kind in RtsUnit.SOLDIERS or unit.kind in ["general", "commander"]:
 					if index == 6:
 						unit.stamina = 100.0

@@ -22,6 +22,7 @@ const GATHER_STAGES := [
 	preload("res://ui/assets/hud/gather_1.png"), preload("res://ui/assets/hud/gather_2.png"),
 	preload("res://ui/assets/hud/gather_3.png"), preload("res://ui/assets/hud/gather_4.png"),
 	preload("res://ui/assets/hud/gather_5.png"), preload("res://ui/assets/hud/gather_6.png"),
+	preload("res://ui/assets/hud/hourglass.png"),
 ]
 
 var match_game: RtsMatch
@@ -277,15 +278,12 @@ func _draw_worker(unit: RtsUnit, cam: Camera3D, head: Vector2, ratio: float) -> 
 		icon = WORKER_IRON if unit.orders[0].option == "iron" else WORKER_WOOD
 	elif unit.assigned != null and unit.assigned.kind == "farm" and not unit.resting:
 		var job: String = unit.assigned.reserved_jobs.get(unit, "")
-		icon = preload("res://ui/assets/opening/meat.png") if job == "meat" else PRODUCE.get(job)
+		icon = PRODUCE.get(job)
 	elif match_game.is_idle(unit) and (not selected or not preview.is_empty()):
 		icon = WORKER_IDLE
 	if icon != null:
 		var side := 15.0 * factor
-		if icon.get_width() >= 40:
-			draw_circle(head - Vector2(0, side * 0.5), side * 0.56, Color("#fffbed"))
-			head.y -= side * 0.14
-			side *= 0.72
+		# The original overhead markers include their own light circular backing.
 		draw_texture_rect(icon, Rect2(head - Vector2(side * 0.5, side), Vector2.ONE * side), false)
 
 

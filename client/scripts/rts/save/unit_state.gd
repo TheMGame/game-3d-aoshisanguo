@@ -20,7 +20,8 @@ const VALUES := {
 }
 const LINKS := ["garrison_gate", "interior", "cutting_tree", "delivery_target", "_shaft",
 		"bow_target", "commander", "assigned", "transient_target", "clearing_site"]
-const META := {"plague_city": TYPE_INT, "riot_city": TYPE_INT, "person_id": TYPE_INT, "spawn_search_cell": TYPE_VECTOR2I}
+const META := {"plague_city": TYPE_INT, "riot_city": TYPE_INT, "person_id": TYPE_INT, "spawn_search_cell": TYPE_VECTOR2I,
+		"muster_city": TYPE_INT}
 
 
 static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
@@ -38,12 +39,13 @@ static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 		state.combat_level = unit.combat_level
 		state.combat_xp = unit.combat_xp
 		state.magic = unit.magic.capture()
+		state.combat_condition = unit.combat_condition
+		state.lacks_rations = unit.lacks_rations
+	if unit.has_stances():
 		state.stance = int(unit.stance)
 		state.guard_map = unit.guard_map
 		state.guard_origin = unit.guard_origin
 		state.returning_to_post = unit.returning_to_post
-		state.combat_condition = unit.combat_condition
-		state.lacks_rations = unit.lacks_rations
 	if unit.kind in RtsUnit.UTILITY:
 		state.deployed = unit.deployed
 		if unit.kind == "supply_cart" and unit.deployed:
@@ -81,6 +83,11 @@ static func capture(unit: RtsUnit, ref_id: Callable) -> Dictionary:
 			"option": order.option, "gate_key": order.gate_key, "passing_gate": order.passing_gate,
 			"travel_key": order.travel_link.get("key", ""),
 		})
+		if order.village_scan_steps > 0:
+			state.orders.back().village_scan_steps = order.village_scan_steps
+		if order.kind == RtsOrder.Kind.PATROL:
+			state.orders.back().patrol_path = order.patrol_path.duplicate()
+			state.orders.back().patrol_home = order.patrol_home
 		if order.kind == RtsOrder.Kind.HAUL:
 			var row: Dictionary = state.orders.back()
 			row.pickup = ref_id.call(order.pickup) if is_instance_valid(order.pickup) else -1
@@ -176,6 +183,8 @@ static func valid(state: Dictionary, map_count: int) -> bool:
 	for key: String in META:
 		if state.has(key) and typeof(state[key]) != META[key]:
 			return false
+	if state.has("muster_city") and (state.muster_city < 0 or state.muster_city >= map_count or state.muster_city == 1):
+		return false
 	for key in ["plague_city", "riot_city"]:
 		if state.has(key) and (state.kind != "worker" or state[key] < 0 or state[key] >= map_count):
 			return false
@@ -234,6 +243,18 @@ static func valid(state: Dictionary, map_count: int) -> bool:
 				or not order.get("target") is int or order.target < -1 or not order.get("option") is String \
 				or not order.get("gate_key") is String or not order.get("travel_key") is String or not order.get("passing_gate") is bool:
 			return false
+		if order.has("village_scan_steps") and (order.kind not in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] \
+				or not order.village_scan_steps is int or order.village_scan_steps < 0 or order.village_scan_steps > 74):
+			return false
+		if order.kind == RtsOrder.Kind.PATROL:
+			if (state.kind != "general" and state.kind not in RtsUnit.SOLDIERS) or state.has("summon_id") \
+					or order.target != -1 or not order.get("patrol_path") is Array or not order.get("patrol_home") is int \
+					or order.patrol_home < -1 or order.patrol_home > order.patrol_path.size() \
+					or (order.patrol_home >= 0 and order.patrol_path.is_empty()):
+				return false
+			for waypoint in order.patrol_path:
+				if not waypoint is Vector3 or not waypoint.is_finite():
+					return false
 		if order.kind == RtsOrder.Kind.HAUL:
 			if state.kind != "worker" or order.option not in ["once", "repeat"] or not order.get("pickup") is int \
 					or not order.get("recipient") is int or not Haul.valid_counts(order.get("manifest")) \
@@ -265,12 +286,13 @@ static func spawn(game: RtsMatch, state: Dictionary) -> RtsUnit:
 		unit.restore_combat(state.get("combat_level", 1), state.get("combat_xp", 0))
 		if state.has("magic") and not unit.magic.restore(unit, state.magic):
 			return null
+		unit.combat_condition = state.get("combat_condition", 50)
+		unit.lacks_rations = state.get("lacks_rations", state.get("hungry", false))
+	if unit.has_stances():
 		unit.stance = state.get("stance", RtsUnit.Stance.ATTACK)
 		unit.guard_map = state.get("guard_map", -1)
 		unit.guard_origin = state.get("guard_origin", Vector3.ZERO)
 		unit.returning_to_post = state.get("returning_to_post", false)
-		unit.combat_condition = state.get("combat_condition", 50)
-		unit.lacks_rations = state.get("lacks_rations", state.get("hungry", false))
 	if state.get("warhorse", false):
 		unit.set_warhorse(game.config.profiles["MODEL-185"])
 	# Spawn avoids occupied cells. A saved position can be mid-stride or
@@ -329,6 +351,10 @@ static func restore(game: RtsMatch, unit: RtsUnit, state: Dictionary, resolve: C
 	# Do not reissue orders. Doing so clears progress and may debit a job twice.
 	for row: Dictionary in state.orders:
 		var order := RtsOrder.new(row.kind, row.map_index, row.point, resolve.call(row.target), row.option)
+		order.village_scan_steps = row.get("village_scan_steps", 0)
+		if order.kind == RtsOrder.Kind.PATROL:
+			order.patrol_path.assign(row.patrol_path)
+			order.patrol_home = row.patrol_home
 		if order.kind == RtsOrder.Kind.HAUL:
 			order.pickup = resolve.call(row.pickup) as RtsStructure
 			order.recipient = resolve.call(row.recipient) as Node3D

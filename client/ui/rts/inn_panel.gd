@@ -2,6 +2,7 @@ extends Control
 ## Keep the essential details within the 800 x 600 HUD. On wider screens
 ## the extra parchment can hold the ability bars and a treasury preview.
 const Inn := preload("res://scripts/rts/economy/inn_recruitment.gd")
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 const Art := preload("res://ui/rts/worker_art.gd")
 const INK := Color("#5b210d")
 const RED := Color("#9a210b")
@@ -81,7 +82,7 @@ func sync(building: RtsStructure) -> void:
 		selected = _ids[0] if not _ids.is_empty() else -1
 		for i in _ids.size():
 			var stats: Dictionary = game.config.generals[_ids[i]]
-			_cards[i].icon = load("res://ui/assets/inn/%s.png" % stats.model)
+			_cards[i].icon = Portraits.texture(_ids[i], stats.model)
 			_cards[i].tooltip_text = "%s　%s" % [stats.label, game.config.profiles[stats.model_id].label]
 	for i in _cards.size():
 		var card := _cards[i]

@@ -182,6 +182,12 @@ func _finish_tax(apply: bool) -> void:
 
 func _key(event: InputEventKey) -> void:
 	var code := event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if (code == KEY_P and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
+			and not _build_menu and not source.paused and not source.finished and _keys.find_key(code) == null
+			and not source.skirmish.is_empty() and not _has_workers() and selected_units.any(func(u): return u.can_patrol())):
+		_set_mode("patrol")
+		get_viewport().set_input_as_handled()
+		return
 	# Preserve attack-move for selected troops and Z → A for construction.
 	if (code == KEY_A and not event.ctrl_pressed and not event.alt_pressed and _binding.is_empty()
 			and not _build_menu and not source.paused and not source.finished and selected_units.is_empty()
@@ -534,8 +540,10 @@ func _set_mode(mode: String) -> void:
 		sounds.click()
 		_build_menu = true
 		super._set_mode(mode)
-	elif mode == "attack_move" and not _has_workers() and not source.skirmish.is_empty():
+	elif mode in ["attack_move", "patrol"] and not _has_workers() and not source.skirmish.is_empty():
 		super._set_mode(mode)
+		if mode == "patrol":
+			_announce("左键选择巡逻地点，按住 Shift 连续加点，右键取消。")
 	elif mode in ["collect", "repair"] and _has_workers():
 		sounds.click()
 		super._set_mode(mode)
@@ -582,7 +590,7 @@ func _return_cargo() -> void:
 	var accepted := false
 	var missing := false
 	for unit in selected_units:
-		if not _selectable(unit) or unit.kind != "worker" or unit.cargo_material == 0:
+		if not _selectable(unit) or unit.kind != "worker" or (unit.cargo_material == 0 and not SourceMatch.PackHorses.loaded(unit)):
 			continue
 		var trip := source.economy.return_order(unit)
 		if trip == null:
@@ -787,9 +795,18 @@ func _can_attack_at(index: int, enemy: RtsUnit = null) -> bool:
 	return selected_units.any(func(u): return u.side == 0 and source.can_attack_at(u, index, enemy))
 
 
+func _is_delivery_target(site: RtsStructure) -> bool:
+	if site != null and site.kind == "arch" and site.is_complete():
+		for unit in selected_units:
+			if _selectable(unit) and unit.home_city == site.map_index and SourceMatch.PackHorses.loaded(unit):
+				return true
+	return super._is_delivery_target(site)
+
+
 func _can_open_haul(site: RtsStructure) -> bool:
 	return site != null and site.kind == "warehouse" and site.side == 0 and site.is_complete() \
-			and selected_units.size() == 1 and selected_units[0].kind == "worker" and selected_units[0].cargo_material == 0
+			and selected_units.size() == 1 and selected_units[0].kind == "worker" and selected_units[0].cargo_material == 0 \
+			and not SourceMatch.PackHorses.loaded(selected_units[0])
 
 
 func _work_at(screen: Vector2, point: Vector3, arch: RtsStructure = null) -> Node3D:
@@ -854,6 +871,14 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 					source.command(member, RtsOrder.new(RtsOrder.Kind.ATTACK, index, visit.location(), visit), queued)
 				attack_order_accepted.emit(screen)
 				return
+		if _has_workers():
+			var statue := source.statues.pick(screen)
+			if statue != null:
+				for worker in selected_units:
+					if worker.kind == "worker" and source.statues.assign(worker, statue, queued):
+						work_order_accepted.emit(screen)
+						break
+				return
 		if index == RtsMatch.CityConnections.FIELD and enemy == null:
 			var link := _city_link_at(screen, point)
 			if not link.is_empty():
@@ -867,14 +892,6 @@ func _context(screen: Vector2, point: Vector3, index: int, queued: bool) -> void
 			var wall := _wall_at(screen)
 			if not wall.is_empty():
 				_order_wall(wall, screen, queued)
-				return
-		if _has_workers():
-			var statue := source.statues.pick(screen)
-			if statue != null:
-				for worker in selected_units:
-					if worker.kind == "worker" and source.statues.assign(worker, statue):
-						work_order_accepted.emit(screen)
-						break
 				return
 		var depot := _structure_at(screen, point, 0)
 		if depot != null and depot.kind in ["stable", "shipyard", "arsenal"] and depot.is_complete() and _has_workers():
@@ -944,7 +961,24 @@ func _study_label() -> String:
 	return source.config.profiles[study_id].label
 
 
+func _send_patrol(point: Vector3, queued: bool) -> void:
+	var count := 0
+	for member in selected_units:
+		if member.can_patrol() and source.command(member, RtsOrder.new(RtsOrder.Kind.PATROL, source.active_map, point), queued):
+			count += 1
+	if count == 0:
+		_announce("请在当前地图选择另一处可到达的巡逻地点。")
+		return
+	if not queued:
+		_set_mode("")
+	_mark_order(point)
+	_announce("%d 名将士已收到巡逻命令。" % count)
+
+
 func _use_mode(screen: Vector2, queued: bool) -> void:
+	if order_mode == "patrol":
+		_send_patrol(source.ground_point(screen), queued)
+		return
 	if order_mode == "skill":
 		var target: String = BattlePanel.Rules.describe(skill_id).target
 		var reason: String
@@ -1079,7 +1113,7 @@ func _choose(picked: Array[RtsUnit], additive: bool) -> void:
 	worker_hud.commander.hide()
 	prop_id = ""
 	_statue_key = ""
-	if order_mode in ["collect", "repair", "manifest", "haul"]:
+	if order_mode in ["collect", "repair", "manifest", "haul", "patrol"]:
 		_set_mode("")
 	super._choose(picked, additive)
 	if not picked.is_empty():
@@ -1090,7 +1124,7 @@ func _click_select(screen: Vector2, additive: bool, double_click := false) -> vo
 	if source.active_map == 1 and _unit_at(screen, 0) == null:
 		var point := source.ground_point(screen)
 		for site in source.structures:
-			if site.kind == "shipyard" and is_instance_valid(site.pier) and point.distance_to(site.pier.position) < 1.7:
+			if site.kind == "shipyard" and site.side == 0 and is_instance_valid(site.pier) and point.distance_to(site.pier.position) < 1.7:
 				_return_to_yard(site)
 				return
 	super._click_select(screen, additive, double_click)
@@ -1134,6 +1168,9 @@ func _click_select(screen: Vector2, additive: bool, double_click := false) -> vo
 			return
 		var cell := region.world_to_cell(point)
 		for row: Dictionary in region.layout.source_objects.objects:
+			if row.model_id == "MODEL-144" and not source.skirmish.is_empty():
+				# The recorded origin is stale once picked up, moved or consumed.
+				continue
 			if cell == Vector2i(floori(row.at[0]), floori(row.at[1])):
 				prop_id = row.model_id
 				_statue_key = "%d/%d" % [source.active_map, row.source_index]
@@ -1155,6 +1192,11 @@ func _selected_profile() -> String:
 
 
 func _refresh_text() -> void:
+	if prop_id == "MODEL-144" and not source.skirmish.is_empty():
+		var head: Node3D = source.statues.heads.get(_statue_key)
+		if head == null or not head.visible or head.get_meta("statue_map") != source.active_map:
+			prop_id = ""
+			_statue_key = ""
 	if order_mode == "skill" and (not is_instance_valid(skill_user) or not skill_user.alive or skill_user.map_index != source.active_map):
 		_set_mode("")
 	if order_mode in ["manifest", "haul"]:
@@ -1582,11 +1624,14 @@ func _refresh_actions() -> void:
 				_command("下马", "stable/dismount", _release_mounts)
 			if selected_units.any(func(member): return member.kind in RtsUnit.ARTILLERY):
 				_command("攻击移动", "hud/attack", _set_mode.bind("attack_move"), _key_name("attack_move"))
+			if selected_units.any(func(member): return member.can_patrol()):
+				var patrol := _battle_button("巡逻", "patrol", _set_mode.bind("patrol"))
+				patrol.tooltip_text = ("巡逻　P" if _keys.find_key(KEY_P) == null else "巡逻") + "　选择地点后往返，按住 Shift 连续加点"
 			var leader := _general()
 			if selected_units.size() == 1 and worker_hud.opening.combat_card.is_visible_in_tree():
 				_command("查看", "academy/topic_61", worker_hud.opening.combat_card.toggle_details, "切换人物详情与战况")
-			elif selected_units.any(func(member): return member.kind == "general" or member.kind in RtsUnit.SOLDIERS):
-				var stance := selected_units[0].stance
+			elif selected_units.any(func(member): return member.has_stances()):
+				var stance: int = selected_units.filter(func(member): return member.has_stances())[0].stance
 				_battle_button(BattlePanel.STANCES[stance], BattlePanel.SYMBOLS[stance], battle_panel.open_stances)
 			if leader != null and selected_units.size() == 1 and leader.side == 0:
 				_command("武将技", "academy/topic_63", battle_panel.open_skills.bind(leader), "施放或分配技能点")

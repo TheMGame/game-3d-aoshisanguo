@@ -92,7 +92,7 @@ func configure(ui: Control, city: RtsMinimap, field: RtsMinimap) -> void:
 	bar.add_child(filters)
 	filters.size = Vector2(25, 40)
 	Art.button(filters, "health", Vector2.ZERO, Vector2(25, 18), _select_weakest, "选中生命最低的民夫")
-	Art.icon_button(filters, "labor", Art.texture("idle_worker"), Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
+	Art.button(filters, "labor", Vector2(0, 22), Vector2(25, 18), _select_idle, "选中本城闲置民夫")
 	Art.icon_button(filters, "mounted_haul", preload("res://ui/assets/logistics/load.png"),
 			Vector2(0, 50), Vector2(28, 28), ui._open_haul, "运载", true).hide()
 	bar.add_child(commands)
@@ -253,11 +253,17 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 		label.add_theme_color_override("font_shadow_color", Color(1.0, 0.95, 0.8, 0.62))
 		_office_labels.append(label)
 	# Original command 0x499 occupies the fourth slot on the ruler's panel.
+	# A few legacy node names refer to different actions (lord, diplomacy, tax).
+	# Share the same sprites as the corresponding unit cards and HUD commands.
 	var actions := [
-		["office", "县衙", _focus_office], ["guard", "选中军士", _select_troops],
-		["lord", "寻找闲置民夫", _ui._focus_idle], ["appoint", "任命治安、科技、祭祀或政务官", _open_appointments],
-		["town", "城外战场", _ui._switch.bind(1)], ["treasury", "物资", _toggle_stock],
-		["laborer", "选中本城民夫", _select_workers], ["scrolls", "帮助", _toggle_help],
+		["office", "县衙", _focus_office, MenuArt.texture("office")],
+		["guard", "选中军士", _select_troops, opening.art("warrior")],
+		["lord", "寻找闲置民夫", _ui._focus_idle, opening.art("resting")],
+		["appoint", "任命治安、科技、祭祀或政务官", _open_appointments],
+		["town", "城外战场", _ui._switch.bind(1), Art.texture("leave")],
+		["treasury", "物资", _toggle_stock, Art.texture("stock")],
+		["laborer", "选中本城民夫", _select_workers, MenuArt.texture("laborer")],
+		["scrolls", "帮助", _toggle_help, MenuArt.texture("scrolls")],
 	]
 	for i in actions.size():
 		var rect := Rect2(37 * (i % 2), 37 * floori(i / 2.0), 35, 35)
@@ -266,7 +272,7 @@ func show_commander(player: String, portrait: int, color: Color) -> void:
 			appoint_button = appointments.command(lord_commands, "appoint", rect.position, actions[i][2], actions[i][1])
 			button = appoint_button
 		else:
-			button = Art.icon_button(lord_commands, actions[i][0], MenuArt.texture(actions[i][0]),
+			button = Art.icon_button(lord_commands, actions[i][0], actions[i][3],
 					rect.position, Vector2(35, 35), actions[i][2], actions[i][1], true)
 		IconBadge.decorate(button, COMMANDER_KEYS[i], COMMANDER_NAMES[i])
 	_refresh_counts(_ui.match_game)

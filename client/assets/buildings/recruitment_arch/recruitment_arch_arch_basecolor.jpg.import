@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://deuwrtgay8dah"
-path="res://.godot/imported/recruitment_arch_arch_basecolor.jpg-d437a9951c33cff792979b8d167540bf.ctex"
+path.s3tc="res://.godot/imported/recruitment_arch_arch_basecolor.jpg-d437a9951c33cff792979b8d167540bf.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "172b18ddeef72291d8eef6643ff97e37"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/buildings/recruitment_arch/recruitment_arch_arch_basecolor.jpg"
-dest_files=["res://.godot/imported/recruitment_arch_arch_basecolor.jpg-d437a9951c33cff792979b8d167540bf.ctex"]
+dest_files=["res://.godot/imported/recruitment_arch_arch_basecolor.jpg-d437a9951c33cff792979b8d167540bf.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

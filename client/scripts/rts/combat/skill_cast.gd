@@ -113,7 +113,7 @@ static func request(game: RtsMatch, caster: RtsUnit, id: int, target: RtsUnit = 
 		elif not eligible(game, caster, target, info) or target not in game.units:
 			return "目标不符合条件，或状态栏已满"
 		cell = region.world_to_cell(target.position)
-	var lead := int(RtsUnit.CONTACT_FRAME.get(caster.data.get("model", ""), 0))
+	var lead := int(RtsUnit.CAST_FRAME.get(caster.data.get("model", ""), 0))
 	var nearby := Rules.in_range(region.world_to_cell(caster.position), cell, caster.combat_level)
 	if nearby and lead == 0:
 		return ground(game, caster, id, cell, side) if target == null else execute(game, caster, id, target, side)
@@ -154,12 +154,15 @@ static func advance(game: RtsMatch, caster: RtsUnit, delta: float) -> void:
 		return
 	if cast.left < 0:
 		caster.reset_path()
-		cast.left = int(RtsUnit.CONTACT_FRAME.get(caster.data.get("model", ""), 0))
+		var model: String = caster.data.get("model", "")
+		cast.left = int(RtsUnit.CAST_FRAME.get(model, 0))
+		if model == "mystic" and game.has_method("_draw_sample"):
+			cast.gesture = int(game.call("_draw_sample")) % 3
 		caster.intent = "施放" + RtsUnit.Skills.label(cast.id)
 	if cast.left > 0:
 		if game.combat.action_step(caster):
 			cast.left -= 1
-		caster.strike(cast.left / 30.0)
+		caster.cast_pose(cast.left, cast.get("gesture", 0))
 		if cast.left > 0:
 			return
 	caster.magic.pending = {}
@@ -283,11 +286,10 @@ static func _finish(game: RtsMatch, caster: RtsUnit, id: int, rank: int, affecte
 	caster.magic.mana -= Rules.mana_cost(id, rank, caster.data)
 	caster.magic.last_skill = id
 	caster.gain_combat_xp(1)
-	caster.clear_orders()
-	caster.cancel_bow()
-	caster.strike()
 	# Occupy the existing action cycle. No speculative second per-spell timer.
 	caster.cooldown = caster.data.period
+	caster.clear_orders()
+	caster.cancel_bow()
 	caster.intent = RtsUnit.Skills.label(id)
 	if caster.side == 0:
 		var count := "，影响%d人" % affected if affected > 0 else ""

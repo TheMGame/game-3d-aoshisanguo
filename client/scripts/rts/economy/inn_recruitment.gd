@@ -48,7 +48,7 @@ func seconds_left() -> int:
 	return ceili((PERIOD - roundi(_game.elapsed / STEP) % PERIOD) * STEP)
 
 
-func refresh(draw: Callable) -> void:
+func refresh(draw: Callable, weekly := true) -> void:
 	var sites: Array[RtsStructure] = []
 	for site in _game.structures:
 		if site.kind == "inn" and site.is_complete() and site.map_index != RtsMatch.CityConnections.FIELD:
@@ -59,7 +59,8 @@ func refresh(draw: Callable) -> void:
 	var divisor := maxi(8, sites.size())
 	for id in pool:
 		if pool[id] > 0:
-			pool[id] -= 1
+			if weekly:
+				pool[id] -= 1
 			if pool[id] > 0:
 				continue
 		for site in sites:

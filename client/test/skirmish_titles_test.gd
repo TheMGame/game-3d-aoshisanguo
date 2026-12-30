@@ -5,6 +5,7 @@ const Opening := preload("res://scripts/rts/map/multi03_opening.gd")
 const Lobby := preload("res://ui/rts/skirmish_lobby.gd")
 const Titles := preload("res://scripts/rts/units/general_titles.gd")
 const PanelScript := preload("res://ui/rts/title_panel.gd")
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 const Snapshot := preload("res://scripts/rts/save/match_state.gd")
 var game: Opening
 var ui: Control
@@ -38,6 +39,7 @@ func _run() -> void:
 	var hero := game.units[5]
 	var other := game.spawn_unit("general", 0, 0, hero.position, 173)
 	game.inns.pool.erase(173)
+	_test_portraits(other)
 	_test_ranks(hero)
 	await _test_panel(hero, other)
 	_test_week(hero, other)
@@ -48,6 +50,27 @@ func _run() -> void:
 	await process_frame
 	print("Skirmish titles: %d/%d checks passed" % [checks - failures, checks])
 	quit(int(failures > 0))
+
+
+func _test_portraits(zhang: RtsUnit) -> void:
+	var used := {}
+	for id in game.config.generals:
+		used[Portraits.index(id)] = true
+	check(game.config.generals.size() == 321 and used.size() == 157 and used.keys().all(
+			func(group): return group >= 0 and group < 157), "All 321 officers use the 157 portrait groups")
+	check(Portraits.index(41) == 23 and Portraits.index(173) == 125 and Portraits.index(196) == 140
+			and Portraits.index(110) == Portraits.index(228), "Same class can differ, different classes can share")
+	var fallback := load("res://ui/assets/inn/strategist.png")
+	check(Portraits.index(-1) == -1 and Portraits.texture(-1, "strategist") == fallback,
+			"Unknown general uses class art")
+	var path := "res://ui/assets/officers/p125.png"
+	check(Portraits.for_unit(zhang) == load(path), "Zhang Zhao uses portrait group 125")
+	for group in used:
+		var painting := load(Portraits.ART % group) as Texture2D
+		if painting == null or painting.get_size() != Vector2(208, 330):
+			check(false, "Missing or malformed group %d" % group)
+			return
+	check(true, "All 157 portrait files load at card resolution")
 
 
 func _test_ranks(hero: RtsUnit) -> void:
@@ -86,6 +109,8 @@ func _test_panel(hero: RtsUnit, other: RtsUnit) -> void:
 	var panel := ui.get_node_or_null("TitlePanel") as PanelScript
 	if not check(panel != null, "Open the title panel"):
 		return
+	check(panel._portrait.texture != null and panel._portrait.texture == Portraits.for_unit(hero),
+			"Title panel shows the selected officer")
 	check(panel.confirm.disabled and panel.gold.max_value == 500, "Nothing selected and budget visible")
 	panel.tabs[3].pressed.emit()
 	panel.choices[5].pressed.emit()

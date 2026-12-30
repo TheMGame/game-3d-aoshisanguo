@@ -75,6 +75,7 @@ func capture(ui: Control) -> Dictionary:
 	data.ice = game.ice.capture()
 	data.fields = game.fields.capture(game)
 	data.summons = game.summons.capture(game)
+	data.pack_horses = Opening.PackHorses.capture(game)
 	var temple := game.temples
 	data.temple = {"fortune": temple.fortune, "fallen": temple.fallen.duplicate(),
 			"revival_progress": temple.revival_progress.duplicate(),
@@ -228,6 +229,8 @@ static func valid(data: Dictionary) -> bool:
 	var reviving := {}
 	var listed := {}
 	var trainees := {}
+	var city_owners := {}
+	var active_sites := []
 	for row in data.structures:
 		if not row is Dictionary or not row.has_all(World.BUILDING_FIELDS):
 			return false
@@ -236,6 +239,8 @@ static func valid(data: Dictionary) -> bool:
 		if row.map_index < 0 or row.map_index >= count or not row.position is Vector3 or not row.position.is_finite():
 			return false
 		if row.kind == "office":
+			if not row.destroyed and row.progress == 1.0:
+				city_owners[row.map_index] = row.side
 			if not row.get("merchant_block_until", 0) is int or row.get("merchant_block_until", 0) < 0:
 				return false
 			for key in ["local_order", "local_morale"]:
@@ -243,12 +248,18 @@ static func valid(data: Dictionary) -> bool:
 					return false
 		if (row.kind in Opening.TRAINING or row.kind == "elite_barracks") and not World.valid_barracks(row, trainees):
 			return false
-		if row.has("visit") and (row.kind != "market" or row.destroyed or row.side != 0 or row.progress != 1.0 \
-				or not Opening.MerchantVisit.valid(row.visit)):
-			return false
+		if row.has("visit"):
+			if row.kind != "market" or row.destroyed or row.progress != 1.0 or not row.side is int \
+					or row.side < 0 or row.side > start.skirmish.get("ai", 0) or not Opening.MerchantVisit.valid(row.visit):
+				return false
+			if row.side > 0 and (row.visit.buy != Opening.Market.EMPTY or row.visit.sell != Opening.Market.EMPTY):
+				return false
 		if row.kind == "shipyard":
 			if not row.get("dock", Vector2i(-1,-1)) is Vector2i or not row.queue is Array or not row.jobs is Array \
 					or row.queue.size() > 10 or row.jobs.size() > 5:
+				return false
+			if not row.queue.is_empty() and (row.destroyed or row.progress != 1.0 or not row.side is int \
+					or row.side < 0 or row.side > start.skirmish.get("ai", 0) or row.get("dock", Vector2i(-1,-1)) == Vector2i(-1,-1)):
 				return false
 			for j in row.queue.size():
 				var job: Variant = row.queue[j]
@@ -265,8 +276,10 @@ static func valid(data: Dictionary) -> bool:
 						or not job.get("work") is int or job.work < 0 or job.work > RtsMatch.Stable.WORK \
 						or (j > 0 and job.paid) or (not job.paid and job.work > 0):
 					return false
-		if row.kind == "arsenal" and not World.valid_arsenal(row):
+		if row.kind == "arsenal" and not World.valid_arsenal(row, start.skirmish.get("ai", 0)):
 			return false
+		if row.has("visit") or (row.kind in ["arsenal", "shipyard"] and not row.queue.is_empty()):
+			active_sites.append(row)
 		if row.kind == "temple" and not row.destroyed:
 			var incense: Variant = row.get("incense", 90)
 			if not incense is int or incense < 0 or incense > 100:
@@ -314,6 +327,9 @@ static func valid(data: Dictionary) -> bool:
 		for id in ranks:
 			if not progress.has(id) or not RtsUnit.SkillState.valid({"mana": 0, "ranks": ranks[id], "active": []}, true, progress[id].x):
 				return false
+	for site in active_sites:
+		if city_owners.get(site.map_index, -1) != site.side or (site.side > 0 and site.map_index < 2):
+			return false
 	var titles := {}
 	for row in data.units:
 		if not row is Dictionary or not Units.valid(row, count) or row.get("fallen_at", 0.0) > data.running.elapsed:
@@ -333,6 +349,8 @@ static func valid(data: Dictionary) -> bool:
 			if titles.has(slot):
 				return false
 			titles[slot] = true
+	if not Opening.PackHorses.valid(data.get("pack_horses", []), data.units):
+		return false
 	return data.interface.has_all(["groups", "units", "building", "resource", "city", "gate", "members", "plot", "departing", "commander"])
 
 
@@ -391,6 +409,8 @@ func restore(ui: Control, data: Dictionary) -> bool:
 	if not game.fields.valid(game, data.get("fields", []), data.units.size()):
 		return false
 	if not RtsMatch.Summons.valid(data.get("summons", []), data.units):
+		return false
+	if not Opening.PackHorses.valid(data.get("pack_horses", []), data.units):
 		return false
 	for row in data.units:
 		if row.get("magic", {}).has("pending") and not game.maps[row.map_index].playable_cells.has_point(row.magic.pending.cell):
@@ -473,9 +493,14 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		if unit == null:
 			return false
 		_register(unit)
-	for item in game.structures:
-		if game._visits.has(item):
-			_register(game._visits[item])
+	# Legacy saves omit computer visitors. Register only IDs actually written,
+	# so a newly eligible market cannot shift later targets in orders or arrows.
+	for i in data.structures.size():
+		if data.structures[i].has("visit"):
+			var market := game.structures[i]
+			if not game._visits.has(market):
+				return false
+			_register(game._visits[market])
 	# Rebuild reservations directly, without charging supplies, paying a
 	# second recruitment fee, issuing new orders or advancing game time.
 	for i in data.structures.size():
@@ -483,9 +508,13 @@ func restore(ui: Control, data: Dictionary) -> bool:
 			return false
 		var site := game.structures[i]
 		if data.structures[i].has("visit"):
-			if not game._visits.has(site):
-				return false
 			game._visits[site].restore(data.structures[i].visit)
+		if site.side > 0 and site.kind in ["arsenal", "shipyard"]:
+			for job in site.queue:
+				if site.kind == "arsenal" and not RtsMatch.Arsenal.unlocked(game, site.side, job.kind):
+					return false
+				if job.kind == "tower_ship" and not game.research_for(site.side).has_tower_ship():
+					return false
 		if site.kind == "shipyard":
 			var dock: Vector2i = data.structures[i].get("dock", game.navy.NONE)
 			if dock != game.navy.NONE and (not site.is_complete() or game.navy.shore(site, dock, 0) != dock):
@@ -554,6 +583,7 @@ func restore(ui: Control, data: Dictionary) -> bool:
 		Units.restore(game, game.units[i], data.units[i], _resolve)
 		if game.units[i].alive and game.units[i].magic.effects.has(21):
 			game.units[i].set_mirrors(true)
+	Opening.PackHorses.restore(game, data.get("pack_horses", []))
 	for i in data.units.size():
 		var ship := game.units[i]
 		if not ship.is_ship() and ship.kind not in ["kite_cart", "supply_cart"]:

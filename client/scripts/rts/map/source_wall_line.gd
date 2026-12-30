@@ -11,7 +11,7 @@ static var _wall_mesh: ArrayMesh
 static var _cap_mesh: ArrayMesh
 
 
-static func build(data: Dictionary) -> Dictionary:
+static func build(data: Dictionary, ground: Array) -> Dictionary:
 	var rows: Array = data.objects.filter(func(row): return int(row.class_index) in [37, 38])
 	rows.sort_custom(func(a, b): return a.at[0] < b.at[0])
 	var result := {}
@@ -51,13 +51,21 @@ static func build(data: Dictionary) -> Dictionary:
 				left = CityGate.LEFT_JOIN * CityGate.MODEL_SCALE
 				right = CityGate.RIGHT_JOIN * CityGate.MODEL_SCALE
 			else:
-				var visual := TowerPassage.create(kit.get_node("Tower").mesh, i == 0, i == rows.size() - 1)
+				var last := i == rows.size() - 1
+				var terrain: String = ground[floori(anchor.z)]
+				var extend := last and aim.x > 0 and _open_to_east_edge(terrain, anchor.x)
+				var visual := TowerPassage.create(kit.get_node("Tower").mesh, i == 0, last and not extend)
 				visual.name = piece
 				visual.basis = frame.scaled_local(Vector3(1, 1, TowerPassage.DEPTH_SCALE))
 				visual.position = frame.z * TowerPassage.PROJECTION
 				root.add_child(visual)
 				left = Vector3(-TOWER_SOCKET.x, 0, TOWER_SOCKET.z)
 				right = TOWER_SOCKET
+				if extend:
+					# Follow the tower's axis, cutting the far end flush with the edge.
+					var socket := anchor + frame * right
+					var edge := socket + aim * ((terrain.length() - socket.x) / aim.x)
+					_add_wall(_wall_mesh, _cap_mesh, segment, socket, edge, aim, Vector3.RIGHT, false, true)
 			segment.left = anchor + frame * left
 			segment.right = anchor + frame * right
 			segment.axis = aim
@@ -98,6 +106,16 @@ static func build(data: Dictionary) -> Dictionary:
 	return result
 
 
+static func _open_to_east_edge(row: String, tower_x: float) -> bool:
+	# Leave towers backed by water or impassable terrain closed.
+	if row.length() - tower_x <= TowerPassage.FACE:
+		return false
+	for x in range(ceili(tower_x), row.length()):
+		if row[x] != ".":
+			return false
+	return true
+
+
 static func _add_wall(source: Mesh, cap: Mesh, owner: Dictionary, left: Vector3, right: Vector3,
 		left_normal: Vector3, right_normal: Vector3, close_left: bool, close_right: bool) -> void:
 	var delta := right - left
@@ -114,6 +132,8 @@ static func _add_wall(source: Mesh, cap: Mesh, owner: Dictionary, left: Vector3,
 		right_normal = axis
 	var visual := MeshInstance3D.new()
 	visual.name = "Wall"
+	if close_right and owner.piece == "Tower":
+		visual.set_meta("beyond_tower", true)
 	visual.set_meta("deck_length", delta.length() / CityGate.MODEL_SCALE)
 	visual.mesh = WallJoint.fit_tiles(source, cap, delta.length() / CityGate.MODEL_SCALE,
 		to_local * -right_normal, to_local * -left_normal, close_right, close_left)

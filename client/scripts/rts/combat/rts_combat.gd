@@ -17,6 +17,7 @@ const STONE_RANGE := 4.5
 const SimRules := preload("res://scripts/sim/sim_rules.gd")
 const BOLT_INTERVAL := 3 * preload("res://scripts/rts/map/worker_clock.gd").STEP
 const ALERT_PERIOD := 26 * 12
+const SQUAD_RESPONSE_DISTANCE := 30
 const STEP := preload("res://scripts/rts/map/worker_clock.gd").STEP
 const GENERAL_VOICES := {"warrior": 66, "defender": 66, "mystic": 68, "strategist": 67}
 # Horizontal weapon reach in unscaled model units at RtsUnit.CONTACT_FRAME.
@@ -27,6 +28,7 @@ const WEAPON_REACH := {
 }
 
 var game: RtsMatch
+var targets := preload("res://scripts/rts/combat/target_grid.gd").new()
 var claimants: Dictionary[RtsStructure, int] = {}
 var scouts_dispatched := false
 var alert_period := -1
@@ -49,7 +51,10 @@ func execute(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
 		return
 	var structure := order.target as RtsStructure
 	if structure != null and structure.kind == "village":
-		if village_requires_attack(structure):
+		var assault := village_requires_attack(structure)
+		if unit.side > 0 and can_take_village(unit) and _engage_defenders(unit, order, assault, delta):
+			return
+		if assault:
 			if structure.areas.is_empty():
 				_fight(unit, structure, delta, true)
 			else:
@@ -106,6 +111,10 @@ func idle_command(unit: RtsUnit, delta: float) -> bool:
 	if not is_instance_valid(leader) or leader.side != unit.side or not leader.alive:
 		unit.commander = null
 		return false
+	# Computer stragglers regroup on the military AI clock (5039E0,
+	# 4EF800). Tight continuous following is reserved for player squads.
+	if game.rival_factions.has(unit.side):
+		return false
 	if not leader.on_ground() or not unit.on_ground() or (unit.kind not in RtsUnit.SOLDIERS and unit.kind not in RtsUnit.ENGINES):
 		return false
 	if leader.orders.is_empty() and leader.magic.pending.is_empty():
@@ -122,6 +131,33 @@ func idle_command(unit: RtsUnit, delta: float) -> bool:
 	return false
 
 
+## The original 0x49E command chooses a patrol destination. This implementation
+## closes the route at the position where patrol begins, even after a queued move.
+func patrol(unit: RtsUnit, order: RtsOrder, delta: float) -> void:
+	if not unit.can_patrol():
+		unit.finish_order()
+		return
+	if order.patrol_home < 0:
+		order.patrol_path.append(unit.position)
+		order.patrol_home = order.patrol_path.size()
+	if opportunistic_attack(unit, delta):
+		return
+	var region := game.maps[unit.map_index]
+	var goal := region.crowd.destination(unit, region, region.nearest_open(order.point, unit.position))
+	unit.intent = "巡逻"
+	match unit.walk(region, goal, delta):
+		RtsUnit.Walk.BLOCKED:
+			game.blocked(unit)
+		RtsUnit.Walk.ARRIVED:
+			if unit.orders.size() > 1:
+				unit.finish_order()
+				return
+			order.patrol_path.append(order.point)
+			order.point = order.patrol_path.pop_front()
+			order.patrol_home = order.patrol_home - 1 if order.patrol_home > 0 else order.patrol_path.size()
+			unit.reset_path()
+
+
 func opportunistic_attack(unit: RtsUnit, delta: float) -> bool:
 	if unit.summon_id == 35 or unit.indoors or unit.data.get("damage", 0) <= 0:
 		return false
@@ -133,7 +169,7 @@ func opportunistic_attack(unit: RtsUnit, delta: float) -> bool:
 			unit.cancel_bow()
 		target = null
 		var best := float(limit)
-		for candidate in game.units:
+		for candidate in targets.candidates(game.units, unit, sight):
 			if candidate.map_index != unit.map_index or candidate.side == unit.side:
 				continue
 			var distance := _sight_distance_squared(unit, candidate)
@@ -153,6 +189,152 @@ func _sight_distance_squared(unit: RtsUnit, target: Node3D) -> float:
 	if target is RtsUnit and target.on_wall():
 		offset.y = 0.0
 	return offset.length_squared()
+
+
+func _visible_enemy(unit: RtsUnit, target: Node3D, radius: float) -> bool:
+	return _is_enemy(unit, target) and _sight_distance_squared(unit, target) <= radius * radius
+
+
+func can_strike_in_place(unit: RtsUnit, target: RtsUnit) -> bool:
+	var distance := game._flat_distance(unit.position, target.position)
+	var reach := float(unit.data.range)
+	if unit.kind not in RtsUnit.RANGED:
+		reach = maxf(reach, unit.collision_radius() + target.collision_radius() + 0.04)
+	if distance > reach or distance < float(unit.data.get("min_range", 0)):
+		return false
+	if target.on_wall():
+		return _clear_to_wall(unit.position, target)
+	var region := game.maps[unit.map_index]
+	return region.clear_shot(unit.position, target.position + Vector3.UP,
+			Rect2i(region.world_to_cell(target.position), Vector2i.ONE), [], target.is_ship())
+
+
+func _switch_village_target(unit: RtsUnit, enemy: RtsUnit) -> void:
+	# Keep the village order, queued waypoints and current weapon cooldown.
+	if unit.bow_target != unit.orders[0].target:
+		unit.cancel_bow()
+	unit.reset_path()
+	_next_gap_check.erase(unit)
+	unit.transient_target = enemy
+
+
+func _on_village_mission(unit: RtsUnit) -> bool:
+	if unit.side <= 0 or unit.orders.is_empty() or not can_take_village(unit):
+		return false
+	var order := unit.orders[0]
+	return order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE] and is_instance_valid(order.target) \
+			and order.target is RtsStructure and order.target.kind == "village" and _is_enemy(unit, order.target)
+
+
+func _captain(unit: RtsUnit) -> RtsUnit:
+	var leader := unit.commander
+	return leader if is_instance_valid(leader) and leader.alive and leader.side == unit.side else unit
+
+
+func _in_support_range(unit: RtsUnit, shooter: RtsUnit) -> bool:
+	var region := game.maps[unit.map_index]
+	var gap := (region.world_to_cell(unit.position) - region.world_to_cell(shooter.position)).abs()
+	return gap.x + gap.y < SQUAD_RESPONSE_DISTANCE
+
+
+## 5ED679 -> 4DA4F0 (squad) and 5ED972 -> 5EC8A0 (individual).
+## 5E0210 protects an existing military target, but not a building.
+func _respond_to_village_hit(victim: RtsUnit, shooter: RtsUnit) -> void:
+	if not is_instance_valid(shooter) or not _on_village_mission(victim) or shooter.map_index != victim.map_index:
+		return
+	var leader := _captain(victim)
+	var region := game.maps[victim.map_index]
+	for unit in targets.candidates(game.units, shooter, SQUAD_RESPONSE_DISTANCE):
+		if unit.side != victim.side or unit.map_index != victim.map_index or unit.health <= 0 \
+				or _captain(unit) != leader or not _on_village_mission(unit) or not _is_enemy(unit, shooter):
+			continue
+		if unit.stance in [RtsUnit.Stance.MANUAL, RtsUnit.Stance.REST] or unit.magic.controlled() or unit.magic.anchored():
+			continue
+		var current := unit.transient_target as RtsUnit
+		if _is_enemy(unit, current) and (current == shooter or current.kind in RtsUnit.MILITARY):
+			continue
+		if unit.stance == RtsUnit.Stance.GUARD and not can_strike_in_place(unit, shooter):
+			continue
+		if unit == victim:
+			if not _visible_enemy(unit, shooter, maxf(unit.sight_radius(), unit.data.range)):
+				continue
+		elif not _in_support_range(unit, shooter) or (not can_strike_in_place(unit, shooter) \
+				and region.route(unit.position, region.world_to_cell(shooter.position)).is_empty()):
+			continue
+		_switch_village_target(unit, shooter)
+
+
+func _can_follow_defender(unit: RtsUnit, target: RtsUnit, radius: float) -> bool:
+	if not _is_enemy(unit, target):
+		return false
+	if unit.stance == RtsUnit.Stance.GUARD:
+		return can_strike_in_place(unit, target)
+	if _sight_distance_squared(unit, target) <= radius * radius:
+		return true
+	# An alerted squadmate can close from beyond personal sight while a
+	# member still sees the attacker. Losing contact ends the pursuit.
+	if _in_support_range(unit, target):
+		var leader := _captain(unit)
+		for other in targets.candidates(game.units, target, SQUAD_RESPONSE_DISTANCE):
+			if other != unit and other.side == unit.side and other.transient_target == target and other.on_ground() \
+					and _captain(other) == leader and _visible_enemy(other, target, maxf(other.sight_radius(), other.data.range)):
+				return true
+	return false
+
+
+## 5F4EF0 searches units before buildings. Ground troops compare the
+## 5F4D00 scores first, then the distance (5F4DF0), keeping stable ties.
+func _village_defender(unit: RtsUnit, radius: float) -> RtsUnit:
+	var best: RtsUnit
+	var best_score := 0
+	var nearest := INF
+	for candidate in targets.candidates(game.units, unit, radius):
+		if candidate.side < 0 or candidate.kind == "horse" or not _visible_enemy(unit, candidate, radius):
+			continue
+		var ready := can_strike_in_place(unit, candidate)
+		if not ready and unit.stance == RtsUnit.Stance.GUARD:
+			continue
+		var score := 6 if ready else 5
+		if candidate.kind not in RtsUnit.MILITARY:
+			score = 4 if ready else (2 if candidate.kind == "worker" else 3)
+		var distance := _sight_distance_squared(unit, candidate)
+		if score > best_score or (score == best_score and distance < nearest):
+			best = candidate
+			best_score = score
+			nearest = distance
+	return best
+
+
+func _engage_defenders(unit: RtsUnit, order: RtsOrder, assault: bool, delta: float) -> bool:
+	if unit.stance in [RtsUnit.Stance.REST, RtsUnit.Stance.MANUAL]:
+		return false
+	# Finish a committed shot. A hit during the draw has already recorded
+	# the attacker, so the next shot can switch without resetting cooldown.
+	if assault and unit.bow_target == order.target:
+		return false
+	if not assault and _at_village_entrance(unit, order.target):
+		return false
+	var radius := maxf(unit.sight_radius(), unit.data.range)
+	var target := unit.transient_target as RtsUnit
+	if target != null and not _can_follow_defender(unit, target, radius):
+		_switch_village_target(unit, null)
+		target = null
+		order.village_scan_steps = 0
+	if target == null:
+		# 5F56A0. Each soldier runs its own search clock.
+		order.village_scan_steps -= 1
+		if order.village_scan_steps > 0:
+			return false
+		var draw := int(game.call("_draw_sample")) if game.has_method("_draw_sample") else randi()
+		order.village_scan_steps = (50 if unit.kind in RtsUnit.RANGED else 25) + draw % 25
+		target = _village_defender(unit, radius)
+		if target == null:
+			return false
+		_switch_village_target(unit, target)
+	if unit.bow_target == order.target:
+		unit.cancel_bow()
+	_fight(unit, target, delta, false)
+	return true
 
 
 func defend_wall(unit: RtsUnit, delta: float) -> void:
@@ -178,7 +360,8 @@ func defend_wall(unit: RtsUnit, delta: float) -> void:
 		if not _wall_target(unit, target):
 			target = null
 			var best := INF
-			for candidate in game.units:
+			var reach := maxf(STONE_RANGE, float(unit.data.range))
+			for candidate in targets.candidates(game.units, unit, reach):
 				if candidate.map_index != unit.map_index or candidate.side == unit.side:
 					continue
 				var distance := game._flat_distance(unit.position, candidate.position)
@@ -447,6 +630,16 @@ func _open_distance(unit: RtsUnit, aim: Vector3, delta: float) -> void:
 	unit.play("idle")
 
 
+## 5E4EE0. Roll the real hit once, but apply these same ordered percentage
+## adjustments to each displayed endpoint (5E9170 / 5E9180).
+static func adjusted_attack(unit: RtsUnit, base: float) -> float:
+	for effect: Dictionary in unit.magic.ordered():
+		if (effect.id == 45 and unit.mount == null) or (effect.id == 46 and unit.kind not in ["archer", "crossbowman"]):
+			continue
+		base = floorf(base * (100 + int(effect.get("attack_pct", 0))) / 100.0)
+	return base
+
+
 func _damage(unit: RtsUnit, target: Node3D) -> float:
 	var base := float(unit.data.damage)
 	if unit.data.has("min_damage"):
@@ -456,11 +649,9 @@ func _damage(unit: RtsUnit, target: Node3D) -> float:
 			base = unit.data.min_damage + floorf(spread * unit.combat_condition / 100.0)
 		else:
 			base = randi_range(int(unit.data.min_damage), int(unit.data.max_damage))
+	base = adjusted_attack(unit, base)
 	var flags := 0
 	for effect: Dictionary in unit.magic.ordered():
-		if (effect.id == 45 and unit.mount == null) or (effect.id == 46 and unit.kind not in ["archer", "crossbowman"]):
-			continue
-		base = floorf(base * (100 + int(effect.get("attack_pct", 0))) / 100.0)
 		flags |= int(effect.get("flags", 0))
 	var strike: Dictionary = unit.magic.effects.get(51, {})
 	var roll := not strike.is_empty() and (flags & 0x20000) != 0 and (flags & 0x2040) == 0
@@ -472,7 +663,10 @@ func _damage(unit: RtsUnit, target: Node3D) -> float:
 	elif target is RtsUnit and damage > 0.0:
 		# 46fb20 / 5ec750. Round down retained damage, then apply the minimum.
 		var ranged := unit.kind in RtsUnit.RANGED or unit.kind == "worker"
-		var defense: int = target.defense(ranged)
+		# 5EC7C5 / 61BD70. Elite type 1 (axe) ignores armour on both
+		# variants of type 2 (bow and crossbow), before horse and ward.
+		var pierces: bool = unit.kind == "axeman" and target.kind in ["archer", "crossbowman"]
+		var defense: int = 0 if pierces else target.defense(ranged)
 		if defense > 0:
 			damage = maxf(1.0, floorf(damage * (100 - mini(defense, 100)) / 100.0))
 	return damage
@@ -650,9 +844,10 @@ static func _court_is_ready(item: RtsStructure) -> bool:
 	return item.side < 0 or item.health <= float(item.data.hp) * COURT_THRESHOLD
 
 
-# 5ED728. Small hits fall back to a half share when integer division gives zero.
+# 5ED75C / 61BD70. Regular type 1 is model 20 (swordsman), not model
+# 22 (spearman). Small hits fall back to half when the quotient is zero.
 static func _horse_damage(damage: float, weapon: String) -> float:
-	if weapon == "spearman":
+	if weapon == "swordsman":
 		return damage
 	var share := 0.0
 	if weapon in RtsUnit.SOLDIERS:
@@ -689,10 +884,12 @@ func _hit(target: Node3D, damage: float, bolt := false, attacker := -1, impact :
 				sound_requested.emit(71, target.map_index, target.position)
 		damage = target.magic.absorb(damage)
 		target.health -= damage
+		if damage > 0:
+			_respond_to_village_hit(target, shooter)
 		if target.health <= 0.0:
 			if target.summon_id < 0 and game.config.has("skirmish") and is_instance_valid(shooter) and shooter.side == attacker \
-					and attacker >= 0 and target.side >= 0 and game.hostile(attacker, target.side):
-				shooter.gain_combat_xp(RtsUnit.Progress.award(weapon, target.kind))
+					and attacker >= 0 and target.side >= 0:
+				shooter.gain_combat_xp(RtsUnit.Progress.award(weapon, target.kind, game.hostile(attacker, target.side)))
 			var voice := 65
 			if target.is_ship():
 				voice = 50
@@ -827,16 +1024,22 @@ func _village_slot(unit: RtsUnit, site: RtsStructure, region: RtsRegion) -> Vect
 	return RtsEconomy.MISSING
 
 
-# 0x500B40 accepts a stopped soldier on any of the model's entry points.
+# 0x500B40 checks the model's entry points. Two soldiers can share an
+# entrance tile and prevent each other from reaching its exact centre.
+func _at_village_entrance(unit: RtsUnit, item: RtsStructure) -> bool:
+	if not item.data.has("contacts"):
+		return false
+	var region := game.maps[item.map_index]
+	var cell := region.world_to_cell(unit.position)
+	return cell - region.world_to_cell(item.position) in item.data.contacts and region.is_open(cell)
+
+
 func _village_contact(unit: RtsUnit, item: RtsStructure, anchor: Vector2i) -> Vector2i:
 	var region := game.maps[item.map_index]
 	var contacts: Array = item.data.contacts
 	var goal := unit.approach_goal
 	if unit.approach_area == item.occupied and goal - anchor in contacts and region.is_open(goal):
 		return goal
-	var here := region.world_to_cell(unit.position)
-	if here - anchor in contacts and region.is_open(here):
-		return here
 	for offset: Vector2i in contacts:
 		if region.is_open(anchor + offset) and not region.route(unit.position, anchor + offset).is_empty():
 			return anchor + offset
@@ -848,20 +1051,21 @@ func _enter_village(unit: RtsUnit, item: RtsStructure, delta: float) -> void:
 	unit.intent = "占领村庄"
 	var region := game.maps[item.map_index]
 	var anchor := region.world_to_cell(item.position)
-	if item.data.has("contacts"):
+	if not item.data.has("contacts"):
+		# The small mission layout has a solid rectangular foundation.
+		if not game.approach(unit, item.occupied, delta):
+			return
+	elif not _at_village_entrance(unit, item):
 		unit.approach_goal = _village_contact(unit, item, anchor)
 		unit.approach_area = item.occupied
 		if unit.approach_goal == RtsEconomy.MISSING:
 			game.blocked(unit)
 			return
-		var result := unit.walk(region, unit.approach_goal, delta)
-		if result == RtsUnit.Walk.BLOCKED:
+		if unit.walk(region, unit.approach_goal, delta) == RtsUnit.Walk.BLOCKED:
 			game.blocked(unit)
-		if result != RtsUnit.Walk.ARRIVED:
 			return
-	elif not game.approach(unit, item.occupied, delta):
-		# The small mission layout has a solid rectangular foundation.
-		return
+		if not _at_village_entrance(unit, item):
+			return
 	game.set_village_owner(item, unit.side)
 	var repair := floori(float(game.config.buildings.village.hp) * 0.5)
 	item.health = minf(item.data.hp, item.health + repair)

@@ -8,6 +8,7 @@ signal city_entered(unit: RtsUnit)
 signal initialized
 
 const Opponents := preload("res://scripts/rts/match/skirmish_opponents.gd")
+const PackHorses := preload("res://scripts/rts/economy/pack_horses.gd")
 var opponents := Opponents.new()
 var statues := preload("res://scripts/rts/economy/statue_repair.gd").new()
 var skirmish: Dictionary = {}
@@ -107,7 +108,10 @@ func _request_opening_buildings() -> void:
 			var path := RtsStructure.scene_path(config.buildings[kind], stage)
 			if not ResourceLoader.exists(path, "PackedScene"):
 				continue
-			if ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
+			# The dummy renderer can lose texture RIDs when map generation and
+			# the loader thread initialize them concurrently. Keep the same
+			# warm-up set but decode it serially in headless simulations.
+			if DisplayServer.get_name() == "headless" or ResourceLoader.load_threaded_request(path, "PackedScene") == OK:
 				paths.append(path)
 		_opening_requests[kind] = paths
 
@@ -116,7 +120,8 @@ func _prepare_opening_buildings() -> void:
 	for kind in _opening_requests:
 		var ready_count := 0
 		for path in _opening_requests[kind]:
-			var scene := ResourceLoader.load_threaded_get(path) as PackedScene
+			var scene := (ResourceLoader.load(path, "PackedScene") if DisplayServer.get_name() == "headless" \
+					else ResourceLoader.load_threaded_get(path)) as PackedScene
 			if scene != null:
 				_opening_assets.append(scene)
 				ready_count += 1
@@ -496,8 +501,9 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 		if site.kind == "temple":
 			temples.cancel(site)
 		if _visits.has(site):
-			_visits[site].queue_free()
-			_visits.erase(site)
+			# A neutral caravan can stay. The previous owner's orders cannot.
+			_visits[site].buy.fill(0)
+			_visits[site].sell.fill(0)
 		site.queue.clear()
 		site.repeat_recruit = false
 		site.rally_target = null
@@ -505,6 +511,8 @@ func _transfer_city(court: RtsStructure, former: int) -> void:
 		site.side = owner
 		site.visible = owner == 0 or maps[index].is_explored(site.position)
 		site.apply_faction(faction_color(owner))
+		if site.kind == "shipyard" and site.dock_cell != navy.NONE:
+			navy.set_dock(site, site.dock_cell)
 		if research != null:
 			_refresh_building_stats(site)
 		if site.is_complete():
@@ -556,7 +564,7 @@ func _refresh_building_stats(item: RtsStructure) -> void:
 
 
 func _welcome_merchants(market: RtsStructure) -> void:
-	if market.kind != "market" or market.side != 0 or _visits.has(market):
+	if market.kind != "market" or _visits.has(market) or (market.side != 0 and not rival_factions.has(market.side)):
 		return
 	var visit := MerchantVisit.new()
 	visit.setup(market, maps[market.map_index], config.profiles)
@@ -705,6 +713,7 @@ func _advance_step(delta: float) -> void:
 	statues.reconcile()
 	elapsed += delta
 	var step := roundi(elapsed / STEP_SECONDS)
+	statues.tick(step)
 	if step % InnRecruitment.PERIOD == 0:
 		inns.refresh(_draw_sample)
 	if step % TempleDisasters.PERIOD == 0:
@@ -725,6 +734,9 @@ func _advance_step(delta: float) -> void:
 		ice.advance(self)
 		fields.advance(self)
 		summons.advance(self)
+		diplomacy.deliver(self, step)
+		if finished:
+			return
 		if auto_economy:
 			diplomacy.advance(self, step)
 			preload("res://scripts/rts/match/military_ai.gd").advance(self, step)
@@ -733,6 +745,10 @@ func _advance_step(delta: float) -> void:
 	_prepare_crowds()
 	for unit in units:
 		if not unit.alive:
+			if unit.pack_leader != null:
+				PackHorses.unbind(unit)
+			if not unit.pack_horses.is_empty():
+				PackHorses.release(unit)
 			unit.advance_remains(elapsed)
 			continue
 		if not skirmish.is_empty() and (unit.kind == "general" or unit.commander != null or not unit.magic.effects.is_empty()):
@@ -740,8 +756,17 @@ func _advance_step(delta: float) -> void:
 		if unit.combat_xp > 0 and not skirmish.is_empty():
 			if unit.advance_combat_level() and unit.side == 0:
 				notice.emit("%s升至%d级。" % [unit.data.label, unit.combat_level])
+		if unit.stone_pose != null and unit.stone_pose.rising > 0.0:
+			statues.advance_lift(unit, delta)
+			continue
 		if unit.in_training or unit.garrison_gate != null or unit.aboard != null or unit.magic.locked():
 			continue
+		if unit.pack_leader != null:
+			PackHorses.follow(self, unit, delta, _gate_posts.get(unit.map_index))
+			continue
+		if not unit.pack_horses.is_empty() and not unit.orders.is_empty() and unit.orders[0].kind not in [
+				RtsOrder.Kind.MOVE, RtsOrder.Kind.RETURN_MATERIAL, RtsOrder.Kind.MOUNT]:
+			PackHorses.release(unit)
 		if not unit.magic.effects.is_empty() and SkillCast.ControlEffects.advance(self, unit, delta):
 			continue
 		if not unit.magic.pending.is_empty():
@@ -768,12 +793,18 @@ func _advance_step(delta: float) -> void:
 				unit.finish_order()
 				continue
 		var post := _gate_posts.get(unit.map_index) as GatePost
+		if not unit.orders.is_empty() and unit.orders[0].kind == RtsOrder.Kind.RETURN_MATERIAL and unit.orders[0].option == PackHorses.RETURN:
+			PackHorses.deliver(self, unit, unit.orders[0], delta, post)
+			unit.advance_worker_motion(delta)
+			continue
 		if post != null and unit.wall_lane >= 0:
 			post.battlements.advance(unit, delta)
 			continue
 		if post != null and not unit.orders.is_empty() and unit.orders[0].map_index == unit.map_index:
 			var local := unit.orders[0]
 			if post.approach_gate(unit, local, delta):
+				if unit.stone_pose != null:
+					unit.advance_worker_motion(delta)
 				continue
 			if local.kind == RtsOrder.Kind.WALL:
 				post.battlements.advance(unit, delta)
@@ -864,7 +895,7 @@ func _advance_step(delta: float) -> void:
 		var visit := _visits[market]
 		var was_here := visit.present()
 		visit.step(delta)
-		if visit.present():
+		if market.side == 0 and visit.present():
 			if not was_here:
 				notice.emit("商队到达市场！")
 			if visit.buy != Market.EMPTY or visit.sell != Market.EMPTY:
@@ -938,13 +969,14 @@ func can_attack_at(unit: RtsUnit, index: int, enemy: RtsUnit = null) -> bool:
 func can_abandon_work(unit: RtsUnit) -> bool:
 	return not paused and not finished and is_instance_valid(unit) and unit.alive and unit.side == 0 \
 			and unit.kind == "worker" and not unit.in_training and unit.garrison_gate == null \
-			and (not unit.orders.is_empty() or unit.assigned != null or unit.cargo_material > 0 or unit.cargo_food > 0)
+			and (not unit.orders.is_empty() or unit.assigned != null or unit.cargo_material > 0 or unit.cargo_food > 0 or statues.count(unit) > 0)
 
 
 func abandon_work(unit: RtsUnit) -> bool:
 	if not can_abandon_work(unit):
 		return false
 	unit.clear_orders()
+	statues.drop(unit)
 	unit.discard_load()
 	return true
 
@@ -980,6 +1012,13 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 		return false
 	if unit.aboard != null or unit.deployed or unit.flight > 0:
 		return false
+	if unit.pack_leader != null:
+		if order.kind != RtsOrder.Kind.MOVE or queued:
+			return false
+		if not _issue(unit, order, false, side):
+			return false
+		PackHorses.unbind(unit)
+		return true
 	if unit.is_ship():
 		if order.map_index != CityConnections.FIELD or not order.point.is_finite():
 			return false
@@ -993,7 +1032,7 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 			return false
 		return _issue(unit, order, queued, side)
 	if order.kind == RtsOrder.Kind.STATUE:
-		return side == 0 and statues.valid(unit, order) and _issue(unit, order, queued, side)
+		return statues.valid(unit, order) and _issue(unit, order, queued, side)
 	if order.kind == RtsOrder.Kind.ATTACK_TRAP:
 		if order.map_index != unit.map_index or not unit.on_ground() or not can_attack_at(unit, unit.map_index) \
 				or not order.point.is_finite() or unit.summon_id >= 0:
@@ -1029,7 +1068,7 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 		if not _gate_posts.has(order.map_index) or not _gate_posts[order.map_index].accepts(unit, order):
 			return false
 		return _issue(unit, order, queued, side)
-	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE]:
+	if order.kind in [RtsOrder.Kind.ATTACK, RtsOrder.Kind.CAPTURE, RtsOrder.Kind.ATTACK_MOVE, RtsOrder.Kind.PATROL]:
 		if not can_attack_at(unit, order.map_index, order.target as RtsUnit):
 			return false
 		if order.kind == RtsOrder.Kind.ATTACK and order.target is MerchantVisit:
@@ -1102,9 +1141,13 @@ func command(unit: RtsUnit, order: RtsOrder, queued := false, side := 0) -> bool
 			order.option = target.resource_kind
 	elif order.kind == RtsOrder.Kind.RETURN_MATERIAL:
 		var depot := order.target as RtsStructure
-		if unit.kind != "worker" or unit.cargo_material <= 0 or not is_instance_valid(depot):
+		if unit.kind != "worker" or not is_instance_valid(depot):
 			return false
 		if depot.side != side or depot.map_index != unit.home_city or depot.map_index != order.map_index or depot.kind not in ["arch", "warehouse"] or not depot.is_complete():
+			return false
+		if PackHorses.loaded(unit) and depot.kind == "arch":
+			order.option = PackHorses.RETURN
+		elif unit.cargo_material <= 0:
 			return false
 	elif order.kind != RtsOrder.Kind.MOVE:
 		notice.emit("此操作的原版调度尚待核实。")

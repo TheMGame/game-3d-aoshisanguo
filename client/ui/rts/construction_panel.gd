@@ -9,6 +9,12 @@ const CELL := Vector2(48, 64)
 const ICON_EDGE := 40.0
 const COST_Y := 41.0
 const RESOURCE_ORDER := ["gold", "wood", "iron", "grain"]
+const RESOURCE_ICONS := {
+	"gold": preload("res://ui/assets/opening/resource_gold.png"),
+	"wood": preload("res://ui/assets/opening/resource_wood.png"),
+	"iron": preload("res://ui/assets/opening/resource_iron.png"),
+	"grain": preload("res://ui/assets/opening/resource_grain.png"),
+}
 const RESOURCE_COLORS := {
 	"gold": Color("#ffd95a"),
 	"wood": Color("#e0a15c"),
@@ -132,50 +138,25 @@ func _draw_cost(cost: Control, kind: String) -> void:
 	var y := 0.0
 	for row: Array in rows:
 		var widths := []
-		var total := 0.0
+		var text_width := 0.0
 		for group: Dictionary in row:
-			var width := 10.5 + font.get_string_size(str(group.amount), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			var width := font.get_string_size(str(group.amount), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 			widths.append(width)
-			total += width
-		total += 3.0 * maxf(0.0, row.size() - 1)
+			text_width += width
+		var gap := 2.0 * (row.size() - 1)
+		var slot := clampf((cost.size.x - text_width - gap) / row.size(), 5.0, 10.5)
+		var edge := slot - 0.5
+		var total := text_width + gap + slot * row.size()
 		var x := (cost.size.x - total) * 0.5
 		for i in row.size():
 			var group: Dictionary = row[i]
 			var color: Color = RESOURCE_COLORS.get(group.key, Color.WHITE)
-			_draw_resource(cost, str(group.key), Vector2(x, y + 1.0), color)
+			cost.draw_texture_rect(RESOURCE_ICONS[group.key], Rect2(x, y + (10.5 - edge) * 0.5, edge, edge), false)
 			var baseline := y + (10.5 - font.get_height(size)) * 0.5 + font.get_ascent(size)
-			cost.draw_string(font, Vector2(x + 10.5, baseline), str(group.amount),
+			cost.draw_string(font, Vector2(x + slot, baseline), str(group.amount),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
-			x += float(widths[i]) + 3.0
+			x += slot + float(widths[i]) + 2.0
 		y += 10.5
-
-
-func _draw_resource(canvas: CanvasItem, key: String, at: Vector2, color: Color) -> void:
-	var center := at + Vector2(4.5, 4.5)
-	match key:
-		"gold":
-			canvas.draw_circle(center, 4.2, color)
-			canvas.draw_rect(Rect2(at.x + 3.0, at.y + 3.0, 3.0, 3.0), Color("#3a2408"))
-			canvas.draw_arc(center, 3.1, -2.6, -0.7, 6, Color("#fff3b0"), 1.0, true)
-		"wood":
-			canvas.draw_rect(Rect2(at.x + 0.5, at.y + 2.0, 7.0, 5.0), color)
-			canvas.draw_rect(Rect2(at.x + 0.5, at.y + 2.0, 7.0, 5.0), Color("#4a2a12"), false, 1.0)
-			canvas.draw_circle(Vector2(at.x + 7.5, at.y + 4.5), 2.5, Color("#f0c58a"))
-			canvas.draw_circle(Vector2(at.x + 7.5, at.y + 4.5), 1.0, Color("#7a4a20"))
-		"iron":
-			canvas.draw_colored_polygon(PackedVector2Array([
-				at + Vector2(1.0, 6.8), at + Vector2(2.4, 2.6), at + Vector2(6.6, 2.6), at + Vector2(8.0, 6.8)]), color)
-			canvas.draw_line(at + Vector2(2.8, 3.4), at + Vector2(6.2, 3.4), Color("#f4f8fc"), 1.0)
-			canvas.draw_polyline(PackedVector2Array([
-				at + Vector2(1.0, 6.8), at + Vector2(2.4, 2.6), at + Vector2(6.6, 2.6), at + Vector2(8.0, 6.8),
-				at + Vector2(1.0, 6.8)]), Color("#3c4650"), 0.8)
-		"grain":
-			canvas.draw_line(at + Vector2(4.5, 3.0), at + Vector2(4.5, 9.0), Color("#8a5a1c"), 1.0)
-			for offset: Vector2 in [Vector2(2.8, 2.4), Vector2(6.2, 2.4), Vector2(4.5, 4.2),
-					Vector2(2.8, 6.2), Vector2(6.2, 6.2)]:
-				canvas.draw_circle(at + offset, 1.5, color)
-		_:
-			canvas.draw_circle(center, 3.5, color)
 
 
 func refresh(game: RtsMatch, choice: String) -> void:

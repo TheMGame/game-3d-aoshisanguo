@@ -98,21 +98,25 @@ func shore(site: RtsStructure, near: Vector2i, radius := 4) -> Vector2i:
 	return best
 
 
-func ready(site: RtsStructure) -> bool:
+func ready(site: RtsStructure, side := 0) -> bool:
 	return not game.paused and not game.finished and is_instance_valid(site) and site.kind == "shipyard" \
-			and site in game.structures and site.side == 0 and game.owns_city(site.map_index) and site.is_complete() \
+			and site in game.structures and site.side == side and site.is_complete() \
+			and (side == 0 or (site.map_index >= 2 and game.rival_factions.has(side))) \
+			and game.first_building("office", site.map_index, side) != null \
 			and game.maps[site.map_index].layout.get("allows_shipyard", false)
 
 
-func place(site: RtsStructure, near: Vector2i) -> bool:
-	if not ready(site) or site.reserved_jobs.is_empty():
+func place(site: RtsStructure, near: Vector2i, side := 0) -> bool:
+	if not ready(site, side) or site.reserved_jobs.is_empty():
 		return false
 	var cell := shore(site, near)
 	if cell == NONE:
-		game.notice.emit("请选择本城附近水陆相接的岸边。")
+		if side == 0:
+			game.notice.emit("请选择本城附近水陆相接的岸边。")
 		return false
 	if site.dock_cell == NONE and not game.pay(site.map_index, DOCK_COST):
-		game.notice.emit("建造码头" + game._missing_materials(site.map_index, DOCK_COST))
+		if side == 0:
+			game.notice.emit("建造码头" + game._missing_materials(site.map_index, DOCK_COST))
 		return false
 	set_dock(site, cell)
 	site.rally = Vector3.INF
@@ -128,19 +132,23 @@ func set_dock(site: RtsStructure, cell: Vector2i) -> void:
 	var field := game.maps[FIELD]
 	var d := direction(cell)
 	var pier := Model.new()
-	pier.pier(game.team_color)
+	pier.pier(game.faction_color(site.side))
 	pier.position = field.cell_center(cell)
 	pier.rotation.y = atan2(d.x, d.y)
 	field.add_child(pier)
 	site.pier = pier
-	field.observe(pier.position, 8)
+	if site.side == 0:
+		field.observe(pier.position, 8)
+	else:
+		pier.visible = field.is_explored(pier.position)
 
 
-func enqueue(site: RtsStructure, kind: String) -> bool:
-	if not ready(site) or kind not in TYPES or site.queue.size() >= 10 or site.dock_cell == NONE or site.reserved_jobs.is_empty():
+func enqueue(site: RtsStructure, kind: String, side := 0) -> bool:
+	if not ready(site, side) or kind not in TYPES or site.queue.size() >= 10 or site.dock_cell == NONE or site.reserved_jobs.is_empty():
 		return false
-	if kind == "tower_ship" and not game.research.has_tower_ship():
-		game.notice.emit("请先在翰林院研究楼船。")
+	if kind == "tower_ship" and not game.research_for(side).has_tower_ship():
+		if side == 0:
+			game.notice.emit("请先在翰林院研究楼船。")
 		return false
 	site.queue.append({"kind": kind, "work": 0, "paid": false})
 	return true
@@ -167,7 +175,7 @@ func berth_blocked(site: RtsStructure) -> bool:
 
 
 func advance(site: RtsStructure) -> void:
-	if site.queue.is_empty() or not ready(site) or site.dock_cell == NONE:
+	if site.queue.is_empty() or not ready(site, site.side) or site.dock_cell == NONE:
 		return
 	var rate := 0
 	for worker: RtsUnit in site.reserved_jobs:
@@ -185,12 +193,16 @@ func advance(site: RtsStructure) -> void:
 	site.queue.pop_front()
 	var d := direction(site.dock_cell)
 	var berth := game.maps[FIELD].cell_center(site.dock_cell + d*3)
-	var ship := game.spawn_unit(head.kind, 0, FIELD, berth)
+	var ship := game.spawn_unit(head.kind, site.side, FIELD, berth)
+	ship.home_city = site.map_index
+	if site.side > 0:
+		ship.visible = game.maps[FIELD].can_see(berth)
 	ship.rotation.y = atan2(d.x, d.y)
 	game.unit_ready.emit(ship)
-	game.notice.emit("%s已下水。" % ship.data.label)
+	if site.side == 0:
+		game.notice.emit("%s已下水。" % ship.data.label)
 	if site.rally.is_finite():
-		game.command(ship, RtsOrder.new(RtsOrder.Kind.MOVE, FIELD, site.rally))
+		game.command(ship, RtsOrder.new(RtsOrder.Kind.MOVE, FIELD, site.rally), false, site.side)
 
 
 func anchor(ship: RtsUnit, point: Vector3) -> Vector2i:

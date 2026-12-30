@@ -25,11 +25,48 @@ func _run() -> void:
 	_windup()
 	_transfer()
 	_behavior()
+	_gestures()
 	ui.queue_free()
 	await process_frame
 	await process_frame
 	print("Skill control %d/%d checks passed" % [checks - failures, checks])
 	quit(int(failures > 0))
+
+
+func _gestures() -> void:
+	var enemy := _troop("swordsman", 1, 3)
+	var horse := _troop("horse", 0, 2)
+	for pair in [["MODEL-184", 2, 18], ["MODEL-024", 0, 12], ["MODEL-025", 29, 30], ["MODEL-023", 3, 12]]:
+		var caster := _class(pair[0], 0)
+		caster.health -= 1
+		var victim := enemy if pair[1] == 29 else caster
+		var mp := caster.magic.mana
+		if not check(Cast.request(game, caster, pair[1], victim).is_empty(), "Order for " + pair[0]):
+			continue
+		Cast.advance(game, caster, game.STEP_SECONDS)
+		var choice := int(caster.magic.pending.get("gesture", 0))
+		var clips: Array = RtsUnit.CAST_CLIPS[caster.data.model]
+		var seed_after := game.random_state
+		if pair[1] == 29:
+			var state := caster.magic.capture()
+			var bad := state.duplicate(true)
+			bad.pending.gesture = 3
+			check(not RtsUnit.SkillState.valid(bad, true, 9), "Reject a fourth staff gesture")
+			check(state.pending.left == 29 and state.pending.gesture == choice and caster.magic.restore(caster, state),
+					"Save the selected staff gesture from the first step")
+		for i in (pair[2] - 2):
+			Cast.advance(game, caster, game.STEP_SECONDS)
+		check(caster.magic.pending.get("left") == 1 and caster.magic.mana == mp and game.random_state == seed_after
+				and caster._model.current_action == clips[choice], "No early effect or second draw for " + pair[0])
+		Cast.advance(game, caster, game.STEP_SECONDS)
+		check(caster.magic.pending.is_empty() and caster.magic.mana < mp and caster._model.current_action == clips[choice]
+				and caster._model.anim.is_playing(), "Release at final pose for " + pair[0])
+		caster.set_mount(horse)
+		for i in clips.size():
+			caster.cast_pose(1, i)
+			check(caster._model.current_action == "mounted_" + clips[i] and is_equal_approx(
+					caster._model.anim.current_animation_position, (pair[2] - 1) / 30.0), "Mounted " + clips[i])
+		caster.set_mount(null)
 
 
 func _lane(region: RtsRegion) -> Vector2i:
@@ -124,8 +161,9 @@ func _windup() -> void:
 		_step()
 		if caster.magic.pending.get("left", -1) > 0:
 			break
-	if not check(caster.position.distance_to(center) > 1 and caster.magic.pending.get("left", -1) == 16, "Walk into range before casting"):
+	if not check(caster.position.distance_to(center) > 1 and caster.magic.pending.get("left", -1) == 11, "Walk into range before casting"):
 		return
+	check(caster._model.current_action == "sword_raise", "The strategist raises a sword instead of using the melee clip")
 	check(caster.magic.mana == mp and patient.health == 5, "Approach and first frame are free")
 	var data: Dictionary = bytes_to_var(var_to_bytes(Snapshot.new().capture(ui)))
 	var bad := data.duplicate(true)
@@ -139,7 +177,7 @@ func _windup() -> void:
 	caster = game.units[h]
 	patient = game.units[p]
 	patient.position = _at(10)
-	_step(15)
+	_step(10)
 	check(patient.health == 5 and caster.magic.pending.left == 1, "Tracking a moving ally preserves contact time")
 	_step()
 	check(patient.health == mini(patient.data.hp, 105) and caster.magic.mana == mp - Rules.mana_cost(3, 0, caster.data) and caster.combat_xp == 1,
@@ -163,7 +201,7 @@ func _windup() -> void:
 	caster.magic.grant(Rules.describe(52))
 	check(Cast.request(game, caster, 3, patient).is_empty(), "Cast while sluggish")
 	_step(10)
-	check(caster.magic.pending.get("left") == 12 and caster.magic.mana == mp, "Sluggish only advances odd action steps")
+	check(caster.magic.pending.get("left") == 7 and caster.magic.mana == mp, "Sluggish only advances odd action steps")
 	ui._stop()
 	caster.magic.effects.clear()
 	check(Cast.request(game, caster, 19, patient) != "", "Slash rejects own troops")
@@ -267,4 +305,4 @@ func _behavior() -> void:
 	game.combat._shoot(archer, friend, archer.position + Vector3.UP, friend.position + Vector3.UP)
 	check(game.combat._arrows.back().get("bewitched", false), "Friendly projectile recorded at launch")
 	game.combat.tick_arrows(1.0)
-	check(not friend.alive and archer.combat_xp == 0, "Forced friendly kill yields no experience")
+	check(not friend.alive and archer.combat_xp == 3, "Betrayal kill uses the non-hostile soldier award")

@@ -1,6 +1,7 @@
 extends Control
 ## Unit information, relative to the parchment's selection area at (166, 24).
 const Glyphs := preload("res://ui/rts/combat_glyphs.gd")
+const Portraits := preload("res://ui/rts/officer_portraits.gd")
 const Titles := preload("res://scripts/rts/units/general_titles.gd")
 const Battle := preload("res://ui/rts/battle_panel.gd")
 const Look := preload("res://ui/rts/ui_skin.gd")
@@ -13,7 +14,7 @@ static var _stance_art := [
 	preload("res://ui/assets/worker/hand.png"),
 	preload("res://ui/assets/opening/resting.png"),
 ]
-const NOTES := {"盾":"抵御远程攻击", "甲":"抵御近战攻击", "攻击":"基础伤害范围", "士气":"受粮草和战况影响"}
+const NOTES := {"盾":"抵御远程攻击", "甲":"抵御近战攻击", "士气":"受粮草和战况影响"}
 var panel: Control
 var member: RtsUnit
 var details := false
@@ -109,11 +110,13 @@ func _get_tooltip(at: Vector2) -> String:
 static func readings(u: RtsUnit) -> Array:
 	var hero := u.kind == "general"
 	var xp := ["经验", "%d/%d" % [u.combat_xp, RtsUnit.Progress.limit(hero, u.combat_level)]]
+	var lower := RtsCombat.adjusted_attack(u, u.data.get("min_damage", u.data.damage))
+	var upper := RtsCombat.adjusted_attack(u, u.data.get("max_damage", u.data.damage))
 	return [
 		["等级", str(u.combat_level)],
 		["法力", "%d/%d" % [u.magic.mana, u.mana_limit()]] if hero else xp,
 		xp if hero and u.combat_level < RtsUnit.Progress.max_level(true) else [],
-		["攻击", "%d–%d" % [u.data.get("min_damage", u.data.damage), u.data.get("max_damage", u.data.damage)]],
+		["攻击", "%d–%d" % [lower, upper]],
 		["盾", str(u.defense(true))], ["甲", str(u.defense(false))],
 		["体力", "%d/%d" % [u.stamina_points(), u.stamina_limit()]],
 		["士气", "%d/100" % u.combat_condition], ["速度", str(u.travel_speed())],
@@ -127,10 +130,19 @@ func _value(entry: Array, at: Vector2, labelled: bool) -> void:
 	var value: String = str(entry[1])
 	draw_texture_rect(Glyphs.texture(key), Rect2(at, Vector2(18, 18)), false)
 	var text := (key + " " if labelled else "") + value
-	draw_string(get_theme_default_font(), at + Vector2(21, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12 if labelled else 13, INK)
+	var ink := INK
 	var note := key + "　" + value
-	if NOTES.has(key):
+	if key == "攻击":
+		# 5BF463 / 5CA7F7 compare the upper endpoint with the base range.
+		var lower := int(member.data.get("min_damage", member.data.damage))
+		var upper := int(member.data.get("max_damage", member.data.damage))
+		var current := RtsCombat.adjusted_attack(member, upper)
+		if current != upper:
+			ink = Color("#175321") if current > upper else Color("#9b120a")
+		note += "\n基础攻击　%d–%d\n含状态加成，未计目标防护与暴击" % [lower, upper]
+	elif NOTES.has(key):
 		note += "\n" + NOTES[key]
+	draw_string(get_theme_default_font(), at + Vector2(21, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12 if labelled else 13, ink)
 	_tips[Rect2(at, Vector2(78, 20))] = note
 
 
@@ -143,13 +155,11 @@ func _draw() -> void:
 	var extra := maxf(0, size.x - 389)
 	var inset := roundf(extra * 0.15)
 	_portrait = Rect2(12 + inset, 3, 70, 110)
-	var art_id := "inn/" + str(u.data.model) if u.kind == "general" else u.kind
-	if u.data.label == "皇甫嵩":
-		art_id = "huangfu"
+	var portrait := Portraits.for_unit(u)
 	draw_rect(_portrait.grow(2), Color("#602f15"))
 	draw_rect(_portrait.grow(1), Color("#bc8849"), false, 1.0)
 	draw_texture_rect(panel.art("dusk"), _portrait, false)
-	draw_texture_rect(panel.art(art_id), _portrait, false)
+	draw_texture_rect(portrait if portrait != null else panel.art(u.kind), _portrait, false)
 	var hp := "%d/%d" % [u.health, u.data.hp]
 	draw_string(get_theme_default_font(), Vector2(4 + inset, 128), hp, HORIZONTAL_ALIGNMENT_CENTER, 86, 12, INK)
 	var origin := Vector2(94 + roundf(extra * 0.24), 14)
@@ -182,23 +192,71 @@ func _draw() -> void:
 		_tips[Rect2(at, Vector2(78, 20))] = "点击分配剩余技能点"
 
 
+func _general_details(u: RtsUnit, start: Vector2) -> void:
+	var stats := readings(u)
+	var maxed := u.combat_level == RtsUnit.Progress.max_level(true)
+	var points := u.magic.points(u.combat_level)
+	var labels := PackedStringArray()
+	for id in u.unlocked_skills:
+		labels.append(RtsUnit.Skills.label(id))
+	var span := size.x - start.x - 38.0
+	var font := Look.body_font()
+	var wide := span >= 300.0
+	var third := floorf(span / 3.0)
+	var split := start.x + third
+	var right := split + third
+	var xp := "经验 %d/%d" % [u.combat_xp, RtsUnit.Progress.limit(true, u.combat_level)]
+	var defense := "盾/甲 %s/%s" % [stats[4][1], stats[5][1]]
+	var level := [stats[0][0], str(u.combat_level) + ("　满级" if maxed else "")]
+	_value(level, Vector2(start.x, 1), false)
+	var fields := [
+		[xp, split, 1], [defense, right, 1],
+		["智力 %d" % u.data.get("intelligence", 0), start.x, 20],
+		["武力 %d" % u.data.get("strength", 0), split, 20],
+		["统帅 %d" % u.data.get("leadership", 0), right, 20],
+		["生命 %d/%d" % [u.health, u.data.hp], start.x, 58],
+		["体力 " + stats[6][1], split + (0 if wide else 5), 58],
+		["法力 " + stats[1][1], start.x, 77],
+		["技能点 %d" % points, split, 77],
+		["士气 %d" % u.combat_condition, right, 77],
+		[Titles.label(u.military_title), start.x, 96],
+		["忠诚 %d" % u.data.get("loyalty", 100), split, 96],
+	]
+	if is_instance_valid(u.mount):
+		fields.append(["%s %d/%d" % ["战马" if u.mount.warhorse else "马", u.mount.health, u.mount.data.hp], right, 58])
+	_value(stats[3], Vector2(start.x, 39), false)
+	_value(stats[8], Vector2(split, 39), false)
+	_value(["射程", u.data.range], Vector2(right, 39), false)
+	for item in fields:
+		var at := Vector2(item[1], item[2])
+		var point_field: bool = item[2] == 77 and item[1] == split and u.side == 0
+		var ink := Color("#953409") if point_field and points > 0 else INK
+		var pt := 13 if wide else 12
+		if font.get_string_size(item[0], HORIZONTAL_ALIGNMENT_LEFT, -1, pt).x > third - 2:
+			pt -= 1
+		draw_string(font, at + Vector2(0, 14), item[0], HORIZONTAL_ALIGNMENT_LEFT, third - 1, pt, ink)
+		if point_field:
+			_points = Rect2(at, Vector2(third, 18))
+			_tips[_points] = "点击打开武将技"
+	var shown := mini(labels.size(), 5 if wide else 4)
+	var summary := "、".join(labels.slice(0, shown))
+	if labels.size() > shown:
+		summary += " 等%d项" % labels.size()
+	draw_string(font, Vector2(start.x, 129), summary, HORIZONTAL_ALIGNMENT_LEFT, span + 30, 12, INK)
+	_tips[Rect2(start.x, 115, span + 30, 17)] = "、".join(labels)
+
+
 func _details(u: RtsUnit, at: Vector2, step: float) -> void:
-	var text := ""
 	if u.kind == "general":
-		_value(["智力", u.data.get("intelligence", 0)], at, true)
-		_value(["武力", u.data.get("strength", 0)], at + Vector2(step, 0), true)
-		_value(["统帅", u.data.get("leadership", 0)], at + Vector2(2 * step, 0), true)
-		_value(["忠诚", u.data.get("loyalty", 100)], at + Vector2(0, 26), true)
-		_value(["技能点", u.magic.points(u.combat_level)], at + Vector2(step, 26), true)
-		text = Titles.label(u.military_title)
-	else:
-		_value(["训练度", u.training], at, true)
-		text = "精锐可回营休整，不能解职"
-		if u.kind in RtsUnit.REGULARS:
-			var promoted: String = panel.game.barracks.PROMOTIONS[u.kind]
-			text = "精锐兵营可升%s（%d 金）" % [panel.game.config.units[promoted].label, panel.game.barracks.UPGRADE_GOLD[promoted]]
-		var action := "右键己方兵营可回营休整" if u.kind in RtsUnit.ELITES else "右键己方兵营可回营休整或解职"
-		draw_string(Look.body_font(), at + Vector2(0, 40), action, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
+		_general_details(u, at)
+		return
+	_value(["训练度", u.training], at, true)
+	var text := "精锐可回营休整，不能解职"
+	if u.kind in RtsUnit.REGULARS:
+		var promoted: String = panel.game.barracks.PROMOTIONS[u.kind]
+		text = "精锐兵营可升%s（%d 金）" % [panel.game.config.units[promoted].label, panel.game.barracks.UPGRADE_GOLD[promoted]]
+	var action := "右键己方兵营可回营休整" if u.kind in RtsUnit.ELITES else "右键己方兵营可回营休整或解职"
+	draw_string(Look.body_font(), at + Vector2(0, 40), action, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
 	_value(["射程", u.data.range], at + Vector2(2 * step, 26), true)
 	draw_string(Look.body_font(), at + Vector2(0, 66), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, INK)
 	if is_instance_valid(u.mount):

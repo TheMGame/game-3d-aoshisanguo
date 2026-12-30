@@ -12,6 +12,13 @@ var _start: float
 var _game: RtsMatch
 
 
+static func prepare_meshes() -> void:
+	# Build both shared meshes during loading, before the first tree falls.
+	if _stump == null:
+		_stump = _make_stump()
+		_trunk = _make_trunk()
+
+
 func fell(game: RtsMatch, tree: WoodSource, from: Vector3) -> void:
 	name = "FelledTree"
 	_game = game
@@ -24,19 +31,16 @@ func fell(game: RtsMatch, tree: WoodSource, from: Vector3) -> void:
 	_axis = Vector3.UP.cross(away)
 	rotation.y = atan2(away.x, away.z)
 	var culms := int(_canopy.get_meta("culms", 0))
-	if culms and not _bamboo_stumps.has(culms):
+	if not culms:
+		prepare_meshes()
+	elif not _bamboo_stumps.has(culms):
 		_bamboo_stumps[culms] = _make_bamboo(culms, true)
 		_bamboo_poles[culms] = _make_bamboo(culms, false)
 	var old := tree.get_node_or_null("Stump") as Node3D
 	if old == null:
 		var stump := MeshInstance3D.new()
 		stump.name = "Stump"
-		if culms:
-			stump.mesh = _bamboo_stumps[culms]
-		else:
-			if _stump == null:
-				_stump = _make_stump()
-			stump.mesh = _stump
+		stump.mesh = _bamboo_stumps[culms] if culms else _stump
 		tree.add_child(stump)
 	else:
 		old.show()
@@ -45,8 +49,6 @@ func fell(game: RtsMatch, tree: WoodSource, from: Vector3) -> void:
 		log_mesh.mesh = _bamboo_poles[culms]
 		log_mesh.scale.z = float(_canopy.get_meta("canopy_height")) / 4.5
 	else:
-		if _trunk == null:
-			_trunk = _make_trunk()
 		log_mesh.mesh = _trunk
 	add_child(log_mesh)
 	tree.depleted.connect(_depleted)

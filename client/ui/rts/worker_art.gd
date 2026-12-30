@@ -49,7 +49,7 @@ static func icon_button(parent: Node, id: String, icon: Texture2D, at: Vector2, 
 	btn.expand_icon = true
 	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	btn.custom_minimum_size = extent
-	btn.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	btn.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 		var style: StyleBox
 		if framed:

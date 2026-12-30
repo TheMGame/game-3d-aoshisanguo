@@ -236,6 +236,8 @@ func _draw() -> void:
 	var anchor := _point
 	if is_instance_valid(target) and target.has_meta("statue_key"):
 		caption = "拾取佛头" if target.get_meta("is_head") else "修复佛像"
+		if not target.get_meta("is_head") and controller.source.statues.completed.has(target.get_meta("statue_key")):
+			caption = "已修复，剩余 %d 天" % controller.source.statues.days_left[target.get_meta("statue_key")]
 	elif target is RtsStructure and target.kind == "office" and target.side != 0:
 		caption = "攻打县衙" if hand == SWORD else "占领县衙 %d%%" % int(target.capture * 100.0 / controller.source.config.capture_seconds)
 	elif target is WoodSource and _arch == null and _click_left == 0.0:
@@ -255,4 +257,8 @@ func _draw() -> void:
 		draw_rect(box.grow(-3 * factor), Color(0.12, 0.06, 0.02, 0.88))
 		draw_string(get_theme_default_font(), box.position + Vector2.DOWN * 17 * factor, caption,
 				HORIZONTAL_ALIGNMENT_CENTER, box.size.x, roundi(12 * factor), Color.YELLOW)
-	draw_texture_rect(hand, Rect2(_point, hand.get_size() * factor), false)
+	# The HD textures share the original pointer hotspot and logical extents.
+	var extent := Vector2(30, 21) if hand == POINT else Vector2(25, 23)
+	if hand == SWORD:
+		extent = Vector2(24, 24)
+	draw_texture_rect(hand, Rect2(_point, extent * factor), false)

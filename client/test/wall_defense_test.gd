@@ -72,6 +72,16 @@ func _run() -> void:
 						clear = false
 			check(clear, "The ramp clears solid tower masonry")
 		check(city.battlements.wings.any(func(w): return w.east) and city.battlements.wings.any(func(w): return not w.east), "Walks on both sides of the gate")
+	if "--multi03" in OS.get_cmdline_user_args():
+		var hefei := game._gate_posts[2]
+		check(hefei.battlements.blocks_site(Rect2i(127, 93, 1, 1), {}) and not hefei.region.is_open(Vector2i(127, 93)),
+				"The angled end of Hefei's wall blocks the last column")
+		var has_post := false
+		for wing in hefei.battlements.wings:
+			for offset in wing.slots:
+				if wing.point(offset).x > 124.0:
+					has_post = true
+		check(has_post, "Defenders can stand beyond Hefei's eastern tower")
 	if not post.battlements.wings.is_empty():
 		_exercise()
 		if not "--multi03" in OS.get_cmdline_user_args():

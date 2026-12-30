@@ -1,6 +1,7 @@
 extends RefCounted
 ## 41C940 / 41DEF0. Only the active order owns a payment.
 const LIMIT := 10
+const Pack := preload("res://scripts/rts/economy/pack_horses.gd")
 const WORK := 10000
 const COST := {"gold": 40, "grain": 25, "wood": 10}
 const WAR_COST := {"gold": 60, "grain": 37, "wood": 15}
@@ -68,6 +69,8 @@ static func advance(game: RtsMatch, site: RtsStructure) -> void:
 
 
 static func accepts(rider: RtsUnit, horse: RtsUnit) -> bool:
+	if is_instance_valid(horse) and not horse.pack_goods.is_empty():
+		return Pack.can_take(rider, horse) and rider.map_index == horse.map_index
 	return rider.summon_id < 0 and is_instance_valid(horse) and horse.kind == "horse" and horse.on_ground() and rider.on_ground() \
 			and rider.side == horse.side and rider.map_index == horse.map_index and rider.mount == null \
 			and (rider.kind == "worker" or (rider.kind in RtsUnit.MILITARY and rider.kind not in RtsUnit.ENGINES))
@@ -84,6 +87,14 @@ static func approach_mount(game: RtsMatch, rider: RtsUnit, horse: RtsUnit, delta
 		if rider.walk(region, cell, delta) == RtsUnit.Walk.BLOCKED:
 			game.blocked(rider)
 		return
+	if not horse.pack_goods.is_empty():
+		rider.finish_order()
+		Pack.lead(rider, horse)
+		return
+	if horse.pack_leader != null:
+		Pack.unbind(horse)
+	if not rider.pack_horses.is_empty():
+		Pack.release(rider)
 	horse.clear_orders()
 	horse.select(false)
 	# Keep the same unit ID and remaining HP. Off-map mounts never take an independent turn.
