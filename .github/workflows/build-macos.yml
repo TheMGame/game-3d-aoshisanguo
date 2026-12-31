@@ -71,4 +71,4 @@ jobs:
           path: build/SanFenTianXia-macos-universal.zip
           archive: false
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7

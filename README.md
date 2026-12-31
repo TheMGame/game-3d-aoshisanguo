@@ -8,7 +8,7 @@
 
 ## 快速启动
 
-直接试玩可到 [GitHub Releases](https://github.com/TheMGame/game-3d-aoshisanguo/releases) 下载标有 **Pre-release** 的测试版。Windows x64 下载 `SanFenTianXia-win64.zip`，Mac 下载 `SanFenTianXia-macos-universal.zip`。完整解压后打开对应的 EXE 或应用。测试版未使用开发者证书签名，系统可能提示或阻止启动。
+到 [GitHub Releases](https://github.com/TheMGame/game-3d-aoshisanguo/releases) 找到标有 **Pre-release** 的测试版，在 **Assets** 里下载游戏，无需登录 GitHub。Windows x64 选 `SanFenTianXia-win64.zip`，Mac 选 `SanFenTianXia-macos-universal.zip`。完整解压后打开对应的 EXE 或应用。测试版未使用开发者证书签名，系统可能提示或阻止启动。
 
 从源码运行游戏时，按以下步骤操作。
 
@@ -110,11 +110,13 @@ python3 tools/build/macos.py
 
 ## 在 GitHub Actions 上打包和发布
 
-**单独打包**　有写入权限的成员可在 Actions 选择 [Build Windows](.github/workflows/build-windows.yml) 或 [Build macOS](.github/workflows/build-macos.yml)，点击 **Run workflow** 并选择分支。两个工作流都校验 Godot 4.7.2 官方下载包，在对应系统上构建并启动测试。运行详情页的 **Artifacts** 保留 ZIP 3 天，单独打包不会创建 Release。
+**单独打包**　有写入权限的成员可在 Actions 选择 [Build Windows](.github/workflows/build-windows.yml) 或 [Build macOS](.github/workflows/build-macos.yml)，点击 **Run workflow** 并选择分支。两个工作流都校验 Godot 4.7.2 官方下载包，在对应系统上构建并启动测试。运行详情页的 **Artifacts** 保留 ZIP 7 天，需登录 GitHub 下载，单独打包不会创建 Release。
 
 只打包 Mac 版也可推送以 `build-macos-` 开头的新 Git 标签。该标签仅触发 **Build macOS**，直接从标签所指的提交构建，不等待 Windows 或其他平台。
 
-**发布 Beta**　推送形如 `v0.1.0-beta.1` 的新标签会触发 [Release Beta](.github/workflows/release-beta.yml)。两个平台都通过后，工作流检查 ZIP 完整性，在同一个 GitHub 预发布页面提供两个安装包和 `SHA256SUMS.txt`。发布的文件不受上述 3 天保留期限制。
+**发布 Beta**　推送形如 `v0.1.0-beta.1` 的新标签会触发 [Release Beta](.github/workflows/release-beta.yml)。两个平台都通过后，Linux 发布任务会核对两个包的源码版本、SHA-256 和 ZIP 完整性，把两个安装包和 `SHA256SUMS.txt` 附到同一个 GitHub 预发布页面，并在运行摘要里列出免登录下载链接。Release 附件不受 Actions 的 7 天保留期限制。
+
+**只补发已有安装包**　如果两个平台已构建成功，只有发布失败，在临时产物过期前进入 [Publish Beta](https://github.com/TheMGame/game-3d-aoshisanguo/actions/workflows/publish-beta.yml) → **Run workflow**，选择 `main` 并填写原 Release Beta 运行网址中 `/runs/` 后面的数字。也可以在 `main` 上更新 [待补发的运行 ID](.github/beta-publish-run)。此操作复用由推送触发并已验证的双平台产物，不重新编译。
 
 如果已有标签未能触发构建，可在 **Release Beta → Run workflow** 填写标签名，或在 `main` 分支更新 [待发布标签](.github/beta-version)。第一行是标签名，第二行是完整提交 SHA。Windows 和 Mac 各自核对并构建，发布前还会比对两端的提交 SHA。重试不会移动原标签或覆盖已有发布。
 

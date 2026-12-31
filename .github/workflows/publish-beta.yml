@@ -1,0 +1,51 @@
+name: Publish Beta
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/beta-publish-run]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release Beta run ID with both tested ZIPs
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      windows_tag:
+        required: true
+        type: string
+      windows_sha:
+        required: true
+        type: string
+      macos_tag:
+        required: true
+        type: string
+      macos_sha:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency: publish-beta-assets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Verify the build and publish public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY_RUN: ${{ inputs.run_id }}
+          WINDOWS_TAG: ${{ inputs.windows_tag }}
+          WINDOWS_SHA: ${{ inputs.windows_sha }}
+          MACOS_TAG: ${{ inputs.macos_tag }}
+          MACOS_SHA: ${{ inputs.macos_sha }}
+        run: bash .github/scripts/publish-beta.sh
